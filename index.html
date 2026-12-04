@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Derma Attendance" />
+  <title>Derma Redefined — Attendance &amp; Leave Portal</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Custom In-Page Confirmation Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-card">
+      <h3 id="confirm-modal-title">Confirm Action</h3>
+      <p id="confirm-modal-message"></p>
+      <div class="modal-actions">
+        <button id="confirm-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
+        <button id="confirm-ok-btn" type="button" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cross-Platform Install Instructions Modal (iOS Safari / Fallback) -->
+  <div id="install-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="install-modal-title">
+    <div class="modal-card">
+      <h3 id="install-modal-title">Install App</h3>
+      <div id="install-modal-body" class="install-steps"></div>
+      <div class="modal-actions" style="margin-top:16px">
+        <button id="install-modal-close-btn" type="button" class="btn btn-primary">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LOGIN VIEW: Strictly 2 Entry Options ("Login" and "Admin Login") + Language Selector -->
+  <main id="login-view" class="login-shell">
+    <section class="login-card">
+      <div class="login-top-row">
+        <div class="brand-header" style="margin-bottom:0">
+          <div class="brand-logo" aria-hidden="true">DR</div>
+          <div>
+            <h1 id="login-brand-title">Derma Redefined — Attendance Portal</h1>
+            <p id="login-brand-subtitle" class="subtitle"></p>
+          </div>
+        </div>
+
+        <div class="login-utility-bar">
+          <label class="lang-select-wrap" for="login-lang-select">
+            <span id="login-lang-label">Language</span>
+            <select id="login-lang-select" class="lang-select">
+              <option value="en">English</option>
+              <option value="hi">हिन्दी (Hindi)</option>
+              <option value="hinglish">Hinglish</option>
+            </select>
+          </label>
+          <button id="login-install-btn" type="button" class="btn btn-outline btn-sm install-btn">Install App</button>
+          <span id="login-installed-badge" class="badge badge-success hidden">Installed</span>
+        </div>
+      </div>
+
+      <!-- Exactly 2 Entry Tabs -->
+      <div class="login-tabs" role="tablist" aria-label="Login Entry Options">
+        <button
+          id="tab-normal-login"
+          type="button"
+          class="login-tab active"
+          role="tab"
+          aria-selected="true"
+          data-login-mode="normal"
+        >
+          Login
+        </button>
+        <button
+          id="tab-admin-login"
+          type="button"
+          class="login-tab"
+          role="tab"
+          aria-selected="false"
+          data-login-mode="admin"
+        >
+          Admin Login
+        </button>
+      </div>
+
+      <!-- Normal Login Form (Staff / Coordinator / Manager / Senior Manager / Owner) -->
+      <form id="normal-login-form" class="login-form" autocomplete="off">
+        <p id="normal-login-hint" class="login-hint"></p>
+
+        <div class="form-group">
+          <label id="normal-id-label" for="normal-id">User ID</label>
+          <input id="normal-id" type="text" required />
+        </div>
+
+        <div class="form-group">
+          <label id="normal-pw-label" for="normal-password">Password</label>
+          <input id="normal-password" type="password" required />
+        </div>
+
+        <div id="normal-login-error" class="inline-error hidden"></div>
+
+        <button id="normal-submit-btn" type="submit" class="btn btn-primary btn-full">Login</button>
+
+        <div id="normal-demo-box" class="demo-box">
+          <div id="normal-demo-title" class="demo-box-title">Demo Mode Quick Fill</div>
+          <div class="demo-chips">
+            <button type="button" class="chip-btn" data-fill-normal="EMP101" data-fill-pw="Staff@123">Staff (EMP101)</button>
+            <button type="button" class="chip-btn" data-fill-normal="CRD201" data-fill-pw="Coord@123">Coordinator (CRD201)</button>
+            <button type="button" class="chip-btn" data-fill-normal="MGR301" data-fill-pw="Mgr@123">Manager (MGR301)</button>
+            <button type="button" class="chip-btn" data-fill-normal="SMG401" data-fill-pw="Smgr@123">Senior Manager (SMG401)</button>
+            <button type="button" class="chip-btn" data-fill-normal="OWN501" data-fill-pw="Owner@123">Owner (OWN501)</button>
+          </div>
+        </div>
+      </form>
+
+      <!-- Admin Login Form (Super Admin ID + Password only; no plain-text secrets in DOM) -->
+      <form id="admin-login-form" class="login-form hidden" autocomplete="off">
+        <p id="admin-login-hint" class="login-hint"></p>
+
+        <div class="form-group">
+          <label id="admin-id-label" for="admin-id">Super Admin ID</label>
+          <input id="admin-id" type="text" required />
+        </div>
+
+        <div class="form-group">
+          <label id="admin-pw-label" for="admin-password">Password</label>
+          <input id="admin-password" type="password" required />
+        </div>
+
+        <div id="admin-login-error" class="inline-error hidden"></div>
+
+        <button id="admin-submit-btn" type="submit" class="btn btn-dark btn-full">Admin Login</button>
+      </form>
+    </section>
+  </main>
+
+  <!-- DASHBOARD APP VIEW -->
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar no-print">
+      <div class="topbar-left">
+        <div class="brand-logo small" aria-hidden="true">DR</div>
+        <div>
+          <div id="topbar-app-title" class="topbar-title">Derma Redefined — Attendance Portal</div>
+          <div class="topbar-meta">
+            <span id="header-user-name">User</span>
+            <span class="dot">•</span>
+            <span id="header-user-id" class="mono">ID</span>
+            <span id="header-role-badge" class="badge badge-role">Role</span>
+            <span id="header-mode-badge" class="badge badge-demo">Demo Mode</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <label class="lang-select-wrap inline" for="app-lang-select">
+          <span id="app-lang-label">Language:</span>
+          <select id="app-lang-select" class="lang-select">
+            <option value="en">English</option>
+            <option value="hi">हिन्दी (Hindi)</option>
+            <option value="hinglish">Hinglish</option>
+          </select>
+        </label>
+
+        <label class="month-picker-wrap">
+          <span id="cycle-month-label">Cycle Month:</span>
+          <input id="active-month-input" type="month" />
+          <span id="calendar-days-pill" class="badge badge-role">31 days</span>
+        </label>
+
+        <button id="app-install-btn" type="button" class="btn btn-outline btn-sm install-btn">Install App</button>
+        <span id="app-installed-badge" class="badge badge-success hidden">Installed</span>
+        <button id="reset-demo-btn" type="button" class="btn btn-secondary btn-sm">Reset Demo</button>
+        <button id="logout-btn" type="button" class="btn btn-outline btn-sm">Logout</button>
+      </div>
+    </header>
+
+    <div id="dashboard-content" class="dashboard-container"></div>
+  </div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

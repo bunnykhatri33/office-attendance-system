@@ -1,0 +1,2343 @@
+import {
+  ROLES,
+  NORMAL_LOGIN_ROLES,
+  ATTENDANCE_TRACKED_ROLES,
+  VISIBILITY_CONTROL_META,
+} from './config.js';
+import {
+  t,
+  getDefaultLanguageForLoginTab,
+  getDefaultLanguageForRole,
+} from './i18n.js';
+import {
+  getDaysInMonth,
+  calculateLeaveBalances,
+  calculateMonthlySalaryCut,
+  calculatePeriodSalaryReport,
+  resolveReportPeriodMonths,
+  formatPeriodLabel,
+  resolveAttendanceStatusCategory,
+  parseTimeToMinutes,
+  parsePolygonPointsText,
+  evaluateGeofenceAndAntiSpoof,
+  generateSalaryCutCsv,
+} from './leave-engine.js';
+import {
+  loadState,
+  resetDemoState,
+  loadSession,
+  saveSession,
+  loginStandard,
+  loginAdminEntry,
+  hasPermission,
+  isToggleLocked,
+  updateVisibilityToggle,
+  updateVisibilityLock,
+  punchAttendance,
+  applyLeave,
+  canActorReviewLeave,
+  reviewLeave,
+  addUser,
+  editUser,
+  updateUserSalary,
+  deleteUser,
+  updateGeofenceConfig,
+  updateSuperAdminCredentials,
+  updateBackendSettings,
+  resolveEffectiveMode,
+  callAppsScript,
+} from './storage.js';
+
+function syncLiveAction(action, payload = {}) {
+  if (resolveEffectiveMode(appState) !== 'live') return;
+  callAppsScript(appState.appsScriptUrl, action, payload).catch(() => {});
+}
+
+let appState = loadState();
+let sessionUser = loadSession();
+let loginMode = 'normal'; // 'normal' | 'admin'
+let currentLang = sessionUser ? getDefaultLanguageForRole(sessionUser.role) : getDefaultLanguageForLoginTab(loginMode);
+let activeTab = 'main';
+let activeMonthStr = getCurrentYearMonth();
+let activeReportPeriod = '1m';
+let activeLeaveTab = 'REGULAR';
+let editingUserId = null;
+let editingSalaryUserId = null;
+let deferredInstallPrompt = null;
+
+function formatHoursDiffHtml(diffHours) {
+  const val = Math.round((Number(diffHours || 0) + Number.EPSILON) * 100) / 100;
+  if (val < 0) {
+    return `<span class="diff-short">${val}h (${escapeHtml(tr('hoursShortLabel'))})</span>`;
+  }
+  if (val > 0) {
+    return `<span class="diff-extra">+${val}h (${escapeHtml(tr('hoursExtraLabel'))})</span>`;
+  }
+  return `<span class="diff-exact">0h (${escapeHtml(tr('hoursExactLabel'))})</span>`;
+}
+
+function isIosDevice() {
+  const ua = navigator.userAgent || '';
+  return /iphone|ipad|ipod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function isRunningStandalone() {
+  return (
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true
+  );
+}
+
+function syncInstallUI() {
+  const installed = isRunningStandalone();
+  const pairs = [
+    ['login-install-btn', 'login-installed-badge'],
+    ['app-install-btn', 'app-installed-badge'],
+  ];
+  for (const [btnId, badgeId] of pairs) {
+    const btn = document.getElementById(btnId);
+    const badge = document.getElementById(badgeId);
+    if (btn) {
+      btn.textContent = tr('installAppBtn');
+      btn.classList.toggle('hidden', installed);
+    }
+    if (badge) {
+      badge.textContent = `✓ ${tr('installedBadge')}`;
+      badge.classList.toggle('hidden', !installed);
+    }
+  }
+}
+
+function openInstallInstructionsModal(isIos) {
+  const modal = document.getElementById('install-modal');
+  const titleEl = document.getElementById('install-modal-title');
+  const bodyEl = document.getElementById('install-modal-body');
+  const closeBtn = document.getElementById('install-modal-close-btn');
+  if (!modal || !titleEl || !bodyEl) return;
+
+  titleEl.textContent = tr('installModalTitle');
+  const stepsText = isIos ? tr('iosInstallSteps') : tr('fallbackInstallSteps');
+  bodyEl.innerHTML = stepsText
+    .split('\n')
+    .map((line) => `<p>${escapeHtml(line)}</p>`)
+    .join('');
+  closeBtn.textContent = 'OK';
+  modal.classList.remove('hidden');
+}
+
+async function handleInstallAppClick() {
+  if (isRunningStandalone()) {
+    showToast(tr('installedBadge'), 'info');
+    return;
+  }
+  if (deferredInstallPrompt) {
+    deferredInstallPrompt.prompt();
+    try {
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice?.outcome === 'accepted') {
+        showToast(tr('installSuccessToast'), 'success');
+      }
+    } finally {
+      deferredInstallPrompt = null;
+      syncInstallUI();
+    }
+    return;
+  }
+  openInstallInstructionsModal(isIosDevice());
+}
+
+function buildAllUsersMap() {
+  return new Map(appState.employees.map((e) => [String(e.id).toLowerCase(), e]));
+}
+
+function getReportSubjectUsers() {
+  return appState.employees.filter((e) => ATTENDANCE_TRACKED_ROLES.includes(e.role));
+}
+
+function getCurrentYearMonth() {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function parseActiveYearMonth() {
+  const [yStr, mStr] = (activeMonthStr || getCurrentYearMonth()).split('-');
+  const year = Number(yStr) || new Date().getFullYear();
+  const month = Number(mStr) || new Date().getMonth() + 1;
+  return { year, month };
+}
+
+function getReferenceDateForActiveMonth() {
+  const { year, month } = parseActiveYearMonth();
+  return new Date(year, month - 1, 15);
+}
+
+function escapeHtml(val) {
+  return String(val ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function tr(key, params = {}) {
+  return t(currentLang, key, params);
+}
+
+function showToast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const toast = document.createElement('div');
+  toast.className = `toast ${type === 'success' ? 'toast-success' : type === 'error' ? 'toast-error' : ''}`;
+  toast.textContent = message;
+  container.appendChild(toast);
+  setTimeout(() => {
+    toast.remove();
+  }, 4000);
+}
+
+function openConfirmModal(title, message) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('confirm-modal');
+    const titleEl = document.getElementById('confirm-modal-title');
+    const msgEl = document.getElementById('confirm-modal-message');
+    const okBtn = document.getElementById('confirm-ok-btn');
+    const cancelBtn = document.getElementById('confirm-cancel-btn');
+
+    titleEl.textContent = title;
+    msgEl.textContent = message;
+    okBtn.textContent = tr('confirmBtn');
+    cancelBtn.textContent = tr('cancelBtn');
+    modal.classList.remove('hidden');
+
+    const cleanup = (result) => {
+      modal.classList.add('hidden');
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      resolve(result);
+    };
+
+    const onOk = () => cleanup(true);
+    const onCancel = () => cleanup(false);
+
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+  });
+}
+
+function applyStaticLoginTranslations() {
+  document.getElementById('login-brand-title').textContent = tr('appTitle');
+  document.getElementById('login-brand-subtitle').textContent = tr('appSubtitle');
+  document.getElementById('login-lang-label').textContent = tr('languageLabel');
+  document.getElementById('login-lang-select').value = currentLang;
+
+  document.getElementById('tab-normal-login').textContent = tr('loginTab');
+  document.getElementById('tab-admin-login').textContent = tr('adminLoginTab');
+  document.getElementById('normal-login-hint').textContent = tr('normalLoginHint');
+  document.getElementById('admin-login-hint').textContent = tr('adminLoginHint');
+
+  document.getElementById('normal-id-label').textContent = tr('userIdLabel');
+  document.getElementById('normal-id').placeholder = tr('userIdPlaceholder');
+  document.getElementById('normal-pw-label').textContent = tr('passwordLabel');
+  document.getElementById('normal-password').placeholder = tr('passwordPlaceholder');
+  document.getElementById('normal-submit-btn').textContent = tr('loginBtn');
+  document.getElementById('normal-demo-title').textContent = tr('demoQuickFill');
+
+  document.getElementById('admin-id-label').textContent = tr('adminIdLabel');
+  document.getElementById('admin-id').placeholder = tr('adminIdPlaceholder');
+  document.getElementById('admin-pw-label').textContent = tr('passwordLabel');
+  document.getElementById('admin-password').placeholder = tr('passwordPlaceholder');
+  document.getElementById('admin-submit-btn').textContent = tr('adminLoginBtn');
+  syncInstallUI();
+}
+
+function switchLoginTab(mode, applyDefaultLang = true) {
+  loginMode = mode === 'admin' ? 'admin' : 'normal';
+  if (applyDefaultLang) {
+    currentLang = getDefaultLanguageForLoginTab(loginMode);
+  }
+
+  const normalTab = document.getElementById('tab-normal-login');
+  const adminTab = document.getElementById('tab-admin-login');
+  const normalForm = document.getElementById('normal-login-form');
+  const adminForm = document.getElementById('admin-login-form');
+  const normalErr = document.getElementById('normal-login-error');
+  const adminErr = document.getElementById('admin-login-error');
+
+  normalErr.classList.add('hidden');
+  adminErr.classList.add('hidden');
+
+  if (loginMode === 'admin') {
+    normalTab.classList.remove('active');
+    normalTab.setAttribute('aria-selected', 'false');
+    adminTab.classList.add('active');
+    adminTab.setAttribute('aria-selected', 'true');
+    normalForm.classList.add('hidden');
+    adminForm.classList.remove('hidden');
+  } else {
+    adminTab.classList.remove('active');
+    adminTab.setAttribute('aria-selected', 'false');
+    normalTab.classList.add('active');
+    normalTab.setAttribute('aria-selected', 'true');
+    adminForm.classList.add('hidden');
+    normalForm.classList.remove('hidden');
+  }
+
+  applyStaticLoginTranslations();
+}
+
+function renderRoot() {
+  const loginView = document.getElementById('login-view');
+  const appView = document.getElementById('app-view');
+
+  const normalDemoBox = document.getElementById('normal-demo-box');
+  if (normalDemoBox) normalDemoBox.classList.toggle('hidden', appState.mode !== 'demo');
+
+  // Verify session user still exists
+  if (sessionUser) {
+    if (sessionUser.role === ROLES.SUPER_ADMIN) {
+      if (String(sessionUser.id).toLowerCase() !== String(appState.superAdminAuth?.id).toLowerCase()) {
+        sessionUser = null;
+        saveSession(null);
+      }
+    } else {
+      const liveEmp = appState.employees.find(
+        (e) => String(e.id).toLowerCase() === String(sessionUser.id).toLowerCase()
+      );
+      if (!liveEmp) {
+        sessionUser = null;
+        saveSession(null);
+      } else {
+        sessionUser = { ...liveEmp, passwordHash: undefined, salt: undefined };
+      }
+    }
+  }
+
+  if (!sessionUser) {
+    loginView.classList.remove('hidden');
+    appView.classList.add('hidden');
+    applyStaticLoginTranslations();
+    return;
+  }
+
+  loginView.classList.add('hidden');
+  appView.classList.remove('hidden');
+
+  const { year, month } = parseActiveYearMonth();
+  const daysInMonth = getDaysInMonth(year, month);
+
+  document.getElementById('topbar-app-title').textContent = tr('appTitle');
+  document.getElementById('app-lang-label').textContent = `${tr('languageLabel')}:`;
+  document.getElementById('app-lang-select').value = currentLang;
+  document.getElementById('cycle-month-label').textContent = `${tr('cycleMonth')}:`;
+  document.getElementById('calendar-days-pill').textContent = tr('calendarDaysInfo', { days: daysInMonth });
+  document.getElementById('reset-demo-btn').textContent = tr('resetDemo');
+  document.getElementById('logout-btn').textContent = tr('logout');
+  syncInstallUI();
+
+  document.getElementById('header-user-name').textContent = sessionUser.name;
+  document.getElementById('header-user-id').textContent = sessionUser.displayId || sessionUser.id;
+  document.getElementById('header-role-badge').textContent = sessionUser.role;
+
+  const modeBadge = document.getElementById('header-mode-badge');
+  modeBadge.textContent = appState.mode === 'live' ? tr('liveModeBadge') : tr('demoModeBadge');
+  modeBadge.className = `badge ${appState.mode === 'live' ? 'badge-live' : 'badge-demo'}`;
+
+  document.getElementById('active-month-input').value = activeMonthStr;
+  document.getElementById('reset-demo-btn').classList.toggle(
+    'hidden',
+    sessionUser.role !== ROLES.SUPER_ADMIN
+  );
+
+  const container = document.getElementById('dashboard-content');
+  if (sessionUser.role === ROLES.STAFF) {
+    container.innerHTML = renderStaffDashboard();
+    bindStaffEvents();
+  } else if (sessionUser.role === ROLES.SUPER_ADMIN) {
+    container.innerHTML = renderSuperAdminDashboard();
+    bindSuperAdminEvents();
+  } else {
+    container.innerHTML = renderManagementDashboard(sessionUser.role);
+    bindManagementEvents(sessionUser.role);
+  }
+}
+
+/* ==================== MARKED LOCATION PUNCH CARD ==================== */
+function renderAttendancePunchSection() {
+  const g = appState.geofence;
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const empLower = String(sessionUser.id).toLowerCase();
+  const todayRec = appState.attendance.find(
+    (a) => String(a.empId).toLowerCase() === empLower && a.date === todayStr
+  );
+
+  let statusBadgeHtml = `<span class="badge badge-warning">${escapeHtml(tr('notCheckedIn'))}</span>`;
+  if (todayRec?.status === 'PRESENT') {
+    const outPart = todayRec.checkOut ? ` | Out: ${escapeHtml(todayRec.checkOut)}` : '';
+    statusBadgeHtml = `<span class="badge badge-success">${escapeHtml(tr('checkedInBadge', { in: todayRec.checkIn, out: outPart }))}</span>`;
+  } else if (todayRec?.status === 'LEAVE_OFF') {
+    statusBadgeHtml = `<span class="badge badge-danger">${escapeHtml(tr('markedLeaveOffToday'))}</span>`;
+  }
+
+  return `
+    <section class="card no-print">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('punchTitle'))}</h2>
+          <p class="card-subtitle">
+            <strong>${escapeHtml(tr('markedZoneLabel'))}:</strong> ${escapeHtml(g.officeName)}<br />
+            ${escapeHtml(g.officeAddress)}<br />
+            <span class="mono">(${Number(g.officeLat).toFixed(4)}, ${Number(g.officeLng).toFixed(4)})</span>
+            • <strong>${escapeHtml(tr('polygonLabel'))}:</strong> ${escapeHtml(tr('verticesCount', { n: (g.polygonPoints || []).length }))}
+            • <strong>${escapeHtml(tr('radiusLabel'))}:</strong> ${g.allowedRadiusMeters}m
+          </p>
+        </div>
+        ${statusBadgeHtml}
+      </div>
+
+      <div class="punch-actions">
+        <button id="btn-live-checkin" type="button" class="btn btn-primary">${escapeHtml(tr('checkInLiveBtn'))}</button>
+        <button id="btn-live-checkout" type="button" class="btn btn-secondary">${escapeHtml(tr('checkOutLiveBtn'))}</button>
+      </div>
+
+      <div class="sim-box">
+        <div class="sim-box-header">${escapeHtml(tr('gpsTesterHeader'))}</div>
+        <div class="form-grid">
+          <div class="form-group" style="margin-bottom:0">
+            <label for="sim-gps-scenario">${escapeHtml(tr('simScenarioLabel'))}</label>
+            <select id="sim-gps-scenario">
+              <option value="VALID_INSIDE">${escapeHtml(tr('simValidInside'))}</option>
+              <option value="OUTSIDE_ZONE">${escapeHtml(tr('simOutsideZone'))}</option>
+              <option value="MOCK_ZERO_ACC">${escapeHtml(tr('simMockZero'))}</option>
+              <option value="STALE_FIX">${escapeHtml(tr('simStaleFix'))}</option>
+              <option value="TELEPORT_JUMP">${escapeHtml(tr('simTeleport'))}</option>
+            </select>
+          </div>
+          <div class="punch-actions">
+            <button id="btn-sim-checkin" type="button" class="btn btn-dark btn-sm">${escapeHtml(tr('testCheckInBtn'))}</button>
+            <button id="btn-sim-checkout" type="button" class="btn btn-outline btn-sm">${escapeHtml(tr('testCheckOutBtn'))}</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function bindAttendancePunchEvents() {
+  const processResult = (result, actionType) => {
+    if (result.state) appState = result.state;
+    if (result.ok) {
+      showToast(
+        tr('punchVerifiedMsg', {
+          action: actionType === 'CHECK_OUT' ? 'Check-Out' : 'Check-In',
+          dist: result.check.distanceMeters,
+        }),
+        'success'
+      );
+    } else {
+      showToast(
+        actionType === 'CHECK_OUT'
+          ? tr('punchRejectedCheckoutMsg', { reason: result.error })
+          : tr('punchRejectedMsg', { reason: result.error }),
+        'error'
+      );
+    }
+    renderRoot();
+  };
+
+  const handleLivePunch = (actionType) => {
+    if (!navigator.geolocation) {
+      showToast('Geolocation unavailable in browser.', 'error');
+      return;
+    }
+    showToast(tr('acquiringGps'), 'info');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const sample = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+          timestamp: pos.timestamp || Date.now(),
+          isAutomated: Boolean(navigator.webdriver),
+        };
+        const result = punchAttendance(appState, sessionUser, sample, actionType);
+        syncLiveAction('punchAttendance', {
+          empId: sessionUser.id,
+          lat: sample.lat,
+          lng: sample.lng,
+          accuracy: sample.accuracy,
+          timestamp: sample.timestamp,
+          actionType,
+        });
+        processResult(result, actionType);
+      },
+      (err) => {
+        showToast(`GPS Error: ${err.message}`, 'error');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+
+  const handleSimPunch = (actionType) => {
+    const scenario = document.getElementById('sim-gps-scenario')?.value || 'VALID_INSIDE';
+    const { officeLat, officeLng } = appState.geofence;
+    const nowMs = Date.now();
+    const sample = {
+      lat: officeLat + 0.0001,
+      lng: officeLng + 0.0001,
+      accuracy: 12,
+      timestamp: nowMs,
+      nowMs,
+      isAutomated: false,
+    };
+
+    if (scenario === 'OUTSIDE_ZONE') {
+      sample.lat = officeLat + 0.002; // ~222m outside marked polygon & 60m radius
+      sample.lng = officeLng + 0.0005;
+      sample.accuracy = 15;
+    } else if (scenario === 'MOCK_ZERO_ACC') {
+      sample.accuracy = 0;
+    } else if (scenario === 'STALE_FIX') {
+      sample.timestamp = nowMs - 300000;
+    } else if (scenario === 'TELEPORT_JUMP') {
+      const empLower = String(sessionUser.id).toLowerCase();
+      const prev = (appState.auditLogs || []).find(
+        (a) => String(a.empId).toLowerCase() === empLower && a.antiSpoofStatus === 'VERIFIED'
+      );
+      if (prev) {
+        sample.timestamp = prev.timestamp + 60000;
+        sample.nowMs = sample.timestamp;
+        sample.lat = prev.lat + 0.05;
+        sample.lng = prev.lng + 0.05;
+      } else {
+        sample.lat = officeLat + 0.05;
+      }
+    }
+
+    const result = punchAttendance(appState, sessionUser, sample, actionType);
+    processResult(result, actionType);
+  };
+
+  document.getElementById('btn-live-checkin')?.addEventListener('click', () => handleLivePunch('CHECK_IN'));
+  document.getElementById('btn-live-checkout')?.addEventListener('click', () => handleLivePunch('CHECK_OUT'));
+  document.getElementById('btn-sim-checkin')?.addEventListener('click', () => handleSimPunch('CHECK_IN'));
+  document.getElementById('btn-sim-checkout')?.addEventListener('click', () => handleSimPunch('CHECK_OUT'));
+}
+
+/* ==================== TWO SEPARATE LOG SECTIONS ==================== */
+function formatCleanStatusBadge(cat) {
+  if (cat === 'PRESENT') return `<span class="badge badge-success">${escapeHtml(tr('statusPresent'))}</span>`;
+  if (cat === 'EL') return `<span class="badge badge-role">${escapeHtml(tr('statusEL'))}</span>`;
+  if (cat === 'SL') return `<span class="badge badge-warning">${escapeHtml(tr('statusSL'))}</span>`;
+  return `<span class="badge badge-danger">${escapeHtml(tr('statusLeaveOff'))}</span>`;
+}
+
+function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
+  if (!allowShow) return '';
+  const empLower = String(sessionUser.id).toLowerCase();
+  const { year, monthIndex } = parseActiveYearMonth();
+  const daysInMonth = getDaysInMonth(year, monthIndex);
+  const allSubjects = getReportSubjectUsers();
+  const subjects = onlySelf
+    ? allSubjects.filter((e) => String(e.id).toLowerCase() === empLower)
+    : allSubjects;
+
+  const dayNumbers = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+
+  return `
+    <section class="card no-print">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('attendanceStatusLogTitle'))}</h2>
+          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))}</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th class="matrix-sticky-col">${escapeHtml(tr('colEmployee'))}</th>
+              <th>Emp ID</th>
+              ${dayNumbers.map((d) => `<th class="matrix-day-head">${String(d).padStart(2, '0')}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              subjects.length
+                ? subjects
+                    .map((emp) => {
+                      const empIdKey = String(emp.id).toLowerCase();
+                      const empLeaves = appState.leaves.filter(
+                        (l) => String(l.empId).toLowerCase() === empIdKey
+                      );
+                      const empAttMap = new Map();
+                      appState.attendance.forEach((a) => {
+                        if (String(a.empId).toLowerCase() === empIdKey && a.date.startsWith(activeMonthStr)) {
+                          empAttMap.set(a.date, a);
+                        }
+                      });
+                      const shiftStartMins = parseTimeToMinutes(emp.shiftStart || '09:30');
+
+                      return `
+                      <tr>
+                        <td class="matrix-sticky-col"><strong>${escapeHtml(emp.name)}</strong></td>
+                        <td class="mono">${escapeHtml(emp.displayId || emp.id)}</td>
+                        ${dayNumbers
+                          .map((d) => {
+                            const dateStr = `${activeMonthStr}-${String(d).padStart(2, '0')}`;
+                            const rec = empAttMap.get(dateStr);
+                            const approvedLeave = empLeaves.find(
+                              (l) => l.status === 'APPROVED' && l.startDate <= dateStr && l.endDate >= dateStr
+                            );
+                            if (!rec && !approvedLeave) {
+                              return `<td class="matrix-cell matrix-empty">-</td>`;
+                            }
+                            const category = rec
+                              ? resolveAttendanceStatusCategory(rec, empLeaves)
+                              : approvedLeave.type;
+                            const isHalf =
+                              rec?.durationUnits === 0.5 ||
+                              (approvedLeave && Number(approvedLeave.days) === 0.5);
+                            const unitLabel = isHalf ? '0.5d' : '1.0d';
+                            const inTime = rec?.checkIn || '';
+                            const outTime = rec?.checkOut || '';
+                            const inMins = parseTimeToMinutes(inTime);
+                            const lateMins =
+                              category === 'Present' && inMins !== null && shiftStartMins !== null
+                                ? inMins - shiftStartMins
+                                : 0;
+                            const isLate = lateMins > 10;
+
+                            return `
+                              <td class="matrix-cell">
+                                <div>${formatCleanStatusBadge(category)} <span class="matrix-unit">${unitLabel}</span></div>
+                                ${
+                                  inTime || outTime
+                                    ? isLate
+                                      ? `<div class="matrix-time late-text">${escapeHtml(inTime)} (+${lateMins}m ${escapeHtml(tr('lateLabel'))}) / ${escapeHtml(outTime || '-')}</div>`
+                                      : `<div class="matrix-time">${escapeHtml(inTime || '-')} / ${escapeHtml(outTime || '-')}</div>`
+                                    : ''
+                                }
+                              </td>
+                            `;
+                          })
+                          .join('')}
+                      </tr>
+                    `;
+                    })
+                    .join('')
+                : `<tr><td colspan="${daysInMonth + 2}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderAntiSpoofAuditLogSection(allowShow, onlySelf = false) {
+  if (!allowShow) return '';
+  const empMap = buildAllUsersMap();
+  const empLower = String(sessionUser.id).toLowerCase();
+  const sadmId = String(appState.superAdminAuth?.id || '').toLowerCase();
+
+  const logs = [...(appState.auditLogs || [])]
+    .filter((log) => {
+      const logEmpLower = String(log.empId || '').toLowerCase();
+      if (sadmId && logEmpLower === sadmId) return false;
+      if (!empMap.has(logEmpLower)) return false;
+      if (!log.date?.startsWith(activeMonthStr)) return false;
+      if (onlySelf && logEmpLower !== empLower) return false;
+      return true;
+    })
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    .slice(0, 50);
+
+  return `
+    <section class="card no-print">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('antiSpoofAuditLogTitle'))}</h2>
+          <p class="card-subtitle">${escapeHtml(tr('antiSpoofAuditLogSub'))}</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>${escapeHtml(tr('colEmployee'))}</th>
+              <th>${escapeHtml(tr('colDate'))}</th>
+              <th>${escapeHtml(tr('colDistance'))}</th>
+              <th>${escapeHtml(tr('colAccuracy'))}</th>
+              <th>${escapeHtml(tr('colPolygon'))}</th>
+              <th>${escapeHtml(tr('colSpoofStatus'))}</th>
+              <th>${escapeHtml(tr('colAuditDetails'))}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              logs.length
+                ? logs
+                    .map((log) => {
+                      const emp = empMap.get(String(log.empId).toLowerCase());
+                      return `
+                      <tr>
+                        <td><strong>${escapeHtml(emp?.name || log.empId)}</strong> <span class="mono">(${escapeHtml(emp?.displayId || log.empId)})</span></td>
+                        <td class="mono">${escapeHtml(log.date)} (${escapeHtml(log.actionType || 'PUNCH')})</td>
+                        <td>${log.distanceMeters != null ? `${log.distanceMeters}m` : '-'}</td>
+                        <td>${log.accuracy != null ? `${log.accuracy}m` : '-'}</td>
+                        <td>
+                          <span class="badge ${log.insidePolygon ? 'badge-success' : 'badge-danger'}">
+                            ${escapeHtml(log.insidePolygon ? tr('insideZone') : tr('outsideZone'))}
+                          </span>
+                        </td>
+                        <td>
+                          <span class="badge ${log.antiSpoofStatus === 'VERIFIED' ? 'badge-success' : 'badge-danger'}">
+                            ${escapeHtml(log.antiSpoofStatus === 'VERIFIED' ? tr('statusVerified') : tr('statusBlocked'))}
+                          </span>
+                        </td>
+                        <td>${escapeHtml((log.reasons || []).join('; ') || '-')}</td>
+                      </tr>
+                    `;
+                    })
+                    .join('')
+                : `<tr><td colspan="7" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+/* ==================== STAFF DASHBOARD ==================== */
+function renderStaffDashboard() {
+  const emp = appState.employees.find(
+    (e) => String(e.id).toLowerCase() === String(sessionUser.id).toLowerCase()
+  );
+  const { year, month } = parseActiveYearMonth();
+  const refDate = getReferenceDateForActiveMonth();
+
+  const showBalance = hasPermission(appState, ROLES.STAFF, 'showLeaveBalance');
+  const canApplyLeave = hasPermission(appState, ROLES.STAFF, 'canApplyLeave');
+  const showSummary = hasPermission(appState, ROLES.STAFF, 'showMonthlySummary');
+  const showStatusLog = hasPermission(appState, ROLES.STAFF, 'showAttendanceStatusLog');
+  const showAntiSpoof = hasPermission(appState, ROLES.STAFF, 'showAntiSpoofAuditLog');
+
+  const balances = calculateLeaveBalances(emp, appState.leaves, refDate);
+  const monthly = calculateMonthlySalaryCut(emp, appState.attendance, appState.leaves, year, month);
+  const myLeaves = appState.leaves.filter(
+    (l) => String(l.empId).toLowerCase() === String(emp.id).toLowerCase()
+  );
+
+  return `
+    ${renderAttendancePunchSection()}
+
+    ${showBalance ? renderLeaveBalanceSection(balances) : ''}
+
+    ${
+      showSummary
+        ? `
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${escapeHtml(tr('monthlySummaryTitle', { ym: activeMonthStr }))}</h2>
+            <p class="card-subtitle">${escapeHtml(tr('formulaSubtitle'))}</p>
+          </div>
+        </div>
+        <div class="formula-banner">
+          ${escapeHtml(tr('formulaBanner', {
+            days: monthly.daysInMonth,
+            offs: monthly.totalOffs,
+            el: monthly.approvedEL,
+            sl: monthly.approvedSL,
+            cut: monthly.salaryCutDays,
+          }))}
+        </div>
+        <div class="grid-4">
+          <div class="stat-card">
+            <div class="stat-label">${escapeHtml(tr('presentDaysLabel'))}</div>
+            <div class="stat-value">${monthly.presentDays}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">${escapeHtml(tr('totalOffsLabel'))}</div>
+            <div class="stat-value">${monthly.totalOffs}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">${escapeHtml(tr('approvedElSlLabel'))}</div>
+            <div class="stat-value">${monthly.approvedEL} + ${monthly.approvedSL}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">${escapeHtml(tr('salaryCutDaysLabel'))}</div>
+            <div class="stat-value" style="color:${monthly.salaryCutDays > 0 ? 'var(--danger)' : 'var(--success)'}">
+              ${monthly.salaryCutDays}
+            </div>
+            <div class="stat-note">${escapeHtml(tr('estDeductionLabel', { amt: monthly.deductionAmount.toLocaleString('en-IN') }))}</div>
+          </div>
+        </div>
+      </section>
+    `
+        : ''
+    }
+
+    ${canApplyLeave ? renderApplyLeaveSection(myLeaves) : ''}
+
+    ${renderAttendanceStatusLogSection(showStatusLog, true)}
+    ${renderAntiSpoofAuditLogSection(showAntiSpoof, true)}
+  `;
+}
+
+function renderLeaveBalanceSection(balances) {
+  return `
+    <section class="card">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('leaveBalanceTitle', { year: balances.year }))}</h2>
+          <p class="card-subtitle">${escapeHtml(tr('leaveExpiryNote', { year: balances.year, nextYear: balances.year + 1 }))}</p>
+        </div>
+        <div class="punch-actions">
+          ${
+            balances.advanceDebtEL > 0
+              ? `<span class="badge badge-danger">${escapeHtml(tr('advanceAdjustedBadge', { days: balances.advanceDebtEL }))}</span>`
+              : ''
+          }
+          ${
+            balances.expiredPrevYearEL > 0
+              ? `<span class="badge badge-warning">${escapeHtml(tr('expiredPrevElBadge', { days: balances.expiredPrevYearEL }))}</span>`
+              : ''
+          }
+        </div>
+      </div>
+      <div class="grid-4">
+        <div class="stat-card">
+          <div class="stat-label">${escapeHtml(tr('elAccruedLabel'))}</div>
+          <div class="stat-value">${balances.accruedEL}</div>
+          <div class="stat-note">${escapeHtml(tr('elAccruedNote', { max: balances.annualMaxEL }))}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">${escapeHtml(tr('elAvailableLabel'))}</div>
+          <div class="stat-value" style="color:var(--primary)">${balances.remainingEL}</div>
+          <div class="stat-note">${escapeHtml(tr('approvedUsedNote', { days: balances.usedEL }))}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">${escapeHtml(tr('slQuotaLabel'))}</div>
+          <div class="stat-value">${balances.slQuota}</div>
+          <div class="stat-note">${escapeHtml(tr('slQuotaNote'))}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">${escapeHtml(tr('slAvailableLabel'))}</div>
+          <div class="stat-value" style="color:var(--success)">${balances.remainingSL}</div>
+          <div class="stat-note">${escapeHtml(tr('approvedUsedNote', { days: balances.usedSL }))}</div>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderApplyLeaveSection(myLeaves) {
+  const isSpecial = activeLeaveTab === 'SPECIAL_ADVANCE';
+  const emp = appState.employees.find(
+    (e) => String(e.id).toLowerCase() === String(sessionUser.id).toLowerCase()
+  );
+  const bal = emp
+    ? calculateLeaveBalances(emp, appState.leaves, getReferenceDateForActiveMonth())
+    : { remainingEL: 0, annualRemainingEL: 0, remainingSL: 0 };
+  const elAvail = isSpecial ? bal.annualRemainingEL : bal.remainingEL;
+  const slAvail = bal.remainingSL;
+  const bothExhausted = isSpecial ? elAvail <= 0 : elAvail <= 0 && slAvail <= 0;
+
+  return `
+    <section class="card no-print">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('applyLeaveTitle'))}</h2>
+          <p class="card-subtitle">${escapeHtml(isSpecial ? tr('specialLeaveSub') : tr('regularLeaveSub'))}</p>
+        </div>
+        <div class="leave-mode-tabs" role="tablist">
+          <button
+            type="button"
+            class="nav-pill ${!isSpecial ? 'active' : ''}"
+            data-leave-mode-tab="REGULAR"
+          >
+            ${escapeHtml(tr('regularLeaveTab'))}
+          </button>
+          <button
+            type="button"
+            class="nav-pill ${isSpecial ? 'active' : ''}"
+            data-leave-mode-tab="SPECIAL_ADVANCE"
+          >
+            ${escapeHtml(tr('specialLeaveTab'))}
+          </button>
+        </div>
+      </div>
+      <div
+        id="leave-quota-alert"
+        class="alert alert-error ${bothExhausted ? '' : 'hidden'}"
+        style="margin-bottom:12px"
+      >
+        ${escapeHtml(elAvail <= 0 ? tr('elExhaustedMsg') : tr('slExhaustedMsg'))}
+      </div>
+      <form id="staff-leave-form" class="form-grid" data-el-avail="${elAvail}" data-sl-avail="${slAvail}">
+        <input id="leave-request-kind" type="hidden" value="${escapeHtml(activeLeaveTab)}" />
+        <div class="form-group" style="margin-bottom:0">
+          <label for="leave-type">${escapeHtml(tr('leaveTypeLabel'))}</label>
+          <select id="leave-type">
+            <option value="EL" ${elAvail <= 0 ? 'disabled' : ''}>
+              ${escapeHtml(tr('leaveTypeEL'))} (${elAvail})
+            </option>
+            ${
+              !isSpecial
+                ? `<option value="SL" ${slAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail > 0 ? 'selected' : ''}>
+                    ${escapeHtml(tr('leaveTypeSL'))} (${slAvail})
+                  </option>`
+                : ''
+            }
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="leave-duration-mode">${escapeHtml(tr('durationModeLabel'))}</label>
+          <select id="leave-duration-mode">
+            <option value="FULL">${escapeHtml(tr('fullDayOption'))}</option>
+            <option value="HALF" id="leave-half-option">${escapeHtml(tr('halfDayOption'))}</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="leave-start">${escapeHtml(tr('startDateLabel'))}</label>
+          <input id="leave-start" type="date" value="${activeMonthStr}-25" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="leave-end">${escapeHtml(tr('endDateLabel'))}</label>
+          <input id="leave-end" type="date" value="${activeMonthStr}-25" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="leave-days">${escapeHtml(tr('daysLabel'))}</label>
+          <input
+            id="leave-days"
+            type="number"
+            step="0.5"
+            min="0.5"
+            ${!isSpecial ? 'max="6"' : 'max="18"'}
+            value="${isSpecial ? '7' : '1'}"
+            required
+          />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="leave-reason">${escapeHtml(tr('reasonLabel'))}</label>
+          <input id="leave-reason" type="text" placeholder="${escapeHtml(tr('reasonPlaceholder'))}" required />
+        </div>
+        <div>
+          <button
+            id="leave-submit-btn"
+            type="submit"
+            class="btn ${isSpecial ? 'btn-dark' : 'btn-primary'} btn-full"
+            ${bothExhausted ? 'disabled' : ''}
+          >
+            ${escapeHtml(isSpecial ? tr('submitSpecialLeaveBtn') : tr('submitLeaveBtn'))}
+          </button>
+        </div>
+      </form>
+
+      <div class="table-wrap" style="margin-top:18px">
+        <table>
+          <thead>
+            <tr>
+              <th>${escapeHtml(tr('leaveTypeLabel'))}</th>
+              <th>${escapeHtml(tr('colDate'))}</th>
+              <th>${escapeHtml(tr('daysLabel'))}</th>
+              <th>${escapeHtml(tr('reasonLabel'))}</th>
+              <th>${escapeHtml(tr('colStatus'))}</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              myLeaves.length
+                ? myLeaves
+                    .map(
+                      (lv) => `
+                <tr>
+                  <td>
+                    <strong>${escapeHtml(lv.type)}</strong>
+                    ${
+                      lv.requestKind === 'SPECIAL_ADVANCE'
+                        ? `<span class="badge badge-warning" style="margin-left:4px">${escapeHtml(tr('specialAdvanceBadge'))}</span>`
+                        : ''
+                    }
+                  </td>
+                  <td>${escapeHtml(lv.startDate)} → ${escapeHtml(lv.endDate)}</td>
+                  <td>${lv.days}</td>
+                  <td>${escapeHtml(lv.reason)}</td>
+                  <td>
+                    <span class="badge ${
+                      lv.status === 'APPROVED'
+                        ? 'badge-success'
+                        : lv.status === 'REJECTED'
+                        ? 'badge-danger'
+                        : 'badge-warning'
+                    }">${escapeHtml(lv.status)}</span>
+                  </td>
+                </tr>
+              `
+                    )
+                    .join('')
+                : `<tr><td colspan="5" style="color:var(--text-muted)">${escapeHtml(tr('noLeavesYet'))}</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function bindSelfLeaveFormEvent() {
+  document.querySelectorAll('[data-leave-mode-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeLeaveTab = btn.getAttribute('data-leave-mode-tab') || 'REGULAR';
+      renderRoot();
+    });
+  });
+
+  const leaveForm = document.getElementById('staff-leave-form');
+  if (leaveForm) {
+    const durSel = document.getElementById('leave-duration-mode');
+    const halfOpt = document.getElementById('leave-half-option');
+    const startEl = document.getElementById('leave-start');
+    const endEl = document.getElementById('leave-end');
+    const daysEl = document.getElementById('leave-days');
+    const typeEl = document.getElementById('leave-type');
+    const submitBtn = document.getElementById('leave-submit-btn');
+    const quotaAlertEl = document.getElementById('leave-quota-alert');
+    const elAvail = Number(leaveForm.getAttribute('data-el-avail') || 0);
+    const slAvail = Number(leaveForm.getAttribute('data-sl-avail') || 0);
+
+    const syncDurationInputs = () => {
+      const selectedType = typeEl?.value || 'EL';
+      if (halfOpt) {
+        const isSL = selectedType === 'SL';
+        halfOpt.disabled = isSL;
+        halfOpt.hidden = isSL;
+        if (isSL && durSel?.value === 'HALF') {
+          durSel.value = 'FULL';
+        }
+      }
+
+      const mode = durSel?.value || 'FULL';
+      if (mode === 'HALF') {
+        if (endEl && startEl) endEl.value = startEl.value;
+        if (endEl) endEl.readOnly = true;
+        if (daysEl) {
+          daysEl.value = '0.5';
+          daysEl.readOnly = true;
+        }
+      } else {
+        if (endEl) endEl.readOnly = false;
+        if (daysEl) daysEl.readOnly = false;
+        if (startEl?.value && endEl?.value) {
+          const s = new Date(`${startEl.value}T00:00:00`);
+          const e = new Date(`${endEl.value}T00:00:00`);
+          if (!Number.isNaN(s.getTime()) && !Number.isNaN(e.getTime())) {
+            if (e < s) {
+              endEl.value = startEl.value;
+              if (daysEl) daysEl.value = '1';
+            } else {
+              const diffDays = Math.round((e - s) / 86400000) + 1;
+              if (daysEl) daysEl.value = String(diffDays);
+            }
+          }
+        }
+      }
+      if (daysEl && activeLeaveTab === 'REGULAR') {
+        if (selectedType === 'EL') daysEl.max = '6';
+        else daysEl.max = '4';
+      } else if (daysEl) {
+        daysEl.max = '18';
+      }
+
+      const activeAvail = selectedType === 'SL' ? slAvail : elAvail;
+      const exhausted = activeAvail <= 0;
+      if (submitBtn) submitBtn.disabled = exhausted;
+      if (quotaAlertEl) {
+        if (exhausted) {
+          quotaAlertEl.textContent = selectedType === 'SL' ? tr('slExhaustedMsg') : tr('elExhaustedMsg');
+          quotaAlertEl.classList.remove('hidden');
+        } else {
+          quotaAlertEl.classList.add('hidden');
+        }
+      }
+    };
+
+    durSel?.addEventListener('change', syncDurationInputs);
+    typeEl?.addEventListener('change', syncDurationInputs);
+    startEl?.addEventListener('change', syncDurationInputs);
+    endEl?.addEventListener('change', syncDurationInputs);
+    syncDurationInputs();
+
+    leaveForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const res = applyLeave(
+        appState,
+        sessionUser,
+        {
+          requestKind: document.getElementById('leave-request-kind').value,
+          durationMode: document.getElementById('leave-duration-mode').value,
+          type: document.getElementById('leave-type').value,
+          startDate: document.getElementById('leave-start').value,
+          endDate: document.getElementById('leave-end').value,
+          days: document.getElementById('leave-days').value,
+          reason: document.getElementById('leave-reason').value,
+        },
+        getReferenceDateForActiveMonth()
+      );
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      appState = res.state;
+      syncLiveAction('applyLeave', {
+        empId: sessionUser.id,
+        requestKind: res.leave.requestKind,
+        type: res.leave.type,
+        startDate: res.leave.startDate,
+        endDate: res.leave.endDate,
+        days: res.leave.days,
+        reason: res.leave.reason,
+      });
+      showToast(tr('leaveSubmitted'), 'success');
+      renderRoot();
+    });
+  }
+}
+
+function bindStaffEvents() {
+  bindAttendancePunchEvents();
+  bindSelfLeaveFormEvent();
+}
+
+/* ==================== SHARED MANAGEMENT SECTIONS ==================== */
+function renderSalaryCutReportSection(allowExport) {
+  if (!allowExport) return '';
+  const { year, month } = parseActiveYearMonth();
+  const monthsList = resolveReportPeriodMonths(year, month, activeReportPeriod);
+  const periodLabel = formatPeriodLabel(monthsList, activeReportPeriod);
+  const showSalaryCols = hasPermission(appState, sessionUser.role, 'showSalaryColumns');
+
+  const rows = getReportSubjectUsers()
+    .filter((emp) => ATTENDANCE_TRACKED_ROLES.includes(emp.role))
+    .map((emp) =>
+      calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod)
+    );
+
+  const periodTotalDays = rows[0]?.daysInMonth ?? getDaysInMonth(year, month);
+
+  const totals = rows.reduce(
+    (acc, r) => {
+      acc.present += r.presentDays;
+      acc.offs += r.totalOffs;
+      acc.el += r.approvedEL;
+      acc.sl += r.approvedSL;
+      acc.cut += r.salaryCutDays;
+      acc.expHours += r.presentExpectedHours;
+      acc.workedHours += r.actualWorkedHours;
+      acc.gross += r.periodSalary;
+      acc.deduction += r.deductionAmount;
+      acc.net += r.netPayable;
+      return acc;
+    },
+    { present: 0, offs: 0, el: 0, sl: 0, cut: 0, expHours: 0, workedHours: 0, gross: 0, deduction: 0, net: 0 }
+  );
+  const totalDiffHours = Math.round((totals.workedHours - totals.expHours + Number.EPSILON) * 100) / 100;
+
+  return `
+    <section class="card printable-report-card">
+      <div class="print-only-header">
+        <h2 style="margin:0">${escapeHtml(tr('salaryCutReportTitle', { ym: periodLabel, days: periodTotalDays }))}</h2>
+        <p style="margin:4px 0 0;font-size:11px">
+          ${escapeHtml(tr('salaryCutReportSub', { days: periodTotalDays }))}
+        </p>
+      </div>
+
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('salaryCutReportTitle', { ym: periodLabel, days: periodTotalDays }))}</h2>
+          <p class="card-subtitle">${escapeHtml(tr('salaryCutReportSub', { days: periodTotalDays }))}</p>
+        </div>
+        <div class="punch-actions no-print">
+          <label class="lang-select-wrap inline" for="report-period-select">
+            <span>${escapeHtml(tr('periodLabel'))}:</span>
+            <select id="report-period-select" class="lang-select">
+              <option value="1m" ${activeReportPeriod === '1m' ? 'selected' : ''}>${escapeHtml(tr('period1m'))}</option>
+              <option value="2m" ${activeReportPeriod === '2m' ? 'selected' : ''}>${escapeHtml(tr('period2m'))}</option>
+              <option value="3m" ${activeReportPeriod === '3m' ? 'selected' : ''}>${escapeHtml(tr('period3m'))}</option>
+              <option value="4m" ${activeReportPeriod === '4m' ? 'selected' : ''}>${escapeHtml(tr('period4m'))}</option>
+              <option value="year" ${activeReportPeriod === 'year' ? 'selected' : ''}>${escapeHtml(tr('periodYear'))}</option>
+            </select>
+          </label>
+          <button id="btn-export-csv" type="button" class="btn btn-primary btn-sm">${escapeHtml(tr('exportCsvBtn'))}</button>
+          <button id="btn-print-report" type="button" class="btn btn-outline btn-sm">${escapeHtml(tr('printReportBtn'))}</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>${escapeHtml(tr('colId'))}</th>
+              <th>${escapeHtml(tr('colEmployee'))}</th>
+              <th>${escapeHtml(tr('colRole'))}</th>
+              <th>${escapeHtml(tr('colPresent'))}</th>
+              <th>${escapeHtml(tr('colTotalOffs'))}</th>
+              <th>${escapeHtml(tr('colApprovedEl'))}</th>
+              <th>${escapeHtml(tr('colApprovedSl'))}</th>
+              <th>${escapeHtml(tr('colSalaryCut'))}</th>
+              <th>${escapeHtml(tr('colExpectedHours'))}</th>
+              <th>${escapeHtml(tr('colWorkedHours'))}</th>
+              <th>${escapeHtml(tr('colHoursDiff'))}</th>
+              ${
+                showSalaryCols
+                  ? `
+                <th class="text-right">${escapeHtml(tr('colMonthlySalary'))}</th>
+                <th class="text-right">${escapeHtml(tr('colDeduction'))}</th>
+                <th class="text-right">${escapeHtml(tr('colNetPayable'))}</th>
+              `
+                  : ''
+              }
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (r) => `
+              <tr>
+                <td class="mono">${escapeHtml(r.empId)}</td>
+                <td><strong>${escapeHtml(r.name)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(r.department)}</small></td>
+                <td>${escapeHtml(r.role)}</td>
+                <td>${r.presentDays}</td>
+                <td>${r.totalOffs}</td>
+                <td>${r.approvedEL}</td>
+                <td>${r.approvedSL}</td>
+                <td><strong style="color:${r.salaryCutDays > 0 ? 'var(--danger)' : 'var(--success)'}">${r.salaryCutDays}</strong></td>
+                <td>${r.presentExpectedHours}h</td>
+                <td>${r.actualWorkedHours}h</td>
+                <td>${formatHoursDiffHtml(r.diffHours)}</td>
+                ${
+                  showSalaryCols
+                    ? `
+                  <td class="text-right">
+                    ₹${r.periodSalary.toLocaleString('en-IN')}<br>
+                    <small style="color:var(--text-muted)">${
+                      r.monthCount > 1
+                        ? `₹${r.monthlySalary.toLocaleString('en-IN')}/mo`
+                        : `${escapeHtml(tr('colPerDayRate'))}: ₹${r.perDaySalary.toLocaleString('en-IN')}`
+                    }</small>
+                  </td>
+                  <td class="text-right">₹${r.deductionAmount.toLocaleString('en-IN')}</td>
+                  <td class="text-right"><strong>₹${r.netPayable.toLocaleString('en-IN')}</strong></td>
+                `
+                    : ''
+                }
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+          <tfoot>
+            <tr style="background:var(--surface-muted);font-weight:700">
+              <td colspan="3">${escapeHtml(tr('totalsLabel', { n: rows.length }))}</td>
+              <td>${Math.round(totals.present * 100) / 100}</td>
+              <td>${Math.round(totals.offs * 100) / 100}</td>
+              <td>${Math.round(totals.el * 100) / 100}</td>
+              <td>${Math.round(totals.sl * 100) / 100}</td>
+              <td style="color:var(--danger)">${Math.round(totals.cut * 100) / 100}</td>
+              <td>${Math.round(totals.expHours * 100) / 100}h</td>
+              <td>${Math.round(totals.workedHours * 100) / 100}h</td>
+              <td>${formatHoursDiffHtml(totalDiffHours)}</td>
+              ${
+                showSalaryCols
+                  ? `
+                <td class="text-right">₹${totals.gross.toLocaleString('en-IN')}</td>
+                <td class="text-right">₹${totals.deduction.toLocaleString('en-IN')}</td>
+                <td class="text-right">₹${totals.net.toLocaleString('en-IN')}</td>
+              `
+                  : ''
+              }
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderLeaveApprovalSection(allowApprove) {
+  if (!allowApprove) return '';
+  const empMap = new Map(appState.employees.map((e) => [String(e.id).toLowerCase(), e]));
+  const sortedLeaves = [...appState.leaves].sort((a, b) => {
+    if (a.status === 'PENDING' && b.status !== 'PENDING') return -1;
+    if (a.status !== 'PENDING' && b.status === 'PENDING') return 1;
+    return String(b.createdAt).localeCompare(String(a.createdAt));
+  });
+
+  return `
+    <section class="card no-print">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('leaveApprovalTitle'))}</h2>
+          <p class="card-subtitle">${escapeHtml(tr('leaveApprovalSub'))}</p>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>${escapeHtml(tr('colEmployee'))}</th>
+              <th>${escapeHtml(tr('leaveTypeLabel'))}</th>
+              <th>${escapeHtml(tr('colDate'))}</th>
+              <th>${escapeHtml(tr('daysLabel'))}</th>
+              <th>${escapeHtml(tr('reasonLabel'))}</th>
+              <th>${escapeHtml(tr('colStatus'))}</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sortedLeaves
+              .map((lv) => {
+                const emp = empMap.get(String(lv.empId).toLowerCase());
+                const isSelfLeave =
+                  String(lv.empId).toLowerCase() === String(sessionUser.id).toLowerCase();
+                const reviewCheck = emp
+                  ? canActorReviewLeave(sessionUser, emp, lv)
+                  : { allowed: false, reason: 'Employee not found.' };
+                return `
+                <tr>
+                  <td><strong>${escapeHtml(emp?.name || lv.empId)}</strong> <span class="mono">(${escapeHtml(emp?.displayId || lv.empId)})</span><br><small style="color:var(--text-muted)">${escapeHtml(emp?.role || '')}</small></td>
+                  <td>
+                    ${escapeHtml(lv.type)}
+                    ${
+                      lv.requestKind === 'SPECIAL_ADVANCE'
+                        ? `<br><span class="badge badge-warning">${escapeHtml(tr('specialAdvanceBadge'))}</span>`
+                        : ''
+                    }
+                  </td>
+                  <td>${escapeHtml(lv.startDate)} → ${escapeHtml(lv.endDate)}</td>
+                  <td>${lv.days}</td>
+                  <td>${escapeHtml(lv.reason)}</td>
+                  <td>
+                    <span class="badge ${
+                      lv.status === 'APPROVED'
+                        ? 'badge-success'
+                        : lv.status === 'REJECTED'
+                        ? 'badge-danger'
+                        : 'badge-warning'
+                    }">${escapeHtml(lv.status)}</span>
+                  </td>
+                  <td>
+                    ${
+                      lv.status === 'PENDING'
+                        ? reviewCheck.allowed
+                          ? `
+                        <div class="punch-actions">
+                          <button type="button" class="btn btn-success btn-sm" data-approve-leave="${escapeHtml(lv.id)}">${escapeHtml(tr('approveBtn'))}</button>
+                          <button type="button" class="btn btn-danger btn-sm" data-reject-leave="${escapeHtml(lv.id)}">${escapeHtml(tr('rejectBtn'))}</button>
+                        </div>
+                      `
+                          : `<span class="badge badge-locked">${escapeHtml(isSelfLeave ? tr('selfApprovalBlocked') : tr('upperRoleRequired', { role: emp?.role || '' }))}</span>`
+                        : `<span style="color:var(--text-muted)">By ${escapeHtml(lv.reviewedBy || '-')}</span>`
+                    }
+                  </td>
+                </tr>
+              `;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function getAllowedCreatableRolesForActor(actorRole) {
+  if (actorRole === ROLES.SUPER_ADMIN) {
+    return [ROLES.STAFF, ROLES.COORDINATOR, ROLES.MANAGER, ROLES.SENIOR_MANAGER, ROLES.OWNER];
+  }
+  if (actorRole === ROLES.OWNER) {
+    return [ROLES.STAFF, ROLES.COORDINATOR, ROLES.MANAGER, ROLES.SENIOR_MANAGER];
+  }
+  if (actorRole === ROLES.SENIOR_MANAGER) {
+    return [ROLES.STAFF, ROLES.COORDINATOR, ROLES.MANAGER];
+  }
+  if (actorRole === ROLES.MANAGER) {
+    return [ROLES.STAFF, ROLES.COORDINATOR];
+  }
+  if (actorRole === ROLES.COORDINATOR) {
+    return [ROLES.STAFF];
+  }
+  return [];
+}
+
+function renderUserManagementSection(allowManage) {
+  if (!allowManage) return '';
+  const refDate = getReferenceDateForActiveMonth();
+  const { year, month } = parseActiveYearMonth();
+  const daysInMonth = getDaysInMonth(year, month);
+  const showSalaryCols = hasPermission(appState, sessionUser.role, 'showSalaryColumns');
+  const creatableRoles = getAllowedCreatableRolesForActor(sessionUser.role);
+  const editingTarget = editingUserId
+    ? appState.employees.find((e) => String(e.id).toLowerCase() === String(editingUserId).toLowerCase())
+    : null;
+
+  return `
+    <section class="card no-print">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('userMgmtTitle'))}</h2>
+          <p class="card-subtitle">${escapeHtml(tr('userMgmtSub'))}</p>
+        </div>
+      </div>
+
+      <form id="user-mgmt-form" class="form-grid" style="margin-bottom:18px">
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-id">${escapeHtml(tr('userIdLabel'))}</label>
+          <input id="new-emp-id" type="text" value="${escapeHtml(editingTarget ? (editingTarget.displayId || editingTarget.id) : '')}" placeholder="e.g. EMP104" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-name">${escapeHtml(tr('fullNameLabel'))}</label>
+          <input id="new-emp-name" type="text" value="${escapeHtml(editingTarget ? editingTarget.name : '')}" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-role">${escapeHtml(tr('colRole'))}</label>
+          <select id="new-emp-role">
+            ${creatableRoles
+              .map(
+                (r) => `<option value="${escapeHtml(r)}" ${editingTarget?.role === r ? 'selected' : ''}>${escapeHtml(r)}</option>`
+              )
+              .join('')}
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-dept">${escapeHtml(tr('departmentLabel'))}</label>
+          <input id="new-emp-dept" type="text" value="${escapeHtml(editingTarget ? editingTarget.department : 'Clinic Operations')}" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-shift-start">${escapeHtml(tr('shiftStartLabel'))}</label>
+          <input id="new-emp-shift-start" type="time" value="${escapeHtml(editingTarget?.shiftStart || '09:30')}" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-shift-end">${escapeHtml(tr('shiftEndLabel'))}</label>
+          <input id="new-emp-shift-end" type="time" value="${escapeHtml(editingTarget?.shiftEnd || '18:30')}" required />
+        </div>
+        ${
+          showSalaryCols
+            ? `
+          <div class="form-group" style="margin-bottom:0">
+            <label for="new-emp-salary">${escapeHtml(tr('salaryLabel'))}</label>
+            <input id="new-emp-salary" type="number" min="0" value="${editingTarget ? Number(editingTarget.monthlySalary || 0) : 30000}" required />
+          </div>
+        `
+            : `<input id="new-emp-salary" type="hidden" value="${editingTarget ? Number(editingTarget.monthlySalary || 0) : 0}" />`
+        }
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-password">${escapeHtml(tr('newPasswordLabel'))}</label>
+          <input
+            id="new-emp-password"
+            type="text"
+            placeholder="${escapeHtml(editingTarget ? tr('editPasswordHint') : 'Exact case password')}"
+            ${editingTarget ? '' : 'required'}
+          />
+        </div>
+        <div class="punch-actions">
+          <button type="submit" class="btn btn-primary">${escapeHtml(editingTarget ? tr('saveUserBtn') : tr('addUserBtn'))}</button>
+          ${
+            editingTarget
+              ? `<button id="cancel-edit-user-btn" type="button" class="btn btn-secondary">${escapeHtml(tr('cancelEditBtn'))}</button>`
+              : ''
+          }
+        </div>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>${escapeHtml(tr('colId'))}</th>
+              <th>${escapeHtml(tr('fullNameLabel'))}</th>
+              <th>${escapeHtml(tr('colRole'))}</th>
+              <th>${escapeHtml(tr('departmentLabel'))}</th>
+              <th>${escapeHtml(tr('colShift'))}</th>
+              <th>EL</th>
+              <th>SL</th>
+              ${showSalaryCols ? `<th>${escapeHtml(tr('colMonthlySalary'))}</th>` : ''}
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${appState.employees
+              .map((emp) => {
+                const isAttendanceTracked = ATTENDANCE_TRACKED_ROLES.includes(emp.role);
+                const bal = isAttendanceTracked ? calculateLeaveBalances(emp, appState.leaves, refDate) : null;
+                const empLower = String(emp.id).toLowerCase();
+                const isSelf = empLower === String(sessionUser.id).toLowerCase();
+                const canTouch = creatableRoles.includes(emp.role);
+                const isEditingSalary =
+                  showSalaryCols &&
+                  isAttendanceTracked &&
+                  editingSalaryUserId &&
+                  String(editingSalaryUserId).toLowerCase() === empLower;
+                const monthlySal = Number(emp.monthlySalary || 0);
+                const perDay = daysInMonth > 0 ? Math.round((monthlySal / daysInMonth) * 100) / 100 : 0;
+
+                return `
+                <tr>
+                  <td class="mono">${escapeHtml(emp.displayId || emp.id)}</td>
+                  <td><strong>${escapeHtml(emp.name)}</strong></td>
+                  <td><span class="badge badge-role">${escapeHtml(emp.role)}</span></td>
+                  <td>${escapeHtml(emp.department)}</td>
+                  <td class="mono">${escapeHtml(emp.shiftStart || '09:30')}–${escapeHtml(emp.shiftEnd || '18:30')}</td>
+                  <td>${bal ? `${bal.remainingEL} / ${bal.accruedEL}` : '—'}</td>
+                  <td>${bal ? `${bal.remainingSL} / ${bal.slQuota}` : '—'}</td>
+                  ${
+                    showSalaryCols
+                      ? `
+                    <td>
+                      ${
+                        !isAttendanceTracked
+                          ? `<span style="color:var(--text-muted)">—</span>`
+                          : isEditingSalary
+                          ? `
+                        <div class="punch-actions">
+                          <input
+                            id="inline-salary-input"
+                            type="number"
+                            min="0"
+                            value="${monthlySal}"
+                            style="width:110px;padding:5px 8px"
+                          />
+                          <button type="button" class="btn btn-success btn-sm" data-save-salary="${escapeHtml(emp.id)}">${escapeHtml(tr('saveSalaryBtn'))}</button>
+                          <button type="button" class="btn btn-secondary btn-sm" id="cancel-inline-salary-btn">${escapeHtml(tr('cancelBtn'))}</button>
+                        </div>
+                      `
+                          : `
+                        ₹${monthlySal.toLocaleString('en-IN')}<br>
+                        <small style="color:var(--text-muted)">${escapeHtml(tr('colPerDayRate'))}: ₹${perDay.toLocaleString('en-IN')}</small>
+                      `
+                      }
+                    </td>
+                  `
+                      : ''
+                  }
+                  <td>
+                    ${
+                      isSelf
+                        ? `<span style="color:var(--text-muted)">Current User</span>`
+                        : canTouch
+                        ? `
+                        <div class="punch-actions">
+                          ${
+                            showSalaryCols && isAttendanceTracked && !isEditingSalary
+                              ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-salary="${escapeHtml(emp.id)}">${escapeHtml(tr('editSalaryBtn'))}</button>`
+                              : ''
+                          }
+                          <button type="button" class="btn btn-outline btn-sm" data-edit-emp="${escapeHtml(emp.id)}">${escapeHtml(tr('editBtn'))}</button>
+                          <button type="button" class="btn btn-danger btn-sm" data-delete-emp="${escapeHtml(emp.id)}">${escapeHtml(tr('deleteBtn'))}</button>
+                        </div>
+                      `
+                        : `<span style="color:var(--text-muted)">Restricted</span>`
+                    }
+                  </td>
+                </tr>
+              `;
+              })
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function renderVisibilityControlsSection(isSuperAdmin) {
+  const lowerRolesMap = {
+    owner: 'Senior Manager, Manager, Coordinator, Staff',
+    seniorManager: 'Manager, Coordinator, Staff',
+    manager: 'Coordinator, Staff',
+    coordinator: 'Staff',
+    staff: '',
+  };
+  const groups = [
+    { key: 'staff', title: 'Staff', badge: 'Staff' },
+    { key: 'coordinator', title: 'Coordinator', badge: 'Coordinator' },
+    { key: 'manager', title: 'Manager', badge: 'Manager' },
+    { key: 'seniorManager', title: 'Senior Manager', badge: 'Senior Manager' },
+    ...(isSuperAdmin ? [{ key: 'owner', title: 'Owner', badge: 'Owner' }] : []),
+  ];
+
+  return `
+    <section class="card no-print">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">${escapeHtml(tr('visibilityTitle'))}</h2>
+          <p class="card-subtitle">${escapeHtml(isSuperAdmin ? tr('visibilitySub') : tr('ownerVisibilitySub'))}</p>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        ${groups
+          .map((grp) => {
+            const controls = VISIBILITY_CONTROL_META[grp.key];
+            const current = appState.visibility[grp.key];
+            const locks = appState.visibilityLocks?.[grp.key] || {};
+            return `
+            <div class="visibility-role-card">
+              <div class="visibility-role-title">
+                <span>${escapeHtml(grp.title)}</span>
+                <span class="badge badge-role">${escapeHtml(grp.badge)}</span>
+              </div>
+              ${controls
+                .map((ctrl) => {
+                  const locked = Boolean(locks[ctrl.key]);
+                  const disabledForActor = !isSuperAdmin && locked;
+                  const labelText = ctrl.labels[currentLang] || ctrl.labels.en;
+                  return `
+                  <div class="toggle-row">
+                    <div class="toggle-info">
+                      <strong>${escapeHtml(labelText)}</strong>
+                      <span>${escapeHtml(ctrl.desc)}</span>
+                      ${
+                        isSuperAdmin
+                          ? locked
+                            ? `<span class="badge badge-locked" style="margin-top:4px;display:inline-flex">🔒 ${escapeHtml(tr('lockedBadge'))}</span>`
+                            : `<span class="badge badge-unlocked" style="margin-top:4px;display:inline-flex">🔓 ${escapeHtml(tr('unlockedLabel'))} (${escapeHtml(
+                                lowerRolesMap[grp.key]
+                                  ? `${tr('lowerRolesPrefix')} ${lowerRolesMap[grp.key]}`
+                                  : tr('noLowerRoles')
+                              )})</span>`
+                          : ''
+                      }
+                    </div>
+                    <div class="toggle-controls-group">
+                      ${
+                        isSuperAdmin
+                          ? `
+                        <button
+                          type="button"
+                          class="lock-chip ${locked ? 'locked' : 'unlocked'}"
+                          aria-pressed="${locked ? 'true' : 'false'}"
+                          title="${escapeHtml(locked ? tr('lockedBadge') : tr('unlockedBadge'))}"
+                          data-lock-role="${escapeHtml(grp.key)}"
+                          data-lock-key="${escapeHtml(ctrl.key)}"
+                          data-lock-next="${locked ? '0' : '1'}"
+                        >
+                          ${locked ? '🔒' : '🔓'} ${escapeHtml(locked ? tr('lockSwitchLabel') : tr('unlockedLabel'))}
+                        </button>
+                      `
+                          : ''
+                      }
+                      <label class="switch" title="${escapeHtml(labelText)}">
+                        <input
+                          type="checkbox"
+                          data-vis-role="${escapeHtml(grp.key)}"
+                          data-vis-key="${escapeHtml(ctrl.key)}"
+                          ${current[ctrl.key] ? 'checked' : ''}
+                          ${disabledForActor ? 'disabled' : ''}
+                        />
+                        <span class="slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                `;
+                })
+                .join('')}
+            </div>
+          `;
+          })
+          .join('')}
+      </div>
+    </section>
+  `;
+}
+
+function renderGeofenceEditorSection(canEditZone, isSuperAdmin) {
+  if (!canEditZone && !isSuperAdmin) return '';
+  const g = appState.geofence;
+  const polyText = (g.polygonPoints || []).map((pt) => `${pt[0]}, ${pt[1]}`).join('\n');
+
+  return `
+    <div class="grid-2 no-print">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">${escapeHtml(tr('geofenceCfgTitle'))}</h2>
+            <p class="card-subtitle">${escapeHtml(tr('geofenceCfgSub'))}</p>
+          </div>
+        </div>
+        <form id="geofence-settings-form">
+          <div class="form-group">
+            <label for="cfg-office-name">${escapeHtml(tr('officeNameLabel'))}</label>
+            <input id="cfg-office-name" type="text" value="${escapeHtml(g.officeName)}" required />
+          </div>
+          <div class="form-group">
+            <label for="cfg-office-address">${escapeHtml(tr('officeAddressLabel'))}</label>
+            <input id="cfg-office-address" type="text" value="${escapeHtml(g.officeAddress || '')}" required />
+          </div>
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="cfg-office-lat">${escapeHtml(tr('centerLatLabel'))}</label>
+              <input id="cfg-office-lat" type="number" step="0.000001" value="${g.officeLat}" required />
+            </div>
+            <div class="form-group">
+              <label for="cfg-office-lng">${escapeHtml(tr('centerLngLabel'))}</label>
+              <input id="cfg-office-lng" type="number" step="0.000001" value="${g.officeLng}" required />
+            </div>
+            <div class="form-group">
+              <label for="cfg-radius">${escapeHtml(tr('radiusMetersLabel'))}</label>
+              <input id="cfg-radius" type="number" min="15" value="${g.allowedRadiusMeters}" required />
+            </div>
+            <div class="form-group">
+              <label for="cfg-max-acc">${escapeHtml(tr('maxAccLabel'))}</label>
+              <input id="cfg-max-acc" type="number" min="10" value="${g.maxAccuracyMeters}" required />
+            </div>
+            <div class="form-group">
+              <label for="cfg-max-speed">${escapeHtml(tr('maxSpeedLabel'))}</label>
+              <input id="cfg-max-speed" type="number" min="20" value="${g.maxTravelSpeedKmh}" required />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="cfg-polygon-points">${escapeHtml(tr('polygonPointsLabel'))}</label>
+            <textarea id="cfg-polygon-points" class="polygon-textarea">${escapeHtml(polyText)}</textarea>
+          </div>
+          <button type="submit" class="btn btn-primary">${escapeHtml(tr('saveGeofenceBtn'))}</button>
+        </form>
+
+        <div class="sim-box">
+          <div class="sim-box-header">${escapeHtml(tr('zoneTestTitle'))}</div>
+          <div class="form-grid">
+            <div class="form-group" style="margin-bottom:0">
+              <label for="zone-test-lat">${escapeHtml(tr('testLatLabel'))}</label>
+              <input id="zone-test-lat" type="number" step="0.000001" value="${g.officeLat}" />
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+              <label for="zone-test-lng">${escapeHtml(tr('testLngLabel'))}</label>
+              <input id="zone-test-lng" type="number" step="0.000001" value="${g.officeLng}" />
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+              <label for="zone-test-acc">${escapeHtml(tr('testAccLabel'))}</label>
+              <input id="zone-test-acc" type="number" value="15" />
+            </div>
+            <div>
+              <button id="btn-run-zone-test" type="button" class="btn btn-dark btn-full">${escapeHtml(tr('runZoneTestBtn'))}</button>
+            </div>
+          </div>
+          <div id="zone-test-output" class="notice-banner hidden" style="margin-top:10px"></div>
+        </div>
+      </section>
+
+      ${
+        isSuperAdmin
+          ? `
+        <section class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">${escapeHtml(tr('rootSecurityTitle'))}</h2>
+              <p class="card-subtitle">${escapeHtml(tr('rootSecuritySub'))}</p>
+            </div>
+          </div>
+
+          <form id="super-admin-creds-form" style="margin-bottom:22px">
+            <div class="form-group">
+              <label for="cfg-sadm-id">${escapeHtml(tr('newAdminIdLabel'))}</label>
+              <input id="cfg-sadm-id" type="text" value="${escapeHtml(appState.superAdminAuth?.displayId || '')}" required />
+            </div>
+            <div class="form-group">
+              <label for="cfg-sadm-pw">${escapeHtml(tr('newAdminPwLabel'))}</label>
+              <input id="cfg-sadm-pw" type="password" placeholder="••••••" />
+            </div>
+            <button type="submit" class="btn btn-dark">${escapeHtml(tr('saveAdminCredsBtn'))}</button>
+          </form>
+
+          <form id="backend-settings-form">
+            <div class="form-group">
+              <label for="cfg-backend-mode">${escapeHtml(tr('backendModeLabel'))}</label>
+              <select id="cfg-backend-mode">
+                <option value="demo" ${appState.mode === 'demo' ? 'selected' : ''}>Demo Mode (Local Hashed Storage)</option>
+                <option value="live" ${appState.mode === 'live' ? 'selected' : ''}>Live Google Apps Script (Code.gs)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="cfg-gas-url">${escapeHtml(tr('gasUrlLabel'))}</label>
+              <input
+                id="cfg-gas-url"
+                type="url"
+                placeholder="https://script.google.com/macros/s/.../exec"
+                value="${escapeHtml(appState.appsScriptUrl)}"
+              />
+            </div>
+            <button type="submit" class="btn btn-primary">${escapeHtml(tr('saveBackendBtn'))}</button>
+          </form>
+        </section>
+      `
+          : `
+        <section class="card">
+          <div class="notice-banner">${escapeHtml(tr('ownerRestrictedNotice'))}</div>
+        </section>
+      `
+      }
+    </div>
+  `;
+}
+
+function bindSharedManagementEvents() {
+  document.getElementById('report-period-select')?.addEventListener('change', (e) => {
+    activeReportPeriod = e.target.value || '1m';
+    renderRoot();
+  });
+
+  document.getElementById('btn-export-csv')?.addEventListener('click', () => {
+    const { year, month } = parseActiveYearMonth();
+    const showSalaryCols = hasPermission(appState, sessionUser.role, 'showSalaryColumns');
+    const monthsList = resolveReportPeriodMonths(year, month, activeReportPeriod);
+    const periodLabel = formatPeriodLabel(monthsList, activeReportPeriod);
+    const rows = getReportSubjectUsers()
+      .filter((emp) => ATTENDANCE_TRACKED_ROLES.includes(emp.role))
+      .map((emp) =>
+        calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod)
+      );
+    const csv = generateSalaryCutCsv(rows, year, month, showSalaryCols, periodLabel);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const filename = `monthly-report-${activeMonthStr}-${activeReportPeriod}.csv`;
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    showToast(tr('csvExportedToast', { file: filename }), 'success');
+  });
+
+  document.getElementById('btn-print-report')?.addEventListener('click', () => {
+    window.print();
+  });
+
+  document.querySelectorAll('[data-approve-leave]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-approve-leave');
+      const res = reviewLeave(appState, sessionUser, id, 'APPROVED');
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      appState = res.state;
+      showToast(tr('leaveApprovedToast'), 'success');
+      renderRoot();
+    });
+  });
+
+  document.querySelectorAll('[data-reject-leave]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-reject-leave');
+      const res = reviewLeave(appState, sessionUser, id, 'REJECTED');
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      appState = res.state;
+      showToast(tr('leaveRejectedToast'), 'info');
+      renderRoot();
+    });
+  });
+
+  document.getElementById('user-mgmt-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const payload = {
+      id: document.getElementById('new-emp-id').value,
+      name: document.getElementById('new-emp-name').value,
+      role: document.getElementById('new-emp-role').value,
+      department: document.getElementById('new-emp-dept').value,
+      shiftStart: document.getElementById('new-emp-shift-start').value,
+      shiftEnd: document.getElementById('new-emp-shift-end').value,
+      monthlySalary: document.getElementById('new-emp-salary').value,
+      password: document.getElementById('new-emp-password').value,
+    };
+
+    const res = editingUserId
+      ? editUser(appState, sessionUser, editingUserId, payload)
+      : addUser(appState, sessionUser, payload);
+
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    const msgKey = editingUserId ? 'userUpdatedToast' : 'userAddedToast';
+    editingUserId = null;
+    showToast(tr(msgKey, { name: res.employee.name, id: res.employee.displayId || res.employee.id }), 'success');
+    renderRoot();
+  });
+
+  document.getElementById('cancel-edit-user-btn')?.addEventListener('click', () => {
+    editingUserId = null;
+    renderRoot();
+  });
+
+  document.querySelectorAll('[data-edit-emp]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editingUserId = btn.getAttribute('data-edit-emp');
+      editingSalaryUserId = null;
+      renderRoot();
+    });
+  });
+
+  document.querySelectorAll('[data-edit-salary]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editingSalaryUserId = btn.getAttribute('data-edit-salary');
+      renderRoot();
+    });
+  });
+
+  document.getElementById('cancel-inline-salary-btn')?.addEventListener('click', () => {
+    editingSalaryUserId = null;
+    renderRoot();
+  });
+
+  document.querySelectorAll('[data-save-salary]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const empId = btn.getAttribute('data-save-salary');
+      const newSalary = document.getElementById('inline-salary-input')?.value;
+      const res = updateUserSalary(appState, sessionUser, empId, newSalary);
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      appState = res.state;
+      editingSalaryUserId = null;
+      showToast(
+        tr('salaryUpdatedToast', {
+          name: res.employee.name,
+          id: res.employee.displayId || res.employee.id,
+          amt: Number(res.employee.monthlySalary || 0).toLocaleString('en-IN'),
+        }),
+        'success'
+      );
+      renderRoot();
+    });
+  });
+
+  document.querySelectorAll('[data-delete-emp]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const empId = btn.getAttribute('data-delete-emp');
+      const confirmed = await openConfirmModal(
+        tr('deleteUserTitle'),
+        tr('deleteUserMsg', { id: empId })
+      );
+      if (!confirmed) return;
+      const res = deleteUser(appState, sessionUser, empId);
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      if (editingUserId === empId) editingUserId = null;
+      if (editingSalaryUserId === empId) editingSalaryUserId = null;
+      appState = res.state;
+      showToast(tr('userDeletedToast', { id: empId }), 'info');
+      renderRoot();
+    });
+  });
+
+  document.querySelectorAll('[data-vis-role]').forEach((checkbox) => {
+    checkbox.addEventListener('change', () => {
+      const roleKey = checkbox.getAttribute('data-vis-role');
+      const permKey = checkbox.getAttribute('data-vis-key');
+      const res = updateVisibilityToggle(appState, sessionUser, roleKey, permKey, checkbox.checked);
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        checkbox.checked = !checkbox.checked;
+        return;
+      }
+      appState = res.state;
+      syncLiveAction('updateVisibilityConfig', {
+        actorId: sessionUser.id,
+        roleKey,
+        permKey,
+        enabled: checkbox.checked,
+      });
+      showToast(
+        tr('toggleUpdatedToast', { role: roleKey, perm: permKey, val: checkbox.checked ? 'ON' : 'OFF' }),
+        'success'
+      );
+      renderRoot();
+    });
+  });
+
+  document.querySelectorAll('[data-lock-role]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const roleKey = btn.getAttribute('data-lock-role');
+      const permKey = btn.getAttribute('data-lock-key');
+      const nextLock = btn.getAttribute('data-lock-next') === '1';
+      const res = updateVisibilityLock(appState, sessionUser, roleKey, permKey, nextLock);
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      appState = res.state;
+      syncLiveAction('updateVisibilityLock', {
+        actorId: sessionUser.id,
+        roleKey,
+        permKey,
+        locked: nextLock,
+      });
+      showToast(
+        tr('lockUpdatedToast', { role: roleKey, perm: permKey, state: nextLock ? 'LOCKED' : 'UNLOCKED' }),
+        'success'
+      );
+      renderRoot();
+    });
+  });
+
+  document.getElementById('geofence-settings-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const polygonPoints = parsePolygonPointsText(document.getElementById('cfg-polygon-points').value);
+    const settingsPayload = {
+      officeName: document.getElementById('cfg-office-name').value,
+      officeAddress: document.getElementById('cfg-office-address').value,
+      officeLat: document.getElementById('cfg-office-lat').value,
+      officeLng: document.getElementById('cfg-office-lng').value,
+      allowedRadiusMeters: document.getElementById('cfg-radius').value,
+      maxAccuracyMeters: document.getElementById('cfg-max-acc').value,
+      maxTravelSpeedKmh: document.getElementById('cfg-max-speed').value,
+      polygonPoints,
+    };
+    const res = updateGeofenceConfig(appState, sessionUser, settingsPayload);
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    syncLiveAction('updateSettings', {
+      actorId: sessionUser.id,
+      settings: settingsPayload,
+    });
+    showToast(tr('geofenceSavedToast'), 'success');
+    renderRoot();
+  });
+
+  document.getElementById('btn-run-zone-test')?.addEventListener('click', () => {
+    const lat = Number(document.getElementById('zone-test-lat').value);
+    const lng = Number(document.getElementById('zone-test-lng').value);
+    const accuracy = Number(document.getElementById('zone-test-acc').value);
+    const result = evaluateGeofenceAndAntiSpoof(
+      { lat, lng, accuracy, timestamp: Date.now() },
+      appState.geofence,
+      [],
+      Date.now()
+    );
+    const outEl = document.getElementById('zone-test-output');
+    outEl.classList.remove('hidden');
+    outEl.innerHTML = result.allowed
+      ? `<strong style="color:var(--success)">APPROVED (Inside Marked Zone)</strong> • Distance: ${result.distanceMeters}m • Polygon: ${result.insidePolygon}`
+      : `<strong style="color:var(--danger)">REJECTED (Leave/Off)</strong> • Distance: ${result.distanceMeters}m • Polygon: ${result.insidePolygon} • ${escapeHtml(result.reasons.join('; '))}`;
+  });
+}
+
+/* ==================== COORDINATOR / MANAGER / SENIOR MANAGER / OWNER ==================== */
+function renderManagementDashboard(role) {
+  const isOwner = role === ROLES.OWNER;
+  const isTracked = ATTENDANCE_TRACKED_ROLES.includes(role);
+  const emp = appState.employees.find(
+    (e) => String(e.id).toLowerCase() === String(sessionUser.id).toLowerCase()
+  );
+  const refDate = getReferenceDateForActiveMonth();
+  const myBalances = isTracked && emp ? calculateLeaveBalances(emp, appState.leaves, refDate) : null;
+  const myLeaves = isTracked && emp
+    ? appState.leaves.filter((l) => String(l.empId).toLowerCase() === String(emp.id).toLowerCase())
+    : [];
+
+  const allowExport = hasPermission(appState, role, 'showSalaryCutExport');
+  const allowManage = hasPermission(appState, role, 'canManageEmployees');
+  const allowApprove = hasPermission(appState, role, 'canApproveLeaves');
+  const allowStatusLog = hasPermission(appState, role, 'showAttendanceStatusLog');
+  const allowAntiSpoof = hasPermission(appState, role, 'showAntiSpoofAuditLog');
+  const allowOwnerVis =
+    isOwner && hasPermission(appState, ROLES.OWNER, 'canManageUnlockedVisibility');
+
+  const noneEnabled =
+    !allowExport && !allowManage && !allowApprove && !allowStatusLog && !allowAntiSpoof && !allowOwnerVis;
+
+  return `
+    ${isTracked ? renderAttendancePunchSection() : ''}
+
+    ${
+      noneEnabled
+        ? `<div class="notice-banner">${escapeHtml(tr('allHiddenNotice', { role }))}</div>`
+        : ''
+    }
+
+    ${allowOwnerVis ? renderVisibilityControlsSection(false) : ''}
+    ${renderLeaveApprovalSection(allowApprove)}
+    ${renderSalaryCutReportSection(allowExport)}
+    ${renderUserManagementSection(allowManage)}
+    ${renderAttendanceStatusLogSection(allowStatusLog, false)}
+    ${renderAntiSpoofAuditLogSection(allowAntiSpoof, false)}
+    ${isTracked && myBalances ? renderLeaveBalanceSection(myBalances) : ''}
+    ${isTracked ? renderApplyLeaveSection(myLeaves) : ''}
+  `;
+}
+
+function bindManagementEvents() {
+  bindAttendancePunchEvents();
+  bindSelfLeaveFormEvent();
+  bindSharedManagementEvents();
+}
+
+/* ==================== SUPER ADMIN DASHBOARD ==================== */
+function renderSuperAdminDashboard() {
+  const tabs = [
+    { id: 'visibility', label: tr('tabVisibility') },
+    { id: 'reports', label: tr('tabReports') },
+    { id: 'leaves', label: tr('tabLeaves') },
+    { id: 'users', label: tr('tabUsers') },
+    { id: 'attStatus', label: tr('tabAttStatus') },
+    { id: 'antiSpoof', label: tr('tabAntiSpoof') },
+    { id: 'settings', label: tr('tabSettings') },
+  ];
+
+  if (!tabs.some((tb) => tb.id === activeTab)) {
+    activeTab = 'visibility';
+  }
+
+  let bodyHtml = '';
+  if (activeTab === 'visibility') {
+    bodyHtml = renderVisibilityControlsSection(true);
+  } else if (activeTab === 'reports') {
+    bodyHtml = renderSalaryCutReportSection(true);
+  } else if (activeTab === 'leaves') {
+    bodyHtml = renderLeaveApprovalSection(true);
+  } else if (activeTab === 'users') {
+    bodyHtml = renderUserManagementSection(true);
+  } else if (activeTab === 'attStatus') {
+    bodyHtml = renderAttendanceStatusLogSection(true, false);
+  } else if (activeTab === 'antiSpoof') {
+    bodyHtml = renderAntiSpoofAuditLogSection(true, false);
+  } else if (activeTab === 'settings') {
+    bodyHtml = renderGeofenceEditorSection(true, true);
+  }
+
+  return `
+    <nav class="nav-pills no-print" aria-label="Super Admin Sections">
+      ${tabs
+        .map(
+          (tb) => `
+        <button
+          type="button"
+          class="nav-pill ${activeTab === tb.id ? 'active' : ''}"
+          data-admin-tab="${tb.id}"
+        >
+          ${escapeHtml(tb.label)}
+        </button>
+      `
+        )
+        .join('')}
+    </nav>
+    ${bodyHtml}
+  `;
+}
+
+function bindSuperAdminEvents() {
+  document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeTab = btn.getAttribute('data-admin-tab');
+      renderRoot();
+    });
+  });
+
+  bindAttendancePunchEvents();
+  bindSharedManagementEvents();
+
+  document.getElementById('super-admin-creds-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const newId = document.getElementById('cfg-sadm-id').value;
+    const newPw = document.getElementById('cfg-sadm-pw').value;
+    const res = updateSuperAdminCredentials(appState, sessionUser, newId, newPw);
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    sessionUser = res.user;
+    saveSession(sessionUser);
+    showToast(tr('adminCredsUpdatedToast'), 'success');
+    renderRoot();
+  });
+
+  document.getElementById('backend-settings-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const mode = document.getElementById('cfg-backend-mode').value;
+    const url = document.getElementById('cfg-gas-url').value;
+    const res = updateBackendSettings(appState, sessionUser, mode, url);
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    showToast(tr('backendSavedToast', { mode: appState.mode.toUpperCase() }), 'success');
+    renderRoot();
+  });
+}
+
+/* ==================== BOOTSTRAP ==================== */
+function initApp() {
+  document.getElementById('tab-normal-login').addEventListener('click', () => switchLoginTab('normal', true));
+  document.getElementById('tab-admin-login').addEventListener('click', () => switchLoginTab('admin', true));
+
+  document.getElementById('login-lang-select').addEventListener('change', (e) => {
+    currentLang = e.target.value;
+    applyStaticLoginTranslations();
+  });
+
+  document.getElementById('app-lang-select').addEventListener('change', (e) => {
+    currentLang = e.target.value;
+    renderRoot();
+  });
+
+  document.querySelectorAll('[data-fill-normal]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.getElementById('normal-id').value = btn.getAttribute('data-fill-normal');
+      document.getElementById('normal-password').value = btn.getAttribute('data-fill-pw');
+    });
+  });
+
+  document.getElementById('normal-login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('normal-login-error');
+    const id = document.getElementById('normal-id').value;
+    const pw = document.getElementById('normal-password').value;
+
+    let res = null;
+    if (resolveEffectiveMode(appState) === 'live') {
+      const liveRes = await callAppsScript(appState.appsScriptUrl, 'login', { id, password: pw });
+      if (liveRes.ok) {
+        if (liveRes.visibility) appState.visibility = liveRes.visibility;
+        if (liveRes.visibilityLocks) appState.visibilityLocks = liveRes.visibilityLocks;
+        res = { ok: true, user: liveRes.user };
+      } else if (!liveRes.fallbackToDemo) {
+        res = liveRes;
+      }
+    }
+    if (!res) {
+      res = loginStandard(appState, id, pw);
+    }
+    if (!res.ok) {
+      errEl.textContent = tr('invalidNormalLogin');
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    errEl.classList.add('hidden');
+    sessionUser = res.user;
+    saveSession(sessionUser);
+    const loginDropdown = document.getElementById('login-lang-select').value;
+    currentLang = loginDropdown || getDefaultLanguageForRole(sessionUser.role);
+    showToast(tr('welcomeToast', { name: sessionUser.name, role: sessionUser.role }), 'success');
+    renderRoot();
+  });
+
+  document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById('admin-login-error');
+    const id = document.getElementById('admin-id').value;
+    const pw = document.getElementById('admin-password').value;
+
+    let res = null;
+    if (resolveEffectiveMode(appState) === 'live') {
+      const liveRes = await callAppsScript(appState.appsScriptUrl, 'adminLogin', { id, password: pw });
+      if (liveRes.ok) {
+        if (liveRes.visibility) appState.visibility = liveRes.visibility;
+        if (liveRes.visibilityLocks) appState.visibilityLocks = liveRes.visibilityLocks;
+        res = { ok: true, user: liveRes.user };
+      } else if (!liveRes.fallbackToDemo) {
+        res = liveRes;
+      }
+    }
+    if (!res) {
+      res = loginAdminEntry(appState, id, pw);
+    }
+    if (!res.ok) {
+      errEl.textContent = res.error?.includes('Staff')
+        ? tr('staffBlockedAdminLogin')
+        : tr('invalidAdminLogin');
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    errEl.classList.add('hidden');
+    sessionUser = res.user;
+    activeTab = sessionUser.role === ROLES.SUPER_ADMIN ? 'visibility' : 'reports';
+    saveSession(sessionUser);
+    const adminLoginLang = document.getElementById('login-lang-select').value;
+    currentLang =
+      sessionUser.role === ROLES.SUPER_ADMIN
+        ? 'en'
+        : adminLoginLang || getDefaultLanguageForRole(sessionUser.role);
+    showToast(tr('adminAuthToast'), 'success');
+    renderRoot();
+  });
+
+  document.getElementById('logout-btn').addEventListener('click', () => {
+    sessionUser = null;
+    editingUserId = null;
+    editingSalaryUserId = null;
+    saveSession(null);
+    document.getElementById('normal-password').value = '';
+    document.getElementById('admin-password').value = '';
+    switchLoginTab('normal', true);
+    renderRoot();
+  });
+
+  document.getElementById('active-month-input').addEventListener('change', (e) => {
+    if (e.target.value) {
+      activeMonthStr = e.target.value;
+      renderRoot();
+    }
+  });
+
+  document.getElementById('reset-demo-btn').addEventListener('click', async () => {
+    const confirmed = await openConfirmModal(tr('resetDemoTitle'), tr('resetDemoMsg'));
+    if (!confirmed) return;
+    const wasLive = appState.mode === 'live';
+    appState = resetDemoState(appState);
+    showToast(wasLive ? tr('demoRestoredLiveSafe') : tr('demoRestored'), 'success');
+    renderRoot();
+  });
+
+  window.addEventListener('storage', () => {
+    appState = loadState();
+    sessionUser = loadSession();
+    renderRoot();
+  });
+
+  document.getElementById('login-install-btn')?.addEventListener('click', handleInstallAppClick);
+  document.getElementById('app-install-btn')?.addEventListener('click', handleInstallAppClick);
+  document.getElementById('install-modal-close-btn')?.addEventListener('click', () => {
+    document.getElementById('install-modal')?.classList.add('hidden');
+  });
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    syncInstallUI();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    syncInstallUI();
+    showToast(tr('installSuccessToast'), 'success');
+  });
+
+  if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    });
+  }
+
+  switchLoginTab('normal', true);
+  renderRoot();
+}
+
+initApp();

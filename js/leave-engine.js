@@ -1,0 +1,550 @@
+import { LEAVE_POLICY, DEFAULT_SHIFT } from './config.js';
+
+function round2(n) {
+  return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+}
+
+export function parseTimeToMinutes(hhmm) {
+  if (!hhmm || typeof hhmm !== 'string') return null;
+  const parts = hhmm.trim().split(':');
+  if (parts.length < 2) return null;
+  const h = Number(parts[0]);
+  const m = Number(parts[1]);
+  if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+  return h * 60 + m;
+}
+
+export function calculateShiftHours(shiftStart = DEFAULT_SHIFT.shiftStart, shiftEnd = DEFAULT_SHIFT.shiftEnd) {
+  const startMin = parseTimeToMinutes(shiftStart || DEFAULT_SHIFT.shiftStart);
+  const endMin = parseTimeToMinutes(shiftEnd || DEFAULT_SHIFT.shiftEnd);
+  if (startMin === null || endMin === null) return 9;
+  let diff = endMin - startMin;
+  if (diff <= 0) diff += 24 * 60;
+  return round2(diff / 60);
+}
+
+export function calculateWorkedHours(checkIn, checkOut) {
+  const inMin = parseTimeToMinutes(checkIn);
+  const outMin = parseTimeToMinutes(checkOut);
+  if (inMin === null || outMin === null) return 0;
+  let diff = outMin - inMin;
+  if (diff < 0) diff += 24 * 60;
+  return round2(diff / 60);
+}
+
+export function getDaysInMonth(year, month) {
+  return new Date(year, month, 0).getDate();
+}
+
+function getEligibleMonthsInYear(joinDateStr, year, upToMonth) {
+  if (!joinDateStr) return upToMonth;
+  const parsed = new Date(`${joinDateStr}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return upToMonth;
+
+  const joinYear = parsed.getFullYear();
+  const joinMonth = parsed.getMonth() + 1;
+
+  if (joinYear > year) return 0;
+  if (joinYear < year) return upToMonth;
+  if (joinMonth > upToMonth) return 0;
+  return upToMonth - joinMonth + 1;
+}
+
+/**
+ * Earned Leave: 1.5/month, Jan–Dec carry forward, expires after 31 Dec, resets 1 Jan.
+ * Sick Leave: 4/year (Jan–Dec), resets 1 Jan.
+ */
+export function calculateLeaveBalances(employee, leaves, referenceDate = new Date()) {
+  const year = referenceDate.getFullYear();
+  const month = referenceDate.getMonth() + 1;
+  const prevYear = year - 1;
+  const empIdLower = String(employee.id).toLowerCase();
+
+  const empLeaves = (leaves || []).filter(
+    (lv) => String(lv.empId).toLowerCase() === empIdLower && lv.status === 'APPROVED'
+  );
+
+  const eligibleMonths = getEligibleMonthsInYear(employee.joinDate, year, month);
+  const accruedEL = round2(eligibleMonths * LEAVE_POLICY.EL_PER_MONTH);
+  const annualMaxEL = round2(
+    getEligibleMonthsInYear(employee.joinDate, year, 12) * LEAVE_POLICY.EL_PER_MONTH
+  );
+
+  const usedELThisYear = round2(
+    empLeaves
+      .filter((lv) => Number(lv.year) === year && lv.type === 'EL')
+      .reduce((sum, lv) => sum + Number(lv.days || 0), 0)
+  );
+
+  const usedSLThisYear = round2(
+    empLeaves
+      .filter((lv) => Number(lv.year) === year && lv.type === 'SL')
+      .reduce((sum, lv) => sum + Number(lv.days || 0), 0)
+  );
+
+  // Previous year's unused EL expires after 31 Dec and does NOT carry into 1 Jan
+  const prevEligibleMonths = getEligibleMonthsInYear(employee.joinDate, prevYear, 12);
+  const prevAccruedEL = round2(prevEligibleMonths * LEAVE_POLICY.EL_PER_MONTH);
+  const prevUsedEL = round2(
+    empLeaves
+      .filter((lv) => Number(lv.year) === prevYear && lv.type === 'EL')
+      .reduce((sum, lv) => sum + Number(lv.days || 0), 0)
+  );
+  const expiredPrevYearEL = prevEligibleMonths > 0 ? Math.max(0, round2(prevAccruedEL - prevUsedEL)) : 0;
+
+  const remainingEL = Math.max(0, round2(accruedEL - usedELThisYear));
+  const advanceDebtEL = Math.max(0, round2(usedELThisYear - accruedEL));
+  const annualRemainingEL = Math.max(0, round2(annualMaxEL - usedELThisYear));
+  const remainingSL = Math.max(0, round2(LEAVE_POLICY.SL_PER_YEAR - usedSLThisYear));
+
+  return {
+    year,
+    month,
+    accruedEL,
+    annualMaxEL,
+    annualRemainingEL,
+    usedEL: usedELThisYear,
+    remainingEL,
+    advanceDebtEL,
+    expiredPrevYearEL,
+    slQuota: LEAVE_POLICY.SL_PER_YEAR,
+    usedSL: usedSLThisYear,
+    remainingSL,
+    cycleLabel: `${year}-01-01 to ${year}-12-31`,
+  };
+}
+
+/**
+ * Salary Cut Formula:
+ *   Salary Cut = max(0, Total Offs - (Approved EL + Approved SL))
+ * Working Hours:
+ *   Present Expected Hours = sum of daily shift hours ONLY on PRESENT/HALF_DAY days (Leave/Off/EL/SL excluded)
+ *   Actual Worked Hours = sum of (Check-Out - Check-In) hours on PRESENT/HALF_DAY days
+ *   Hours Difference = Actual Worked Hours - Present Expected Hours
+ */
+export function calculateMonthlySalaryCut(employee, attendance, leaves, year, month) {
+  const ym = `${year}-${String(month).padStart(2, '0')}`;
+  const empIdLower = String(employee.id).toLowerCase();
+  const dailyShiftHours = calculateShiftHours(employee.shiftStart, employee.shiftEnd);
+
+  const empAttendance = (attendance || []).filter(
+    (rec) =>
+      String(rec.empId).toLowerCase() === empIdLower &&
+      typeof rec.date === 'string' &&
+      rec.date.startsWith(ym)
+  );
+
+  let presentDays = 0;
+  let recordedOffs = 0;
+  let presentExpectedHours = 0;
+  let actualWorkedHours = 0;
+  const offByDate = new Map();
+
+  for (const rec of empAttendance) {
+    if (rec.status === 'PRESENT') {
+      presentDays += 1;
+      presentExpectedHours += dailyShiftHours;
+      actualWorkedHours += calculateWorkedHours(rec.checkIn, rec.checkOut);
+    } else if (rec.status === 'HALF_DAY') {
+      presentDays += 0.5;
+      presentExpectedHours += 0.5 * dailyShiftHours;
+      actualWorkedHours += calculateWorkedHours(rec.checkIn, rec.checkOut);
+    }
+    const units = Number(rec.offUnits || 0);
+    if (units > 0) {
+      recordedOffs += units;
+      offByDate.set(rec.date, (offByDate.get(rec.date) || 0) + units);
+    }
+  }
+
+  const approvedLeavesInMonth = (leaves || []).filter(
+    (lv) =>
+      String(lv.empId).toLowerCase() === empIdLower &&
+      lv.status === 'APPROVED' &&
+      Number(lv.year) === Number(year) &&
+      Number(lv.month) === Number(month)
+  );
+
+  let approvedEL = 0;
+  let approvedSL = 0;
+  let uncoveredLeaveOffs = 0;
+
+  for (const lv of approvedLeavesInMonth) {
+    const days = Number(lv.days || 0);
+    if (lv.type === 'EL') approvedEL += days;
+    if (lv.type === 'SL') approvedSL += days;
+
+    let recordedInSpan = 0;
+    for (const [dateStr, units] of offByDate.entries()) {
+      if (dateStr >= lv.startDate && dateStr <= lv.endDate) {
+        recordedInSpan += units;
+      }
+    }
+    if (recordedInSpan < days) {
+      uncoveredLeaveOffs += days - recordedInSpan;
+    }
+  }
+
+  const totalOffs = round2(recordedOffs + uncoveredLeaveOffs);
+  approvedEL = round2(approvedEL);
+  approvedSL = round2(approvedSL);
+
+  const salaryCutDays = Math.max(0, round2(totalOffs - (approvedEL + approvedSL)));
+  const daysInMonth = getDaysInMonth(year, month); // Exact 28 / 29 / 30 / 31
+  const monthlySalary = Number(employee.monthlySalary || 0);
+  const dailyRate = daysInMonth > 0 ? monthlySalary / daysInMonth : 0;
+  const deductionAmount = Math.round(salaryCutDays * dailyRate);
+  const netPayable = Math.max(0, Math.round(monthlySalary - deductionAmount));
+
+  presentExpectedHours = round2(presentExpectedHours);
+  actualWorkedHours = round2(actualWorkedHours);
+  const diffHours = round2(actualWorkedHours - presentExpectedHours);
+
+  return {
+    empId: employee.displayId || employee.id,
+    rawId: employee.id,
+    name: employee.name,
+    role: employee.role,
+    department: employee.department || '-',
+    shiftStart: employee.shiftStart || DEFAULT_SHIFT.shiftStart,
+    shiftEnd: employee.shiftEnd || DEFAULT_SHIFT.shiftEnd,
+    dailyShiftHours,
+    year,
+    month,
+    daysInMonth,
+    presentDays: round2(presentDays),
+    totalOffs,
+    approvedEL,
+    approvedSL,
+    salaryCutDays,
+    presentExpectedHours,
+    actualWorkedHours,
+    diffHours,
+    monthlySalary,
+    periodSalary: monthlySalary,
+    perDaySalary: round2(dailyRate),
+    deductionAmount,
+    netPayable,
+  };
+}
+
+export function resolveReportPeriodMonths(year, month, periodKey = '1m') {
+  const y = Number(year);
+  const m = Number(month);
+
+  if (periodKey === 'year') {
+    return Array.from({ length: 12 }, (_, idx) => ({ year: y, month: idx + 1 }));
+  }
+
+  const countMap = { '1m': 1, '2m': 2, '3m': 3, '4m': 4 };
+  const count = countMap[periodKey] || 1;
+  const list = [];
+  for (let i = count - 1; i >= 0; i--) {
+    const d = new Date(y, m - 1 - i, 1);
+    list.push({ year: d.getFullYear(), month: d.getMonth() + 1 });
+  }
+  return list;
+}
+
+export function formatPeriodLabel(monthsList, periodKey = '1m') {
+  if (!monthsList || !monthsList.length) return '';
+  const fmt = (it) => `${it.year}-${String(it.month).padStart(2, '0')}`;
+  if (monthsList.length === 1) return fmt(monthsList[0]);
+  if (periodKey === 'year') return `${monthsList[0].year} (Full Year)`;
+  return `${fmt(monthsList[0])} to ${fmt(monthsList[monthsList.length - 1])}`;
+}
+
+export function calculatePeriodSalaryReport(employee, attendance, leaves, year, month, periodKey = '1m') {
+  const monthsList = resolveReportPeriodMonths(year, month, periodKey);
+  const monthlyStats = monthsList.map((ymObj) =>
+    calculateMonthlySalaryCut(employee, attendance, leaves, ymObj.year, ymObj.month)
+  );
+
+  const daysInMonth = monthlyStats.reduce((s, r) => s + r.daysInMonth, 0);
+  const presentDays = round2(monthlyStats.reduce((s, r) => s + r.presentDays, 0));
+  const totalOffs = round2(monthlyStats.reduce((s, r) => s + r.totalOffs, 0));
+  const approvedEL = round2(monthlyStats.reduce((s, r) => s + r.approvedEL, 0));
+  const approvedSL = round2(monthlyStats.reduce((s, r) => s + r.approvedSL, 0));
+  const salaryCutDays = round2(monthlyStats.reduce((s, r) => s + r.salaryCutDays, 0));
+  const presentExpectedHours = round2(monthlyStats.reduce((s, r) => s + r.presentExpectedHours, 0));
+  const actualWorkedHours = round2(monthlyStats.reduce((s, r) => s + r.actualWorkedHours, 0));
+  const diffHours = round2(actualWorkedHours - presentExpectedHours);
+  const deductionAmount = Math.round(monthlyStats.reduce((s, r) => s + r.deductionAmount, 0));
+  const monthlySalary = Number(employee.monthlySalary || 0);
+  const periodSalary = Math.round(monthlySalary * monthsList.length);
+  const netPayable = Math.max(0, periodSalary - deductionAmount);
+  const lastPerDay = monthlyStats[monthlyStats.length - 1]?.perDaySalary || 0;
+
+  return {
+    empId: employee.displayId || employee.id,
+    rawId: employee.id,
+    name: employee.name,
+    role: employee.role,
+    department: employee.department || '-',
+    shiftStart: employee.shiftStart || DEFAULT_SHIFT.shiftStart,
+    shiftEnd: employee.shiftEnd || DEFAULT_SHIFT.shiftEnd,
+    year,
+    month,
+    periodKey,
+    periodLabel: formatPeriodLabel(monthsList, periodKey),
+    monthCount: monthsList.length,
+    daysInMonth,
+    presentDays,
+    totalOffs,
+    approvedEL,
+    approvedSL,
+    salaryCutDays,
+    presentExpectedHours,
+    actualWorkedHours,
+    diffHours,
+    monthlySalary,
+    periodSalary,
+    perDaySalary: lastPerDay,
+    deductionAmount,
+    netPayable,
+  };
+}
+
+/**
+ * Resolves a daily attendance record into clean status:
+ *   'PRESENT' | 'EL' | 'SL' | 'LEAVE_OFF'
+ */
+export function resolveAttendanceStatusCategory(rec, leavesForEmployee = []) {
+  if (rec.status === 'PRESENT' || rec.status === 'HALF_DAY') {
+    return 'PRESENT';
+  }
+  const matchingApproved = (leavesForEmployee || []).find(
+    (lv) =>
+      lv.status === 'APPROVED' &&
+      rec.date >= lv.startDate &&
+      rec.date <= lv.endDate
+  );
+  if (matchingApproved) {
+    return matchingApproved.type === 'EL' ? 'EL' : 'SL';
+  }
+  return 'LEAVE_OFF';
+}
+
+export function haversineDistanceMeters(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/**
+ * Ray-casting Point-in-Polygon check.
+ * polygonPoints: Array of [lat, lng] pairs (at least 3 points).
+ */
+export function isPointInPolygon(lat, lng, polygonPoints) {
+  if (!Array.isArray(polygonPoints) || polygonPoints.length < 3) return null;
+  let inside = false;
+  for (let i = 0, j = polygonPoints.length - 1; i < polygonPoints.length; j = i++) {
+    const xi = Number(polygonPoints[i][0]);
+    const yi = Number(polygonPoints[i][1]);
+    const xj = Number(polygonPoints[j][0]);
+    const yj = Number(polygonPoints[j][1]);
+
+    if (!Number.isFinite(xi) || !Number.isFinite(yi) || !Number.isFinite(xj) || !Number.isFinite(yj)) {
+      continue;
+    }
+
+    const intersect =
+      yi > lng !== yj > lng &&
+      lat < ((xj - xi) * (lng - yi)) / (yj - yi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export function parsePolygonPointsText(text) {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const pts = [];
+  for (const line of lines) {
+    const parts = line.split(/[,\s]+/).filter(Boolean);
+    if (parts.length >= 2) {
+      const lat = Number(parts[0]);
+      const lng = Number(parts[1]);
+      if (Number.isFinite(lat) && Number.isFinite(lng)) {
+        pts.push([lat, lng]);
+      }
+    }
+  }
+  return pts;
+}
+
+/**
+ * Marked Zone + Anti-Spoof Validation:
+ * - Enforces Polygon boundary when >= 3 vertices exist AND tight fallback radius.
+ * - Rejects mock/zero accuracy, coarse GPS, stale/future timestamp, synthetic coords, webdriver, impossible travel.
+ */
+export function evaluateGeofenceAndAntiSpoof(sample, geofenceConfig, previousPunches = [], nowMs = Date.now()) {
+  const reasons = [];
+  const {
+    lat,
+    lng,
+    accuracy,
+    timestamp = nowMs,
+    isAutomated = false,
+  } = sample || {};
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return {
+      allowed: false,
+      status: 'BLOCKED',
+      distanceMeters: null,
+      insidePolygon: false,
+      reasons: ['Invalid or missing GPS coordinates'],
+    };
+  }
+
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) {
+    reasons.push('Null-island (0, 0) coordinates detected');
+  }
+
+  if (Number.isInteger(lat) && Number.isInteger(lng)) {
+    reasons.push('Synthetic integer coordinates suspected');
+  }
+
+  if (isAutomated) {
+    reasons.push('Automated browser/WebDriver environment flagged');
+  }
+
+  if (!Number.isFinite(accuracy) || accuracy <= 0) {
+    reasons.push('Mock GPS suspected (accuracy <= 0m)');
+  } else if (accuracy > Number(geofenceConfig.maxAccuracyMeters || 100)) {
+    reasons.push(
+      `GPS accuracy too coarse (${Math.round(accuracy)}m > max ${geofenceConfig.maxAccuracyMeters}m)`
+    );
+  }
+
+  const ageMs = nowMs - Number(timestamp);
+  const maxAgeMs = Number(geofenceConfig.maxTimestampAgeMs || 120000);
+  if (ageMs > maxAgeMs) {
+    reasons.push(`Stale GPS fix (${Math.round(ageMs / 1000)}s old > ${Math.round(maxAgeMs / 1000)}s)`);
+  } else if (ageMs < -30000) {
+    reasons.push('Future-skewed GPS timestamp detected');
+  }
+
+  const distanceMeters = Math.round(
+    haversineDistanceMeters(
+      lat,
+      lng,
+      Number(geofenceConfig.officeLat),
+      Number(geofenceConfig.officeLng)
+    )
+  );
+
+  const polygonPoints = geofenceConfig.polygonPoints || [];
+  const insidePolygon = isPointInPolygon(lat, lng, polygonPoints);
+
+  if (insidePolygon === false) {
+    reasons.push('Outside marked clinic polygon boundary');
+  }
+
+  const tightRadius = Number(geofenceConfig.allowedRadiusMeters || 60);
+  if (distanceMeters > tightRadius) {
+    reasons.push(`Outside tight radius (${distanceMeters}m > allowed ${tightRadius}m)`);
+  }
+
+  const verifiedHistory = (previousPunches || [])
+    .filter((p) => p.antiSpoofStatus === 'VERIFIED' && Number.isFinite(p.lat) && Number.isFinite(p.lng) && p.timestamp)
+    .sort((a, b) => b.timestamp - a.timestamp);
+
+  if (verifiedHistory.length > 0) {
+    const last = verifiedHistory[0];
+    const dtHours = Math.abs(Number(timestamp) - Number(last.timestamp)) / 3600000;
+    const jumpMeters = haversineDistanceMeters(lat, lng, last.lat, last.lng);
+    if (dtHours > 0 && dtHours < 6) {
+      const speedKmh = (jumpMeters / 1000) / dtHours;
+      const maxSpeed = Number(geofenceConfig.maxTravelSpeedKmh || 120);
+      if (speedKmh > maxSpeed && jumpMeters > 500) {
+        reasons.push(
+          `Impossible travel velocity (${Math.round(speedKmh)} km/h > ${maxSpeed} km/h)`
+        );
+      }
+    }
+  }
+
+  const allowed = reasons.length === 0;
+  return {
+    allowed,
+    status: allowed ? 'VERIFIED' : 'BLOCKED',
+    distanceMeters,
+    insidePolygon: insidePolygon === null ? distanceMeters <= tightRadius : insidePolygon,
+    reasons,
+  };
+}
+
+function csvEscape(val) {
+  const str = String(val ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function generateSalaryCutCsv(rows, year, month, includeSalaryColumns = true, periodLabelOverride = null) {
+  const ym = `${year}-${String(month).padStart(2, '0')}`;
+  const periodText = periodLabelOverride || ym;
+  const headers = [
+    'Period',
+    'Calendar Days',
+    'Employee ID',
+    'Name',
+    'Role',
+    'Department',
+    'Present Days',
+    'Total Offs',
+    'Approved EL',
+    'Approved SL',
+    'Salary Cut Days',
+    'Present Expected Hours',
+    'Actual Worked Hours',
+    'Hours Difference',
+    ...(includeSalaryColumns
+      ? ['Period Salary', 'Per Day Salary', 'Deduction Amount', 'Net Payable']
+      : []),
+  ];
+
+  const lines = [headers.map(csvEscape).join(',')];
+  for (const r of rows) {
+    const diffLabel =
+      r.diffHours > 0
+        ? `+${r.diffHours}h (Extra)`
+        : r.diffHours < 0
+        ? `${r.diffHours}h (Short)`
+        : '0h (Exact)';
+    lines.push(
+      [
+        r.periodLabel || periodText,
+        r.daysInMonth,
+        r.empId,
+        r.name,
+        r.role,
+        r.department,
+        r.presentDays,
+        r.totalOffs,
+        r.approvedEL,
+        r.approvedSL,
+        r.salaryCutDays,
+        r.presentExpectedHours ?? 0,
+        r.actualWorkedHours ?? 0,
+        diffLabel,
+        ...(includeSalaryColumns
+          ? [r.periodSalary ?? r.monthlySalary, r.perDaySalary, r.deductionAmount, r.netPayable]
+          : []),
+      ]
+        .map(csvEscape)
+        .join(',')
+    );
+  }
+  return lines.join('\r\n');
+}

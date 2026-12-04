@@ -1,0 +1,1028 @@
+/**
+ * Derma Redefined — Office Attendance, Leave & Payroll Salary-Cut Backend (Google Apps Script)
+ *
+ * Security:
+ *  - Super Admin credentials are NEVER stored in Google Sheets. They live in
+ *    PropertiesService.getScriptProperties() as a salted SHA-256 hash.
+ *  - All user passwords in the Users sheet are stored as salted SHA-256 hashes.
+ *  - User IDs are matched case-insensitively (.trim().toLowerCase());
+ *    Passwords are strictly case-sensitive.
+ *
+ * Sheets auto-created:
+ *  1. Users              (id, displayId, salt, passwordHash, name, role, department, monthlySalary, joinDate)
+ *  2. Attendance         (id, empId, date, checkIn, checkOut, status, offUnits, lat, lng, accuracy, distanceMeters, insidePolygon, antiSpoofStatus, antiSpoofNotes, timestamp)
+ *  3. AuditLogs          (id, empId, date, actionType, lat, lng, accuracy, distanceMeters, insidePolygon, antiSpoofStatus, reasons, timestamp)
+ *  4. Leaves             (id, empId, type, days, startDate, endDate, year, month, reason, status, reviewedBy, createdAt)
+ *  5. VisibilityControls (roleKey, permKey, enabled, locked)
+ *  6. Settings           (key, value)
+ */
+
+var LEAVE_POLICY = {
+  EL_PER_MONTH: 1.5,
+  SL_PER_YEAR: 4
+};
+
+var NORMAL_LOGIN_ROLES = ['Staff', 'Coordinator', 'Manager', 'Senior Manager', 'Owner'];
+var ATTENDANCE_TRACKED_ROLES = ['Staff', 'Coordinator', 'Manager', 'Senior Manager'];
+
+var ROLE_RANK = {
+  'Staff': 1,
+  'Coordinator': 2,
+  'Manager': 3,
+  'Senior Manager': 4,
+  'Owner': 5,
+  'Super Admin': 6
+};
+
+var ROLE_TO_VIS_KEY = {
+  'Staff': 'staff',
+  'Coordinator': 'coordinator',
+  'Manager': 'manager',
+  'Senior Manager': 'seniorManager',
+  'Owner': 'owner'
+};
+
+var DEFAULT_VISIBILITY = {
+  staff: {
+    showLeaveBalance: true,
+    canApplyLeave: true,
+    showMonthlySummary: true,
+    showAttendanceStatusLog: true,
+    showAntiSpoofAuditLog: false
+  },
+  coordinator: {
+    showSalaryCutExport: true,
+    showSalaryColumns: false,
+    canManageEmployees: true,
+    canApproveLeaves: true,
+    showAttendanceStatusLog: true,
+    showAntiSpoofAuditLog: false
+  },
+  manager: {
+    showSalaryCutExport: true,
+    showSalaryColumns: true,
+    canManageEmployees: true,
+    canApproveLeaves: true,
+    showAttendanceStatusLog: true,
+    showAntiSpoofAuditLog: false
+  },
+  seniorManager: {
+    showSalaryCutExport: true,
+    showSalaryColumns: true,
+    canManageEmployees: true,
+    canApproveLeaves: true,
+    showAttendanceStatusLog: true,
+    showAntiSpoofAuditLog: false
+  },
+  owner: {
+    showSalaryCutExport: true,
+    showSalaryColumns: true,
+    canManageEmployees: true,
+    canApproveLeaves: true,
+    showAttendanceStatusLog: true,
+    showAntiSpoofAuditLog: false,
+    canEditGeofence: false,
+    canManageUnlockedVisibility: true
+  }
+};
+
+var DEFAULT_LOCKS = {
+  owner: {
+    canManageUnlockedVisibility: true
+  }
+};
+
+var DEFAULT_POLYGON = [
+  [28.65878, 77.32318],
+  [28.65878, 77.32382],
+  [28.65822, 77.32382],
+  [28.65822, 77.32318]
+];
+
+function doGet(e) {
+  ensureInitialized_();
+  var action = (e && e.parameter && e.parameter.action) || 'ping';
+  if (action === 'ping') {
+    return jsonResponse_({ ok: true, service: 'Derma Redefined Attendance API', version: '3.0' });
+  }
+  if (action === 'getVisibilityConfig') {
+    var vis = getVisibilityAndLocks_();
+    return jsonResponse_({ ok: true, visibility: vis.visibility, visibilityLocks: vis.locks });
+  }
+  return jsonResponse_({ ok: false, error: 'Unsupported GET action' });
+}
+
+function doPost(e) {
+  ensureInitialized_();
+  try {
+    var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    var action = body.action;
+
+    switch (action) {
+      case 'login':
+        return jsonResponse_(handleStandardLogin_(body));
+      case 'adminLogin':
+        return jsonResponse_(handleAdminLogin_(body));
+      case 'getDashboardData':
+        return jsonResponse_(handleGetDashboardData_(body));
+      case 'updateVisibilityConfig':
+        return jsonResponse_(handleUpdateVisibilityConfig_(body));
+      case 'updateVisibilityLock':
+        return jsonResponse_(handleUpdateVisibilityLock_(body));
+      case 'punchAttendance':
+        return jsonResponse_(handlePunchAttendance_(body));
+      case 'applyLeave':
+        return jsonResponse_(handleApplyLeave_(body));
+      case 'reviewLeave':
+        return jsonResponse_(handleReviewLeave_(body));
+      case 'addUser':
+        return jsonResponse_(handleAddUser_(body));
+      case 'editUser':
+        return jsonResponse_(handleEditUser_(body));
+      case 'updateUserSalary':
+        return jsonResponse_(handleUpdateUserSalary_(body));
+      case 'deleteUser':
+        return jsonResponse_(handleDeleteUser_(body));
+      case 'updateSettings':
+        return jsonResponse_(handleUpdateSettings_(body));
+      case 'updateSuperAdminCredentials':
+        return jsonResponse_(handleUpdateSuperAdminCredentials_(body));
+      case 'getSalaryCutReport':
+        return jsonResponse_(handleGetSalaryCutReport_(body));
+      default:
+        return jsonResponse_({ ok: false, error: 'Unknown action: ' + action });
+    }
+  } catch (err) {
+    return jsonResponse_({ ok: false, error: err && err.message ? err.message : String(err) });
+  }
+}
+
+function jsonResponse_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function getSs_() {
+  return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function sha256Hex_(input) {
+  var bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(input), Utilities.Charset.UTF_8);
+  return bytes.map(function(b) {
+    var v = (b < 0) ? b + 256 : b;
+    return ('0' + v.toString(16)).slice(-2);
+  }).join('');
+}
+
+function hashPassword_(password, salt) {
+  return 'sha256$' + salt + '$' + sha256Hex_(salt + ':' + String(password));
+}
+
+function verifyPasswordHash_(password, storedHash) {
+  if (!storedHash) return false;
+  var parts = String(storedHash).split('$');
+  if (parts.length !== 3 || parts[0] !== 'sha256') return false;
+  return hashPassword_(password, parts[1]) === storedHash;
+}
+
+function ensureSuperAdminProps_() {
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('SUPER_ADMIN_ID') || !props.getProperty('SUPER_ADMIN_HASH')) {
+    var salt = 'SADM_ROOT_2026';
+    props.setProperties({
+      SUPER_ADMIN_ID: 'jatinkhatri119@gmail.com',
+      SUPER_ADMIN_DISPLAY_ID: 'Jatinkhatri119@gmail.com',
+      SUPER_ADMIN_NAME: 'Jatin Khatri (Super Admin)',
+      SUPER_ADMIN_SALT: salt,
+      SUPER_ADMIN_HASH: hashPassword_('Komal@1201', salt)
+    });
+  }
+}
+
+function ensureInitialized_() {
+  ensureSuperAdminProps_();
+  var ss = getSs_();
+
+  if (!ss.getSheetByName('Users')) {
+    var uSheet = ss.insertSheet('Users');
+    uSheet.appendRow(['id', 'displayId', 'salt', 'passwordHash', 'name', 'role', 'department', 'monthlySalary', 'joinDate']);
+    uSheet.appendRow(['emp101', 'EMP101', 'EMP101_SALT', hashPassword_('Staff@123', 'EMP101_SALT'), 'Rahul Verma', 'Staff', 'Clinic Operations', 30000, '2025-01-10']);
+    uSheet.appendRow(['crd201', 'CRD201', 'CRD201_SALT', hashPassword_('Coord@123', 'CRD201_SALT'), 'Neha Kapoor', 'Coordinator', 'Clinic Operations', 45000, '2025-02-15']);
+    uSheet.appendRow(['mgr301', 'MGR301', 'MGR301_SALT', hashPassword_('Mgr@123', 'MGR301_SALT'), 'Vikram Singh', 'Manager', 'Administration', 65000, '2025-01-01']);
+    uSheet.appendRow(['smg401', 'SMG401', 'SMG401_SALT', hashPassword_('Smgr@123', 'SMG401_SALT'), 'Ananya Mehta', 'Senior Manager', 'Clinic Management', 82000, '2025-01-01']);
+    uSheet.appendRow(['own501', 'OWN501', 'OWN501_SALT', hashPassword_('Owner@123', 'OWN501_SALT'), 'Dr. Sampoorna', 'Owner', 'Clinic Owner', 0, '2025-01-01']);
+  }
+
+  if (!ss.getSheetByName('Attendance')) {
+    ss.insertSheet('Attendance').appendRow([
+      'id', 'empId', 'date', 'checkIn', 'checkOut', 'status', 'offUnits',
+      'lat', 'lng', 'accuracy', 'distanceMeters', 'insidePolygon', 'antiSpoofStatus', 'antiSpoofNotes', 'timestamp'
+    ]);
+  }
+
+  if (!ss.getSheetByName('AuditLogs')) {
+    ss.insertSheet('AuditLogs').appendRow([
+      'id', 'empId', 'date', 'actionType', 'lat', 'lng', 'accuracy',
+      'distanceMeters', 'insidePolygon', 'antiSpoofStatus', 'reasons', 'timestamp'
+    ]);
+  }
+
+  if (!ss.getSheetByName('Leaves')) {
+    ss.insertSheet('Leaves').appendRow([
+      'id', 'empId', 'type', 'days', 'startDate', 'endDate', 'year', 'month',
+      'reason', 'status', 'reviewedBy', 'createdAt'
+    ]);
+  }
+
+  if (!ss.getSheetByName('VisibilityControls')) {
+    var vSheet = ss.insertSheet('VisibilityControls');
+    vSheet.appendRow(['roleKey', 'permKey', 'enabled', 'locked']);
+    Object.keys(DEFAULT_VISIBILITY).forEach(function(roleKey) {
+      Object.keys(DEFAULT_VISIBILITY[roleKey]).forEach(function(permKey) {
+        var locked = Boolean(DEFAULT_LOCKS[roleKey] && DEFAULT_LOCKS[roleKey][permKey]);
+        vSheet.appendRow([roleKey, permKey, DEFAULT_VISIBILITY[roleKey][permKey], locked]);
+      });
+    });
+  }
+
+  if (!ss.getSheetByName('Settings')) {
+    var sSheet = ss.insertSheet('Settings');
+    sSheet.appendRow(['key', 'value']);
+    sSheet.appendRow(['officeName', 'डर्मा रीडिफाइंड बाय डॉ संपूर्ण (Derma Redefined by Dr. Sampoorna)']);
+    sSheet.appendRow(['officeAddress', 'A64/ G II, Ramprastha Colony, Block A, Surya Nagar, Ghaziabad, Uttar Pradesh 201011 (Ramprastha Rd / Maharana Pratap Marg)']);
+    sSheet.appendRow(['officeLat', '28.6585']);
+    sSheet.appendRow(['officeLng', '77.3235']);
+    sSheet.appendRow(['allowedRadiusMeters', '60']);
+    sSheet.appendRow(['maxAccuracyMeters', '100']);
+    sSheet.appendRow(['maxTravelSpeedKmh', '120']);
+    sSheet.appendRow(['maxTimestampAgeMs', '120000']);
+    sSheet.appendRow(['polygonPoints', JSON.stringify(DEFAULT_POLYGON)]);
+  }
+}
+
+function sheetToObjects_(sheetName) {
+  var sheet = getSs_().getSheetByName(sheetName);
+  if (!sheet) return [];
+  var values = sheet.getDataRange().getValues();
+  if (values.length < 2) return [];
+  var headers = values[0];
+  var rows = [];
+  for (var i = 1; i < values.length; i++) {
+    var obj = {};
+    for (var c = 0; c < headers.length; c++) {
+      obj[headers[c]] = values[i][c];
+    }
+    rows.push(obj);
+  }
+  return rows;
+}
+
+function findUserById_(userId) {
+  var norm = String(userId || '').trim().toLowerCase();
+  if (!norm) return null;
+  var all = sheetToObjects_('Users');
+  for (var i = 0; i < all.length; i++) {
+    if (String(all[i].id).trim().toLowerCase() === norm) return all[i];
+  }
+  return null;
+}
+
+function isSuperAdminActor_(actorId) {
+  var norm = String(actorId || '').trim().toLowerCase();
+  var props = PropertiesService.getScriptProperties();
+  return norm && norm === String(props.getProperty('SUPER_ADMIN_ID') || '').trim().toLowerCase();
+}
+
+function resolveActor_(actorId) {
+  if (isSuperAdminActor_(actorId)) {
+    var props = PropertiesService.getScriptProperties();
+    return {
+      id: props.getProperty('SUPER_ADMIN_ID'),
+      displayId: props.getProperty('SUPER_ADMIN_DISPLAY_ID'),
+      name: props.getProperty('SUPER_ADMIN_NAME'),
+      role: 'Super Admin'
+    };
+  }
+  return findUserById_(actorId);
+}
+
+function sanitizeUser_(u) {
+  return {
+    id: u.id,
+    displayId: u.displayId || u.id,
+    name: u.name,
+    role: u.role,
+    department: u.department,
+    monthlySalary: Number(u.monthlySalary || 0),
+    joinDate: String(u.joinDate || '')
+  };
+}
+
+function handleStandardLogin_(body) {
+  var normId = String(body.id || '').trim().toLowerCase();
+  var exactPw = String(body.password || '');
+  var user = findUserById_(normId);
+  if (!user || NORMAL_LOGIN_ROLES.indexOf(user.role) === -1 || !verifyPasswordHash_(exactPw, user.passwordHash)) {
+    return { ok: false, error: 'Invalid ID or password.' };
+  }
+  var vis = getVisibilityAndLocks_();
+  return { ok: true, user: sanitizeUser_(user), visibility: vis.visibility, visibilityLocks: vis.locks };
+}
+
+function handleAdminLogin_(body) {
+  var normId = String(body.id || '').trim().toLowerCase();
+  var exactPw = String(body.password || '');
+  var props = PropertiesService.getScriptProperties();
+  var storedId = String(props.getProperty('SUPER_ADMIN_ID') || '').trim().toLowerCase();
+  var storedHash = props.getProperty('SUPER_ADMIN_HASH');
+  var vis = getVisibilityAndLocks_();
+
+  if (normId && normId === storedId && verifyPasswordHash_(exactPw, storedHash)) {
+    return {
+      ok: true,
+      user: {
+        id: storedId,
+        displayId: props.getProperty('SUPER_ADMIN_DISPLAY_ID'),
+        name: props.getProperty('SUPER_ADMIN_NAME'),
+        role: 'Super Admin'
+      },
+      visibility: vis.visibility,
+      visibilityLocks: vis.locks
+    };
+  }
+
+  var user = findUserById_(normId);
+  if (!user || !verifyPasswordHash_(exactPw, user.passwordHash)) {
+    return { ok: false, error: 'Invalid Admin credentials.' };
+  }
+  if (user.role === 'Staff') {
+    return { ok: false, error: 'Staff accounts cannot use Admin Login. Please use normal Login.' };
+  }
+  return { ok: true, user: sanitizeUser_(user), visibility: vis.visibility, visibilityLocks: vis.locks };
+}
+
+function getVisibilityAndLocks_() {
+  var visibility = JSON.parse(JSON.stringify(DEFAULT_VISIBILITY));
+  var locks = {};
+  Object.keys(DEFAULT_VISIBILITY).forEach(function(rk) {
+    locks[rk] = {};
+    Object.keys(DEFAULT_VISIBILITY[rk]).forEach(function(pk) {
+      locks[rk][pk] = Boolean(DEFAULT_LOCKS[rk] && DEFAULT_LOCKS[rk][pk]);
+    });
+  });
+
+  var rows = sheetToObjects_('VisibilityControls');
+  rows.forEach(function(r) {
+    if (visibility[r.roleKey] && (r.permKey in visibility[r.roleKey])) {
+      visibility[r.roleKey][r.permKey] = (r.enabled === true || String(r.enabled).toLowerCase() === 'true');
+      locks[r.roleKey][r.permKey] = (r.locked === true || String(r.locked).toLowerCase() === 'true');
+    }
+  });
+  return { visibility: visibility, locks: locks };
+}
+
+function hasRolePermission_(role, permKey) {
+  if (role === 'Super Admin') return true;
+  var roleKey = ROLE_TO_VIS_KEY[role];
+  if (!roleKey) return false;
+  var vis = getVisibilityAndLocks_();
+  return Boolean(vis.visibility[roleKey] && vis.visibility[roleKey][permKey]);
+}
+
+function handleUpdateVisibilityConfig_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor) return { ok: false, error: 'Not authenticated.' };
+
+  var vis = getVisibilityAndLocks_();
+  var isSuper = actor.role === 'Super Admin';
+  var isOwnerAllowed = actor.role === 'Owner' &&
+    hasRolePermission_('Owner', 'canManageUnlockedVisibility') &&
+    body.roleKey !== 'owner' &&
+    !(vis.locks[body.roleKey] && vis.locks[body.roleKey][body.permKey]);
+
+  if (!isSuper && !isOwnerAllowed) {
+    return { ok: false, error: 'Toggle locked or unauthorized.' };
+  }
+
+  var sheet = getSs_().getSheetByName('VisibilityControls');
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (values[i][0] === body.roleKey && values[i][1] === body.permKey) {
+      sheet.getRange(i + 1, 3).setValue(Boolean(body.enabled));
+      if (isSuper) {
+        sheet.getRange(i + 1, 4).setValue(!Boolean(body.enabled));
+      }
+      break;
+    }
+  }
+  var updated = getVisibilityAndLocks_();
+  return { ok: true, visibility: updated.visibility, visibilityLocks: updated.locks };
+}
+
+function handleUpdateVisibilityLock_(body) {
+  if (!isSuperAdminActor_(body.actorId)) {
+    return { ok: false, error: 'Only Super Admin can lock/unlock toggles.' };
+  }
+  var sheet = getSs_().getSheetByName('VisibilityControls');
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (values[i][0] === body.roleKey && values[i][1] === body.permKey) {
+      sheet.getRange(i + 1, 4).setValue(Boolean(body.locked));
+      break;
+    }
+  }
+  var updated = getVisibilityAndLocks_();
+  return { ok: true, visibility: updated.visibility, visibilityLocks: updated.locks };
+}
+
+function getSettingsMap_() {
+  var rows = sheetToObjects_('Settings');
+  var map = {};
+  rows.forEach(function(r) { map[r.key] = r.value; });
+  var poly = DEFAULT_POLYGON;
+  try {
+    if (map.polygonPoints) poly = JSON.parse(map.polygonPoints);
+  } catch (e) {}
+  return {
+    officeName: String(map.officeName || 'Derma Redefined by Dr. Sampoorna'),
+    officeAddress: String(map.officeAddress || ''),
+    officeLat: Number(map.officeLat || 28.6585),
+    officeLng: Number(map.officeLng || 77.3235),
+    allowedRadiusMeters: Number(map.allowedRadiusMeters || 60),
+    maxAccuracyMeters: Number(map.maxAccuracyMeters || 100),
+    maxTravelSpeedKmh: Number(map.maxTravelSpeedKmh || 120),
+    maxTimestampAgeMs: Number(map.maxTimestampAgeMs || 120000),
+    polygonPoints: poly
+  };
+}
+
+function haversineMeters_(lat1, lng1, lat2, lng2) {
+  var toRad = function(deg) { return (deg * Math.PI) / 180; };
+  var R = 6371000;
+  var dLat = toRad(lat2 - lat1);
+  var dLng = toRad(lng2 - lng1);
+  var a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function isPointInPolygon_(lat, lng, poly) {
+  if (!poly || poly.length < 3) return null;
+  var inside = false;
+  for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    var xi = Number(poly[i][0]), yi = Number(poly[i][1]);
+    var xj = Number(poly[j][0]), yj = Number(poly[j][1]);
+    var intersect = ((yi > lng) !== (yj > lng)) &&
+      (lat < (xj - xi) * (lng - yi) / ((yj - yi) + 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function handlePunchAttendance_(body) {
+  var actor = resolveActor_(body.empId);
+  if (!actor) return { ok: false, error: 'User not found.' };
+  if (actor.role === 'Owner' || actor.role === 'Super Admin') {
+    return { ok: false, error: 'Self-attendance is disabled for Owner and Super Admin.' };
+  }
+
+  var empIdLower = String(actor.id).toLowerCase();
+  var cfg = getSettingsMap_();
+  var lat = Number(body.lat);
+  var lng = Number(body.lng);
+  var accuracy = Number(body.accuracy);
+  var nowMs = Date.now();
+  var ts = Number(body.timestamp || nowMs);
+  var actionType = body.actionType === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN';
+  var reasons = [];
+
+  if (!isFinite(lat) || !isFinite(lng)) reasons.push('Invalid GPS coordinates');
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) reasons.push('Null-island coordinates detected');
+  if (lat % 1 === 0 && lng % 1 === 0) reasons.push('Synthetic integer coordinates suspected');
+  if (!isFinite(accuracy) || accuracy <= 0) reasons.push('Mock GPS suspected (accuracy <= 0m)');
+  else if (accuracy > cfg.maxAccuracyMeters) reasons.push('GPS accuracy too coarse');
+  if ((nowMs - ts) > cfg.maxTimestampAgeMs) reasons.push('Stale GPS fix');
+
+  var dist = Math.round(haversineMeters_(lat, lng, cfg.officeLat, cfg.officeLng));
+  var insidePoly = isPointInPolygon_(lat, lng, cfg.polygonPoints);
+  if (insidePoly === false) reasons.push('Outside marked clinic polygon boundary');
+  if (dist > cfg.allowedRadiusMeters) reasons.push('Outside tight radius (' + dist + 'm > ' + cfg.allowedRadiusMeters + 'm)');
+
+  var prevLogs = sheetToObjects_('AuditLogs').filter(function(a) {
+    return String(a.empId).toLowerCase() === empIdLower && a.antiSpoofStatus === 'VERIFIED' && a.timestamp;
+  });
+  if (prevLogs.length > 0) {
+    prevLogs.sort(function(a, b) { return Number(b.timestamp) - Number(a.timestamp); });
+    var last = prevLogs[0];
+    var dtHours = Math.abs(ts - Number(last.timestamp)) / 3600000;
+    var jump = haversineMeters_(lat, lng, Number(last.lat), Number(last.lng));
+    if (dtHours > 0 && dtHours < 6 && (jump / 1000) / dtHours > cfg.maxTravelSpeedKmh && jump > 500) {
+      reasons.push('Impossible travel velocity detected');
+    }
+  }
+
+  var dateObj = new Date(nowMs);
+  var dateStr = Utilities.formatDate(dateObj, Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var timeStr = Utilities.formatDate(dateObj, Session.getScriptTimeZone(), 'HH:mm');
+
+  var auditSheet = getSs_().getSheetByName('AuditLogs');
+  var allowed = reasons.length === 0;
+  auditSheet.appendRow([
+    'AUD-' + empIdLower + '-' + nowMs, empIdLower, dateStr, actionType,
+    lat, lng, accuracy, dist, Boolean(insidePoly),
+    allowed ? 'VERIFIED' : 'BLOCKED',
+    allowed ? 'Approved inside marked clinic boundary' : reasons.join('; '),
+    nowMs
+  ]);
+
+  var attSheet = getSs_().getSheetByName('Attendance');
+  var attValues = attSheet.getDataRange().getValues();
+  var existingRowIdx = -1;
+  var existingStatus = null;
+  for (var i = 1; i < attValues.length; i++) {
+    if (String(attValues[i][1]).toLowerCase() === empIdLower && String(attValues[i][2]) === dateStr) {
+      existingRowIdx = i + 1;
+      existingStatus = attValues[i][5];
+      break;
+    }
+  }
+
+  if (!allowed) {
+    if (existingRowIdx === -1) {
+      attSheet.appendRow([
+        'ATT-' + empIdLower + '-' + nowMs, empIdLower, dateStr, '', '', 'LEAVE_OFF', 1,
+        '', '', '', dist, Boolean(insidePoly), 'BLOCKED', 'Auto-marked Leave / Off: ' + reasons.join('; '), nowMs
+      ]);
+    }
+    return { ok: false, error: reasons.join(' | '), distanceMeters: dist };
+  }
+
+  if (actionType === 'CHECK_OUT') {
+    if (existingRowIdx === -1 || existingStatus === 'LEAVE_OFF') {
+      return { ok: false, error: 'Cannot check out before a valid check-in inside marked zone.' };
+    }
+    attSheet.getRange(existingRowIdx, 5).setValue(timeStr);
+    return { ok: true, distanceMeters: dist, date: dateStr, checkOut: timeStr };
+  }
+
+  if (existingRowIdx !== -1 && (existingStatus === 'PRESENT' || existingStatus === 'HALF_DAY')) {
+    return { ok: false, error: 'Already checked in today.' };
+  }
+
+  if (existingRowIdx !== -1 && existingStatus === 'LEAVE_OFF') {
+    attSheet.getRange(existingRowIdx, 4, 1, 12).setValues([[
+      timeStr, '', 'PRESENT', 0, lat, lng, Math.round(accuracy), dist, Boolean(insidePoly), 'VERIFIED',
+      'Upgraded from Leave/Off after valid inside-zone punch', nowMs
+    ]]);
+  } else {
+    attSheet.appendRow([
+      'ATT-' + empIdLower + '-' + nowMs, empIdLower, dateStr, timeStr, '', 'PRESENT', 0,
+      lat, lng, Math.round(accuracy), dist, Boolean(insidePoly), 'VERIFIED', 'Approved inside marked clinic boundary', nowMs
+    ]);
+  }
+  return { ok: true, distanceMeters: dist, date: dateStr, checkIn: timeStr };
+}
+
+function calcLeaveBalance_(emp, leaves, year, upToMonth) {
+  var empIdLower = String(emp.id).toLowerCase();
+  var empLeaves = leaves.filter(function(l) {
+    return String(l.empId).toLowerCase() === empIdLower && l.status === 'APPROVED' && Number(l.year) === year;
+  });
+  var accruedEL = upToMonth * LEAVE_POLICY.EL_PER_MONTH;
+  var usedEL = empLeaves.filter(function(l) { return l.type === 'EL'; })
+    .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+  var usedSL = empLeaves.filter(function(l) { return l.type === 'SL'; })
+    .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+
+  return {
+    accruedEL: accruedEL,
+    usedEL: usedEL,
+    remainingEL: Math.max(0, accruedEL - usedEL),
+    slQuota: LEAVE_POLICY.SL_PER_YEAR,
+    usedSL: usedSL,
+    remainingSL: Math.max(0, LEAVE_POLICY.SL_PER_YEAR - usedSL)
+  };
+}
+
+function handleApplyLeave_(body) {
+  var actor = resolveActor_(body.empId);
+  if (!actor) return { ok: false, error: 'User not found.' };
+  if (actor.role === 'Super Admin' || actor.role === 'Owner') {
+    return { ok: false, error: 'Self-leave requests are disabled for Owner and Super Admin.' };
+  }
+  if (actor.role === 'Staff' && !hasRolePermission_('Staff', 'canApplyLeave')) {
+    return { ok: false, error: 'Leave Apply is currently disabled.' };
+  }
+
+  var requestKind = body.requestKind === 'SPECIAL_ADVANCE' ? 'SPECIAL_ADVANCE' : 'REGULAR';
+  var type = body.type === 'SL' ? 'SL' : 'EL';
+  var days = Math.round(Number(body.days) * 2) / 2;
+  if (!isFinite(days) || days <= 0) {
+    return { ok: false, error: 'Invalid leave days.' };
+  }
+  if (type === 'SL' && days % 1 !== 0) {
+    return { ok: false, error: 'Sick Leave (SL) is Full Day (1.0) only. Half Day is not allowed.' };
+  }
+
+  var startDate = String(body.startDate || '');
+  var endDate = String(body.endDate || startDate);
+  var parts = startDate.split('-');
+  var year = Number(parts[0]);
+  var month = Number(parts[1]);
+
+  var bal = calcLeaveBalance_(actor, sheetToObjects_('Leaves'), year, month);
+  if (requestKind === 'REGULAR') {
+    var now = new Date();
+    var isFutureMonth = year > now.getFullYear() || (year === now.getFullYear() && (month - 1) > now.getMonth());
+    if (type === 'EL') {
+      if (days > 6) {
+        return { ok: false, error: 'Regular EL cannot exceed 6 days at once. Use Special / Advance Leave.' };
+      }
+      if (isFutureMonth) {
+        return { ok: false, error: 'Future months EL cannot be used in Regular Leave.' };
+      }
+      if (bal.remainingEL <= 0) {
+        return { ok: false, error: 'Earned Leave (EL) balance is 0. Quota exhausted.' };
+      }
+      if (days > bal.remainingEL) {
+        return { ok: false, error: 'Insufficient EL balance (' + bal.remainingEL + ' available).' };
+      }
+    } else {
+      if (bal.remainingSL <= 0) {
+        return { ok: false, error: 'Sick Leave (SL) balance is 0. Annual quota exhausted.' };
+      }
+      if (days > bal.remainingSL) {
+        return { ok: false, error: 'Insufficient SL balance (' + bal.remainingSL + ' available).' };
+      }
+    }
+  } else {
+    var yearEndBal = calcLeaveBalance_(actor, sheetToObjects_('Leaves'), year, 12);
+    if (type === 'EL' && (yearEndBal.remainingEL <= 0 || days > yearEndBal.remainingEL)) {
+      return { ok: false, error: 'Exceeds Jan-Dec annual EL ceiling (' + yearEndBal.remainingEL + ' available).' };
+    }
+  }
+
+  var id = 'LV-' + String(actor.id).toLowerCase() + '-' + Date.now();
+  getSs_().getSheetByName('Leaves').appendRow([
+    id, String(actor.id).toLowerCase(), type, days, startDate, endDate, year, month,
+    String(body.reason || ''), 'PENDING', '', new Date().toISOString().slice(0, 10)
+  ]);
+  return { ok: true, id: id };
+}
+
+function handleReviewLeave_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !hasRolePermission_(actor.role, 'canApproveLeaves')) {
+    return { ok: false, error: 'Leave approval is not permitted for your role.' };
+  }
+  var sheet = getSs_().getSheetByName('Leaves');
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (values[i][0] === body.leaveId) {
+      var reqIdLower = String(values[i][1] || '').trim().toLowerCase();
+      var actorIdLower = String(actor.id || '').trim().toLowerCase();
+      if (reqIdLower === actorIdLower) {
+        return { ok: false, error: 'Self-leave approval is strictly blocked.' };
+      }
+      var requester = findUserById_(reqIdLower);
+      if (!requester) {
+        return { ok: false, error: 'Requester not found.' };
+      }
+      if ((ROLE_RANK[actor.role] || 0) <= (ROLE_RANK[requester.role] || 0)) {
+        return { ok: false, error: requester.role + ' leave can only be approved by an upper role.' };
+      }
+      var status = body.decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
+      sheet.getRange(i + 1, 10).setValue(status);
+      sheet.getRange(i + 1, 11).setValue(actor.displayId || actor.id);
+      return { ok: true, status: status };
+    }
+  }
+  return { ok: false, error: 'Leave request not found.' };
+}
+
+function canActorManageTargetRole_(actorRole, targetRole) {
+  if (actorRole === 'Super Admin') return NORMAL_LOGIN_ROLES.indexOf(targetRole) !== -1;
+  if (actorRole === 'Owner') return NORMAL_LOGIN_ROLES.indexOf(targetRole) !== -1 && targetRole !== 'Owner';
+  return NORMAL_LOGIN_ROLES.indexOf(targetRole) !== -1 && ROLE_RANK[targetRole] < ROLE_RANK[actorRole];
+}
+
+function handleAddUser_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !hasRolePermission_(actor.role, 'canManageEmployees')) {
+    return { ok: false, error: 'User management is not permitted for your role.' };
+  }
+  if (!canActorManageTargetRole_(actor.role, body.role)) {
+    return { ok: false, error: 'Cannot create role: ' + body.role };
+  }
+  var normId = String(body.id || '').trim().toLowerCase();
+  if (!normId || !body.password || !body.name) {
+    return { ok: false, error: 'ID, Name, and exact Password are required.' };
+  }
+  if (isSuperAdminActor_(normId) || findUserById_(normId)) {
+    return { ok: false, error: 'User ID already exists.' };
+  }
+  var salt = 'SALT_' + Date.now();
+  getSs_().getSheetByName('Users').appendRow([
+    normId,
+    String(body.id).trim(),
+    salt,
+    hashPassword_(String(body.password), salt),
+    String(body.name).trim(),
+    body.role,
+    String(body.department || 'General'),
+    Number(body.monthlySalary || 0),
+    String(body.joinDate || new Date().toISOString().slice(0, 10))
+  ]);
+  return { ok: true };
+}
+
+function handleEditUser_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !hasRolePermission_(actor.role, 'canManageEmployees')) {
+    return { ok: false, error: 'User management is not permitted.' };
+  }
+  var origLower = String(body.originalId || '').trim().toLowerCase();
+  var sheet = getSs_().getSheetByName('Users');
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]).trim().toLowerCase() === origLower) {
+      var existingRole = values[i][5];
+      var newRole = body.role || existingRole;
+      if (!canActorManageTargetRole_(actor.role, existingRole) || !canActorManageTargetRole_(actor.role, newRole)) {
+        return { ok: false, error: 'Insufficient role privilege to edit user.' };
+      }
+      var newDisplayId = String(body.id || values[i][1]).trim();
+      var newLowerId = newDisplayId.toLowerCase();
+      sheet.getRange(i + 1, 1).setValue(newLowerId);
+      sheet.getRange(i + 1, 2).setValue(newDisplayId);
+      if (body.password && String(body.password) !== '') {
+        var salt = 'SALT_' + Date.now();
+        sheet.getRange(i + 1, 3).setValue(salt);
+        sheet.getRange(i + 1, 4).setValue(hashPassword_(String(body.password), salt));
+      }
+      if (body.name) sheet.getRange(i + 1, 5).setValue(String(body.name).trim());
+      sheet.getRange(i + 1, 6).setValue(newRole);
+      if (body.department) sheet.getRange(i + 1, 7).setValue(String(body.department).trim());
+      if (body.monthlySalary !== undefined) sheet.getRange(i + 1, 8).setValue(Number(body.monthlySalary || 0));
+      return { ok: true };
+    }
+  }
+  return { ok: false, error: 'User not found.' };
+}
+
+function handleUpdateUserSalary_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !hasRolePermission_(actor.role, 'canManageEmployees') || !hasRolePermission_(actor.role, 'showSalaryColumns')) {
+    return { ok: false, error: 'Salary update is disabled.' };
+  }
+  var parsedSalary = Number(body.monthlySalary);
+  if (!isFinite(parsedSalary) || parsedSalary < 0) {
+    return { ok: false, error: 'Invalid Monthly Salary.' };
+  }
+  var targetLower = String(body.targetId || '').trim().toLowerCase();
+  var sheet = getSs_().getSheetByName('Users');
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]).trim().toLowerCase() === targetLower) {
+      if (!canActorManageTargetRole_(actor.role, values[i][5])) {
+        return { ok: false, error: 'Insufficient role privilege.' };
+      }
+      sheet.getRange(i + 1, 8).setValue(Math.round(parsedSalary));
+      return { ok: true, monthlySalary: Math.round(parsedSalary) };
+    }
+  }
+  return { ok: false, error: 'User not found.' };
+}
+
+function handleDeleteUser_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !hasRolePermission_(actor.role, 'canManageEmployees')) {
+    return { ok: false, error: 'User management is not permitted.' };
+  }
+  var target = findUserById_(body.targetId);
+  if (!target || !canActorManageTargetRole_(actor.role, target.role)) {
+    return { ok: false, error: 'Cannot delete target user.' };
+  }
+  var sheet = getSs_().getSheetByName('Users');
+  var values = sheet.getDataRange().getValues();
+  var targetLower = String(target.id).toLowerCase();
+  for (var i = values.length - 1; i >= 1; i--) {
+    if (String(values[i][0]).toLowerCase() === targetLower) {
+      sheet.deleteRow(i + 1);
+    }
+  }
+  return { ok: true };
+}
+
+function handleUpdateSettings_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || actor.role !== 'Super Admin') {
+    return { ok: false, error: 'Marked Zone editing is restricted to Super Admin only.' };
+  }
+
+  var sheet = getSs_().getSheetByName('Settings');
+  var values = sheet.getDataRange().getValues();
+  var updates = body.settings || {};
+  Object.keys(updates).forEach(function(k) {
+    var val = (k === 'polygonPoints' && typeof updates[k] !== 'string')
+      ? JSON.stringify(updates[k])
+      : String(updates[k]);
+    var updated = false;
+    for (var i = 1; i < values.length; i++) {
+      if (values[i][0] === k) {
+        sheet.getRange(i + 1, 2).setValue(val);
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) sheet.appendRow([k, val]);
+  });
+  return { ok: true, settings: getSettingsMap_() };
+}
+
+function handleUpdateSuperAdminCredentials_(body) {
+  if (!isSuperAdminActor_(body.actorId)) {
+    return { ok: false, error: 'Restricted: Super Admin only.' };
+  }
+  var props = PropertiesService.getScriptProperties();
+  var newDisplay = String(body.newId || props.getProperty('SUPER_ADMIN_DISPLAY_ID')).trim();
+  props.setProperty('SUPER_ADMIN_DISPLAY_ID', newDisplay);
+  props.setProperty('SUPER_ADMIN_ID', newDisplay.toLowerCase());
+  if (body.newPassword && String(body.newPassword) !== '') {
+    var salt = 'SADM_' + Date.now();
+    props.setProperty('SUPER_ADMIN_SALT', salt);
+    props.setProperty('SUPER_ADMIN_HASH', hashPassword_(String(body.newPassword), salt));
+  }
+  return { ok: true };
+}
+
+function resolveReportPeriodMonths_(year, month, periodKey) {
+  var y = Number(year);
+  var m = Number(month);
+  if (periodKey === 'year') {
+    var all = [];
+    for (var i = 1; i <= 12; i++) all.push({ year: y, month: i });
+    return all;
+  }
+  var countMap = { '1m': 1, '2m': 2, '3m': 3, '4m': 4 };
+  var count = countMap[periodKey] || 1;
+  var list = [];
+  for (var k = count - 1; k >= 0; k--) {
+    var d = new Date(y, m - 1 - k, 1);
+    list.push({ year: d.getFullYear(), month: d.getMonth() + 1 });
+  }
+  return list;
+}
+
+function parseTimeMinutes_(str) {
+  if (!str) return null;
+  var m = String(str).trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return null;
+  var hh = Number(m[1]);
+  var mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function handleGetSalaryCutReport_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !hasRolePermission_(actor.role, 'showSalaryCutExport')) {
+    return { ok: false, error: 'Monthly Report access is disabled.' };
+  }
+  var showSalaryCols = hasRolePermission_(actor.role, 'showSalaryColumns');
+  var year = Number(body.year);
+  var month = Number(body.month);
+  var periodKey = String(body.periodKey || '1m');
+  var monthsList = resolveReportPeriodMonths_(year, month, periodKey);
+
+  var users = sheetToObjects_('Users').filter(function(u) {
+    return ATTENDANCE_TRACKED_ROLES.indexOf(u.role) !== -1;
+  });
+  var attendance = sheetToObjects_('Attendance');
+  var leaves = sheetToObjects_('Leaves');
+
+  var rows = users.map(function(emp) {
+    var empLower = String(emp.id).toLowerCase();
+    var totalDays = 0;
+    var presentDays = 0;
+    var totalOffs = 0;
+    var approvedEL = 0;
+    var approvedSL = 0;
+    var salaryCutDays = 0;
+    var deductionAmount = 0;
+    var presentExpectedHours = 0;
+    var actualWorkedHours = 0;
+    var monthlySalary = Number(emp.monthlySalary || 0);
+    var lastPerDay = 0;
+
+    var sMin = parseTimeMinutes_(emp.shiftStart || '09:30');
+    var eMin = parseTimeMinutes_(emp.shiftEnd || '18:30');
+    var dailyShiftHrs = (sMin !== null && eMin !== null && eMin > sMin) ? Math.round(((eMin - sMin) / 60) * 100) / 100 : 9;
+
+    monthsList.forEach(function(ymObj) {
+      var daysInM = new Date(ymObj.year, ymObj.month, 0).getDate();
+      var ymStr = ymObj.year + '-' + (ymObj.month < 10 ? '0' + ymObj.month : String(ymObj.month));
+      totalDays += daysInM;
+
+      var att = attendance.filter(function(a) {
+        return String(a.empId).toLowerCase() === empLower && String(a.date).indexOf(ymStr) === 0;
+      });
+      var mPresent = 0;
+      var mExpectedHrs = 0;
+      var mWorkedHrs = 0;
+      att.forEach(function(a) {
+        var unit = a.status === 'PRESENT' ? 1 : (a.status === 'HALF_DAY' ? 0.5 : 0);
+        if (unit > 0) {
+          mPresent += unit;
+          mExpectedHrs += dailyShiftHrs * unit;
+          var inM = parseTimeMinutes_(a.checkIn);
+          var outM = parseTimeMinutes_(a.checkOut);
+          if (inM !== null && outM !== null && outM > inM) {
+            mWorkedHrs += (outM - inM) / 60;
+          } else {
+            mWorkedHrs += dailyShiftHrs * unit;
+          }
+        }
+      });
+
+      var mOffs = att.reduce(function(s, a) { return s + Number(a.offUnits || 0); }, 0);
+      var approved = leaves.filter(function(l) {
+        return String(l.empId).toLowerCase() === empLower && l.status === 'APPROVED' && Number(l.year) === ymObj.year && Number(l.month) === ymObj.month;
+      });
+      var mEL = approved.filter(function(l) { return l.type === 'EL'; })
+        .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+      var mSL = approved.filter(function(l) { return l.type === 'SL'; })
+        .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+      var mCut = Math.max(0, mOffs - (mEL + mSL));
+      var perDay = daysInM > 0 ? monthlySalary / daysInM : 0;
+      lastPerDay = Math.round(perDay * 100) / 100;
+
+      presentDays += mPresent;
+      totalOffs += mOffs;
+      approvedEL += mEL;
+      approvedSL += mSL;
+      salaryCutDays += mCut;
+      deductionAmount += Math.round(mCut * perDay);
+      presentExpectedHours += mExpectedHrs;
+      actualWorkedHours += mWorkedHrs;
+    });
+
+    presentExpectedHours = Math.round(presentExpectedHours * 100) / 100;
+    actualWorkedHours = Math.round(actualWorkedHours * 100) / 100;
+    var diffHours = Math.round((actualWorkedHours - presentExpectedHours) * 100) / 100;
+    var periodSalary = Math.round(monthlySalary * monthsList.length);
+    var row = {
+      empId: emp.displayId || emp.id,
+      name: emp.name,
+      role: emp.role,
+      daysInMonth: totalDays,
+      presentDays: presentDays,
+      presentExpectedHours: presentExpectedHours,
+      actualWorkedHours: actualWorkedHours,
+      diffHours: diffHours,
+      totalOffs: totalOffs,
+      approvedEL: approvedEL,
+      approvedSL: approvedSL,
+      salaryCutDays: salaryCutDays
+    };
+    if (showSalaryCols) {
+      row.monthlySalary = monthlySalary;
+      row.periodSalary = periodSalary;
+      row.perDaySalary = lastPerDay;
+      row.deductionAmount = deductionAmount;
+      row.netPayable = Math.max(0, periodSalary - deductionAmount);
+    }
+    return row;
+  });
+
+  return {
+    ok: true,
+    reportTitle: 'Monthly Report',
+    periodKey: periodKey,
+    showSalaryColumns: showSalaryCols,
+    rows: rows
+  };
+}
+
+function handleGetDashboardData_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor) return { ok: false, error: 'Unauthorized.' };
+  var vis = getVisibilityAndLocks_();
+  var showSalaryCols = hasRolePermission_(actor.role, 'showSalaryColumns');
+  var employees = sheetToObjects_('Users').map(function(u) {
+    var safe = sanitizeUser_(u);
+    if (!showSalaryCols) delete safe.monthlySalary;
+    return safe;
+  });
+  return {
+    ok: true,
+    visibility: vis.visibility,
+    visibilityLocks: vis.locks,
+    geofence: getSettingsMap_(),
+    employees: employees,
+    attendance: sheetToObjects_('Attendance'),
+    auditLogs: sheetToObjects_('AuditLogs'),
+    leaves: sheetToObjects_('Leaves')
+  };
+}
