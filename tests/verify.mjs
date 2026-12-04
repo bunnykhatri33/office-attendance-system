@@ -29,6 +29,7 @@ import {
   hasPermission,
   isToggleLocked,
   resetDemoState,
+  resetAllDataState,
   updateVisibilityToggle,
   updateVisibilityLock,
   applyLeave,
@@ -466,6 +467,22 @@ function runTests() {
   assert.ok(appJs.includes('upsertLiveUserToLocalCache'));
   assert.ok(appJs.includes("liveAction = isEditing ? 'editUser' : 'addUser'"));
 
+  // 6i. Super Admin-only Full Fresh Reset
+  assert.equal(resetAllDataState(liveSeed, ownerUser).ok, false);
+  const freshReset = resetAllDataState(liveSeed, superAdmin);
+  assert.equal(freshReset.ok, true);
+  assert.equal(freshReset.state.employees.length, 0);
+  assert.equal(freshReset.state.attendance.length, 0);
+  assert.equal(freshReset.state.auditLogs.length, 0);
+  assert.equal(freshReset.state.leaves.length, 0);
+  assert.equal(freshReset.state.mode, 'live');
+  assert.ok(freshReset.state.geofence.officeName.includes('डर्मा रीडिफाइंड'));
+  const codeGs = fs.readFileSync(path.join(rootDir, 'Code.gs'), 'utf8');
+  assert.ok(codeGs.includes("case 'resetAllData':"));
+  assert.ok(codeGs.includes('function handleResetAllData_(body)'));
+  assert.equal(t('en', 'resetDemo'), 'Reset');
+  assert.equal(t('hinglish', 'resetDemo'), 'Reset');
+
   // 7. Static checks on PWA manifest, Service Worker, HTML, CSS & JS
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
   assert.equal(manifest.display, 'standalone');
@@ -494,6 +511,7 @@ function runTests() {
   assert.ok(html.includes('id="install-modal"'));
   assert.ok(html.includes('data-toggle-pw="normal-password"'));
   assert.ok(html.includes('data-toggle-pw="admin-password"'));
+  assert.ok(html.includes('>Reset</button>'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
     const content = fs.readFileSync(path.join(rootDir, 'js', jsFile), 'utf8');

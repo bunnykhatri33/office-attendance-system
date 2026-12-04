@@ -25,7 +25,7 @@ import {
 import {
   loadState,
   saveState,
-  resetDemoState,
+  resetAllDataState,
   loadSession,
   saveSession,
   loginStandard,
@@ -2357,11 +2357,28 @@ function initApp() {
   });
 
   document.getElementById('reset-demo-btn').addEventListener('click', async () => {
+    if (!sessionUser || sessionUser.role !== ROLES.SUPER_ADMIN) return;
     const confirmed = await openConfirmModal(tr('resetDemoTitle'), tr('resetDemoMsg'));
     if (!confirmed) return;
-    const wasLive = appState.mode === 'live';
-    appState = resetDemoState(appState);
-    showToast(wasLive ? tr('demoRestoredLiveSafe') : tr('demoRestored'), 'success');
+
+    const isLive = resolveEffectiveMode(appState) === 'live';
+    if (isLive) {
+      const liveRes = await callAppsScript(appState.appsScriptUrl, 'resetAllData', {
+        actorId: sessionUser.id,
+      });
+      if (!liveRes.ok && !liveRes.fallbackToDemo) {
+        showToast(liveRes.error || 'Failed to reset live Google Sheet.', 'error');
+        return;
+      }
+    }
+
+    const res = resetAllDataState(appState, sessionUser);
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    showToast(isLive ? tr('demoRestoredLiveSafe') : tr('demoRestored'), 'success');
     renderRoot();
   });
 

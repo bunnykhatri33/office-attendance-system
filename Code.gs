@@ -147,6 +147,8 @@ function doPost(e) {
         return jsonResponse_(handleUpdateSettings_(body));
       case 'updateSuperAdminCredentials':
         return jsonResponse_(handleUpdateSuperAdminCredentials_(body));
+      case 'resetAllData':
+        return jsonResponse_(handleResetAllData_(body));
       case 'getSalaryCutReport':
         return jsonResponse_(handleGetSalaryCutReport_(body));
       default:
@@ -855,6 +857,23 @@ function handleUpdateSuperAdminCredentials_(body) {
     props.setProperty('SUPER_ADMIN_HASH', hashPassword_(String(body.newPassword), salt));
   }
   return { ok: true };
+}
+
+function handleResetAllData_(body) {
+  if (!isSuperAdminActor_(body.actorId)) {
+    return { ok: false, error: 'Only Super Admin can reset all data.' };
+  }
+  var ss = getSs_();
+  ['Users', 'Attendance', 'AuditLogs', 'Leaves'].forEach(function(sheetName) {
+    var sh = ss.getSheetByName(sheetName);
+    if (sh && sh.getLastRow() > 1) {
+      sh.deleteRows(2, sh.getLastRow() - 1);
+    }
+  });
+  return {
+    ok: true,
+    message: 'All Users, Attendance, Leaves, and AuditLogs cleared for fresh start.'
+  };
 }
 
 function resolveReportPeriodMonths_(year, month, periodKey) {

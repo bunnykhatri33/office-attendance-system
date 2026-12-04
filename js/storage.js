@@ -106,6 +106,28 @@ export function resetDemoState(existingState = null) {
   return seed;
 }
 
+export function resetAllDataState(existingState, sessionUser) {
+  if (!sessionUser || sessionUser.role !== ROLES.SUPER_ADMIN) {
+    return { ok: false, error: 'Only Super Admin can reset all data.' };
+  }
+  const base = existingState || buildDemoSeedState();
+  const appsScriptUrl = String(base.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL || '').trim();
+  const fresh = {
+    mode: base.mode === 'demo' ? 'demo' : appsScriptUrl ? 'live' : 'demo',
+    appsScriptUrl,
+    superAdminAuth: base.superAdminAuth || buildDemoSeedState().superAdminAuth,
+    geofence: clone(base.geofence || DEFAULT_GEOFENCE_CONFIG),
+    visibility: clone(base.visibility || DEFAULT_VISIBILITY_CONFIG),
+    visibilityLocks: clone(base.visibilityLocks || DEFAULT_VISIBILITY_LOCKS),
+    employees: [],
+    attendance: [],
+    auditLogs: [],
+    leaves: [],
+  };
+  saveState(fresh);
+  return { ok: true, state: fresh };
+}
+
 export function loadSession() {
   const store = getStorage();
   const raw = store.getItem(STORAGE_KEYS.SESSION);
