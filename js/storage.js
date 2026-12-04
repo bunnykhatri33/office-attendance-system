@@ -9,6 +9,7 @@ import {
   DEFAULT_VISIBILITY_LOCKS,
   DEFAULT_GEOFENCE_CONFIG,
   DEFAULT_APPS_SCRIPT_URL,
+  buildEmptyLiveState,
   buildDemoSeedState,
 } from './config.js';
 import { hashPassword, verifyPasswordHash } from './crypto.js';
@@ -62,19 +63,19 @@ export function loadState() {
   const store = getStorage();
   const raw = store.getItem(STORAGE_KEYS.STATE);
   if (!raw) {
-    const seed = buildDemoSeedState();
-    saveState(seed);
-    return seed;
+    const empty = buildEmptyLiveState();
+    saveState(empty);
+    return empty;
   }
   try {
     const parsed = JSON.parse(raw);
-    const fallbackSeed = buildDemoSeedState();
+    const fallbackEmpty = buildEmptyLiveState();
     const resolvedUrl = String(parsed.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL || '').trim();
     const resolvedMode = parsed.mode === 'demo' ? 'demo' : resolvedUrl ? 'live' : 'demo';
     return {
       mode: resolvedMode,
       appsScriptUrl: resolvedUrl,
-      superAdminAuth: parsed.superAdminAuth || fallbackSeed.superAdminAuth,
+      superAdminAuth: parsed.superAdminAuth || fallbackEmpty.superAdminAuth,
       geofence: { ...DEFAULT_GEOFENCE_CONFIG, ...(parsed.geofence || {}) },
       visibility: mergeMatrixDefaults(DEFAULT_VISIBILITY_CONFIG, parsed.visibility),
       visibilityLocks: mergeMatrixDefaults(DEFAULT_VISIBILITY_LOCKS, parsed.visibilityLocks),
@@ -84,9 +85,9 @@ export function loadState() {
       leaves: Array.isArray(parsed.leaves) ? parsed.leaves : [],
     };
   } catch {
-    const seed = buildDemoSeedState();
-    saveState(seed);
-    return seed;
+    const empty = buildEmptyLiveState();
+    saveState(empty);
+    return empty;
   }
 }
 
@@ -110,12 +111,12 @@ export function resetAllDataState(existingState, sessionUser) {
   if (!sessionUser || sessionUser.role !== ROLES.SUPER_ADMIN) {
     return { ok: false, error: 'Only Super Admin can reset all data.' };
   }
-  const base = existingState || buildDemoSeedState();
+  const base = existingState || buildEmptyLiveState();
   const appsScriptUrl = String(base.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL || '').trim();
   const fresh = {
     mode: base.mode === 'demo' ? 'demo' : appsScriptUrl ? 'live' : 'demo',
     appsScriptUrl,
-    superAdminAuth: base.superAdminAuth || buildDemoSeedState().superAdminAuth,
+    superAdminAuth: base.superAdminAuth || buildEmptyLiveState().superAdminAuth,
     geofence: clone(base.geofence || DEFAULT_GEOFENCE_CONFIG),
     visibility: clone(base.visibility || DEFAULT_VISIBILITY_CONFIG),
     visibilityLocks: clone(base.visibilityLocks || DEFAULT_VISIBILITY_LOCKS),

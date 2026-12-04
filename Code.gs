@@ -209,11 +209,6 @@ function ensureInitialized_() {
   if (!ss.getSheetByName('Users')) {
     var uSheet = ss.insertSheet('Users');
     uSheet.appendRow(['id', 'displayId', 'salt', 'passwordHash', 'name', 'role', 'department', 'monthlySalary', 'joinDate']);
-    uSheet.appendRow(['emp101', 'EMP101', 'EMP101_SALT', hashPassword_('Staff@123', 'EMP101_SALT'), 'Rahul Verma', 'Staff', 'Clinic Operations', 30000, '2025-01-10']);
-    uSheet.appendRow(['crd201', 'CRD201', 'CRD201_SALT', hashPassword_('Coord@123', 'CRD201_SALT'), 'Neha Kapoor', 'Coordinator', 'Clinic Operations', 45000, '2025-02-15']);
-    uSheet.appendRow(['mgr301', 'MGR301', 'MGR301_SALT', hashPassword_('Mgr@123', 'MGR301_SALT'), 'Vikram Singh', 'Manager', 'Administration', 65000, '2025-01-01']);
-    uSheet.appendRow(['smg401', 'SMG401', 'SMG401_SALT', hashPassword_('Smgr@123', 'SMG401_SALT'), 'Ananya Mehta', 'Senior Manager', 'Clinic Management', 82000, '2025-01-01']);
-    uSheet.appendRow(['own501', 'OWN501', 'OWN501_SALT', hashPassword_('Owner@123', 'OWN501_SALT'), 'Dr. Sampoorna', 'Owner', 'Clinic Owner', 0, '2025-01-01']);
   }
 
   if (!ss.getSheetByName('Attendance')) {

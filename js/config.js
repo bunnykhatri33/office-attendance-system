@@ -1,8 +1,8 @@
 import { hashPassword } from './crypto.js';
 
 export const STORAGE_KEYS = {
-  STATE: 'oas_app_state_v5',
-  SESSION: 'oas_active_session_v5',
+  STATE: 'oas_app_state_v6',
+  SESSION: 'oas_active_session_v6',
 };
 
 export const DEFAULT_APPS_SCRIPT_URL =
@@ -454,14 +454,8 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
-export function buildDemoSeedState(referenceDate = new Date()) {
-  const year = referenceDate.getFullYear();
-  const month = referenceDate.getMonth() + 1;
-  const ym = `${year}-${pad2(month)}`;
-  const prevYear = year - 1;
-
-  // Super Admin stored strictly outside `employees` with SHA-256 hash
-  const superAdminAuth = {
+export function buildDefaultSuperAdminAuth() {
+  return {
     id: 'jatinkhatri119@gmail.com',
     displayId: 'Jatinkhatri119@gmail.com',
     name: 'Jatin Khatri (Super Admin)',
@@ -469,6 +463,31 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     salt: 'SADM_ROOT_2026',
     passwordHash: hashPassword('Komal@1201', 'SADM_ROOT_2026'),
   };
+}
+
+export function buildEmptyLiveState() {
+  return {
+    mode: 'live',
+    appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
+    superAdminAuth: buildDefaultSuperAdminAuth(),
+    geofence: JSON.parse(JSON.stringify(DEFAULT_GEOFENCE_CONFIG)),
+    visibility: JSON.parse(JSON.stringify(DEFAULT_VISIBILITY_CONFIG)),
+    visibilityLocks: JSON.parse(JSON.stringify(DEFAULT_VISIBILITY_LOCKS)),
+    employees: [],
+    attendance: [],
+    auditLogs: [],
+    leaves: [],
+  };
+}
+
+export function buildDemoSeedState(referenceDate = new Date()) {
+  const year = referenceDate.getFullYear();
+  const month = referenceDate.getMonth() + 1;
+  const ym = `${year}-${pad2(month)}`;
+  const prevYear = year - 1;
+
+  // Super Admin stored strictly outside `employees` with SHA-256 hash
+  const superAdminAuth = buildDefaultSuperAdminAuth();
 
   // Operational users (passwords stored as salted SHA-256 hashes, never plain text)
   const employees = [

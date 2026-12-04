@@ -2366,7 +2366,7 @@ function initApp() {
       const liveRes = await callAppsScript(appState.appsScriptUrl, 'resetAllData', {
         actorId: sessionUser.id,
       });
-      if (!liveRes.ok && !liveRes.fallbackToDemo) {
+      if (!liveRes.ok) {
         showToast(liveRes.error || 'Failed to reset live Google Sheet.', 'error');
         return;
       }

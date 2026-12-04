@@ -28,6 +28,7 @@ import {
   loginAdminEntry,
   hasPermission,
   isToggleLocked,
+  loadState,
   resetDemoState,
   resetAllDataState,
   updateVisibilityToggle,
@@ -480,6 +481,13 @@ function runTests() {
   const codeGs = fs.readFileSync(path.join(rootDir, 'Code.gs'), 'utf8');
   assert.ok(codeGs.includes("case 'resetAllData':"));
   assert.ok(codeGs.includes('function handleResetAllData_(body)'));
+  assert.equal(codeGs.includes("uSheet.appendRow(['emp101'"), false);
+  const freshLoaded = loadState();
+  assert.equal(freshLoaded.employees.length, 0);
+  assert.equal(freshLoaded.attendance.length, 0);
+  assert.equal(freshLoaded.auditLogs.length, 0);
+  assert.equal(freshLoaded.leaves.length, 0);
+  assert.equal(freshLoaded.mode, 'live');
   assert.equal(t('en', 'resetDemo'), 'Reset');
   assert.equal(t('hinglish', 'resetDemo'), 'Reset');
 
