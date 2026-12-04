@@ -461,6 +461,10 @@ function runTests() {
   assert.ok(netlifyToml.includes('publish = "."'));
   assert.ok(netlifyToml.includes('to = "/index.html"'));
   assert.equal(fs.existsSync(path.join(rootDir, 'deploy.sh')), true);
+  assert.ok(appJs.includes('data-toggle-pw="new-emp-password"'));
+  assert.ok(appJs.includes('data-toggle-pw="cfg-sadm-pw"'));
+  assert.ok(appJs.includes('upsertLiveUserToLocalCache'));
+  assert.ok(appJs.includes("liveAction = isEditing ? 'editUser' : 'addUser'"));
 
   // 7. Static checks on PWA manifest, Service Worker, HTML, CSS & JS
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
@@ -488,6 +492,8 @@ function runTests() {
   assert.ok(html.includes('apple-mobile-web-app-capable'));
   assert.ok(html.includes('id="login-install-btn"') && html.includes('id="app-install-btn"'));
   assert.ok(html.includes('id="install-modal"'));
+  assert.ok(html.includes('data-toggle-pw="normal-password"'));
+  assert.ok(html.includes('data-toggle-pw="admin-password"'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
     const content = fs.readFileSync(path.join(rootDir, 'js', jsFile), 'utf8');

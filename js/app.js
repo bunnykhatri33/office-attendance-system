@@ -24,6 +24,7 @@ import {
 } from './leave-engine.js';
 import {
   loadState,
+  saveState,
   resetDemoState,
   loadSession,
   saveSession,
@@ -51,6 +52,20 @@ import {
 function syncLiveAction(action, payload = {}) {
   if (resolveEffectiveMode(appState) !== 'live') return;
   callAppsScript(appState.appsScriptUrl, action, payload).catch(() => {});
+}
+
+function upsertLiveUserToLocalCache(user) {
+  if (!user || !user.id || user.role === ROLES.SUPER_ADMIN) return;
+  const normId = String(user.id).trim().toLowerCase();
+  const idx = appState.employees.findIndex(
+    (e) => String(e.id || '').trim().toLowerCase() === normId
+  );
+  if (idx >= 0) {
+    appState.employees[idx] = { ...appState.employees[idx], ...user, id: normId };
+  } else {
+    appState.employees.push({ ...user, id: normId });
+  }
+  saveState(appState);
 }
 
 let appState = loadState();
@@ -1435,12 +1450,15 @@ function renderUserManagementSection(allowManage) {
         }
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-password">${escapeHtml(tr('newPasswordLabel'))}</label>
-          <input
-            id="new-emp-password"
-            type="text"
-            placeholder="${escapeHtml(editingTarget ? tr('editPasswordHint') : 'Exact case password')}"
-            ${editingTarget ? '' : 'required'}
-          />
+          <div class="pw-input-wrap">
+            <input
+              id="new-emp-password"
+              type="password"
+              placeholder="${escapeHtml(editingTarget ? tr('editPasswordHint') : 'Exact case password')}"
+              ${editingTarget ? '' : 'required'}
+            />
+            <button type="button" class="pw-toggle-btn" data-toggle-pw="new-emp-password" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
         </div>
         <div class="punch-actions">
           <button type="submit" class="btn btn-primary">${escapeHtml(editingTarget ? tr('saveUserBtn') : tr('addUserBtn'))}</button>
@@ -1746,7 +1764,10 @@ function renderGeofenceEditorSection(canEditZone, isSuperAdmin) {
             </div>
             <div class="form-group">
               <label for="cfg-sadm-pw">${escapeHtml(tr('newAdminPwLabel'))}</label>
-              <input id="cfg-sadm-pw" type="password" placeholder="••••••" />
+              <div class="pw-input-wrap">
+                <input id="cfg-sadm-pw" type="password" placeholder="••••••" />
+                <button type="button" class="pw-toggle-btn" data-toggle-pw="cfg-sadm-pw" aria-label="Show password" aria-pressed="false">Show</button>
+              </div>
             </div>
             <button type="submit" class="btn btn-dark">${escapeHtml(tr('saveAdminCredsBtn'))}</button>
           </form>
@@ -1825,6 +1846,7 @@ function bindSharedManagementEvents() {
         return;
       }
       appState = res.state;
+      syncLiveAction('reviewLeave', { actorId: sessionUser.id, leaveId: id, decision: 'APPROVED' });
       showToast(tr('leaveApprovedToast'), 'success');
       renderRoot();
     });
@@ -1839,25 +1861,39 @@ function bindSharedManagementEvents() {
         return;
       }
       appState = res.state;
+      syncLiveAction('reviewLeave', { actorId: sessionUser.id, leaveId: id, decision: 'REJECTED' });
       showToast(tr('leaveRejectedToast'), 'info');
       renderRoot();
     });
   });
 
-  document.getElementById('user-mgmt-form')?.addEventListener('submit', (e) => {
+  document.getElementById('user-mgmt-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const isEditing = Boolean(editingUserId);
     const payload = {
-      id: document.getElementById('new-emp-id').value,
-      name: document.getElementById('new-emp-name').value,
+      id: document.getElementById('new-emp-id').value.trim(),
+      name: document.getElementById('new-emp-name').value.trim(),
       role: document.getElementById('new-emp-role').value,
-      department: document.getElementById('new-emp-dept').value,
+      department: document.getElementById('new-emp-dept').value.trim(),
       shiftStart: document.getElementById('new-emp-shift-start').value,
       shiftEnd: document.getElementById('new-emp-shift-end').value,
       monthlySalary: document.getElementById('new-emp-salary').value,
       password: document.getElementById('new-emp-password').value,
     };
 
-    const res = editingUserId
+    if (resolveEffectiveMode(appState) === 'live') {
+      const liveAction = isEditing ? 'editUser' : 'addUser';
+      const livePayload = isEditing
+        ? { actorId: sessionUser.id, originalId: editingUserId, ...payload }
+        : { actorId: sessionUser.id, ...payload };
+      const liveRes = await callAppsScript(appState.appsScriptUrl, liveAction, livePayload);
+      if (!liveRes.ok && !liveRes.fallbackToDemo) {
+        showToast(liveRes.error || 'Failed to save user on live backend.', 'error');
+        return;
+      }
+    }
+
+    const res = isEditing
       ? editUser(appState, sessionUser, editingUserId, payload)
       : addUser(appState, sessionUser, payload);
 
@@ -1866,7 +1902,7 @@ function bindSharedManagementEvents() {
       return;
     }
     appState = res.state;
-    const msgKey = editingUserId ? 'userUpdatedToast' : 'userAddedToast';
+    const msgKey = isEditing ? 'userUpdatedToast' : 'userAddedToast';
     editingUserId = null;
     showToast(tr(msgKey, { name: res.employee.name, id: res.employee.displayId || res.employee.id }), 'success');
     renderRoot();
@@ -1907,6 +1943,11 @@ function bindSharedManagementEvents() {
         return;
       }
       appState = res.state;
+      syncLiveAction('updateUserSalary', {
+        actorId: sessionUser.id,
+        targetId: empId,
+        monthlySalary: Number(newSalary),
+      });
       editingSalaryUserId = null;
       showToast(
         tr('salaryUpdatedToast', {
@@ -1936,6 +1977,7 @@ function bindSharedManagementEvents() {
       if (editingUserId === empId) editingUserId = null;
       if (editingSalaryUserId === empId) editingSalaryUserId = null;
       appState = res.state;
+      syncLiveAction('deleteUser', { actorId: sessionUser.id, targetId: empId });
       showToast(tr('userDeletedToast', { id: empId }), 'info');
       renderRoot();
     });
@@ -2203,11 +2245,24 @@ function initApp() {
     });
   });
 
+  document.addEventListener('click', (e) => {
+    const toggleBtn = e.target.closest?.('[data-toggle-pw]');
+    if (!toggleBtn) return;
+    const targetId = toggleBtn.getAttribute('data-toggle-pw');
+    const input = document.getElementById(targetId);
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    toggleBtn.textContent = show ? 'Hide' : 'Show';
+    toggleBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    toggleBtn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  });
+
   document.getElementById('normal-login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = document.getElementById('normal-login-error');
-    const id = document.getElementById('normal-id').value;
-    const pw = document.getElementById('normal-password').value;
+    const id = String(document.getElementById('normal-id').value || '').trim().toLowerCase();
+    const pw = String(document.getElementById('normal-password').value ?? '');
 
     let res = null;
     if (resolveEffectiveMode(appState) === 'live') {
@@ -2215,6 +2270,7 @@ function initApp() {
       if (liveRes.ok) {
         if (liveRes.visibility) appState.visibility = liveRes.visibility;
         if (liveRes.visibilityLocks) appState.visibilityLocks = liveRes.visibilityLocks;
+        upsertLiveUserToLocalCache(liveRes.user);
         res = { ok: true, user: liveRes.user };
       } else if (!liveRes.fallbackToDemo) {
         res = liveRes;
@@ -2224,7 +2280,7 @@ function initApp() {
       res = loginStandard(appState, id, pw);
     }
     if (!res.ok) {
-      errEl.textContent = tr('invalidNormalLogin');
+      errEl.textContent = res.error ? `${tr('invalidNormalLogin')} (${res.error})` : tr('invalidNormalLogin');
       errEl.classList.remove('hidden');
       return;
     }
@@ -2241,8 +2297,8 @@ function initApp() {
   document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errEl = document.getElementById('admin-login-error');
-    const id = document.getElementById('admin-id').value;
-    const pw = document.getElementById('admin-password').value;
+    const id = String(document.getElementById('admin-id').value || '').trim().toLowerCase();
+    const pw = String(document.getElementById('admin-password').value ?? '');
 
     let res = null;
     if (resolveEffectiveMode(appState) === 'live') {
@@ -2250,6 +2306,7 @@ function initApp() {
       if (liveRes.ok) {
         if (liveRes.visibility) appState.visibility = liveRes.visibility;
         if (liveRes.visibilityLocks) appState.visibilityLocks = liveRes.visibilityLocks;
+        upsertLiveUserToLocalCache(liveRes.user);
         res = { ok: true, user: liveRes.user };
       } else if (!liveRes.fallbackToDemo) {
         res = liveRes;
@@ -2261,6 +2318,8 @@ function initApp() {
     if (!res.ok) {
       errEl.textContent = res.error?.includes('Staff')
         ? tr('staffBlockedAdminLogin')
+        : res.error
+        ? `${tr('invalidAdminLogin')} (${res.error})`
         : tr('invalidAdminLogin');
       errEl.classList.remove('hidden');
       return;

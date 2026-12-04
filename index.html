@@ -100,7 +100,10 @@
 
         <div class="form-group">
           <label id="normal-pw-label" for="normal-password">Password</label>
-          <input id="normal-password" type="password" required />
+          <div class="pw-input-wrap">
+            <input id="normal-password" type="password" required />
+            <button type="button" class="pw-toggle-btn" data-toggle-pw="normal-password" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
         </div>
 
         <div id="normal-login-error" class="inline-error hidden"></div>
@@ -130,7 +133,10 @@
 
         <div class="form-group">
           <label id="admin-pw-label" for="admin-password">Password</label>
-          <input id="admin-password" type="password" required />
+          <div class="pw-input-wrap">
+            <input id="admin-password" type="password" required />
+            <button type="button" class="pw-toggle-btn" data-toggle-pw="admin-password" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
         </div>
 
         <div id="admin-login-error" class="inline-error hidden"></div>
