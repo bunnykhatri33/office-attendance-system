@@ -51,6 +51,60 @@ export function calculateWorkedHours(checkIn, checkOut) {
   return round2(diff / 60);
 }
 
+export function formatCompactAmPm(hhmm) {
+  const mins = parseTimeToMinutes(hhmm);
+  if (mins === null) return '-';
+  const h24 = Math.floor(mins / 60);
+  const mm = mins % 60;
+  const suffix = h24 >= 12 ? 'pm' : 'am';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return mm === 0 ? `${h12}${suffix}` : `${h12}:${String(mm).padStart(2, '0')}${suffix}`;
+}
+
+export function evaluateShiftAttendanceStatus(emp, rec, approvedLeave = null, todayStr = '') {
+  if (!rec) {
+    if (approvedLeave) return approvedLeave.type === 'EL' ? 'EL' : 'SL';
+    return 'LEAVE_OFF';
+  }
+  if (rec.manualOverrideStatus) {
+    return rec.manualOverrideStatus;
+  }
+  if (rec.status === 'LEAVE_OFF') {
+    if (approvedLeave) return approvedLeave.type === 'EL' ? 'EL' : 'SL';
+    return 'LEAVE_OFF';
+  }
+  if (rec.checkIn && !rec.checkOut && todayStr && rec.date < todayStr) {
+    // Missed Check-Out on a past day defaults to Leave (L) until regularized
+    return 'LEAVE_OFF';
+  }
+  if (rec.status === 'HALF_DAY') {
+    return 'HALF_DAY';
+  }
+  const shiftStartMin = parseTimeToMinutes(emp?.shiftStart || DEFAULT_SHIFT.shiftStart);
+  const shiftEndMin = parseTimeToMinutes(emp?.shiftEnd || DEFAULT_SHIFT.shiftEnd);
+  const shiftHours = calculateShiftHours(emp?.shiftStart, emp?.shiftEnd);
+  const inMin = parseTimeToMinutes(rec.checkIn);
+  const outMin = parseTimeToMinutes(rec.checkOut);
+
+  if (!rec.approvedTimingAdjustment && inMin !== null && shiftStartMin !== null) {
+    const lateMins = inMin - shiftStartMin;
+    if (lateMins > 120) {
+      return 'HALF_DAY';
+    }
+  }
+  if (!rec.approvedTimingAdjustment && inMin !== null && outMin !== null) {
+    const worked = calculateWorkedHours(rec.checkIn, rec.checkOut);
+    if (worked < shiftHours * 0.35) {
+      return 'LEAVE_OFF';
+    }
+    const earlyOut = shiftEndMin !== null ? shiftEndMin - outMin : 0;
+    if (earlyOut > 120 || worked < shiftHours * 0.65) {
+      return 'HALF_DAY';
+    }
+  }
+  return 'PRESENT';
+}
+
 export function getDaysInMonth(year, month) {
   return new Date(year, month, 0).getDate();
 }
@@ -329,8 +383,11 @@ export function calculatePeriodSalaryReport(employee, attendance, leaves, year, 
  *   'PRESENT' | 'EL' | 'SL' | 'LEAVE_OFF'
  */
 export function resolveAttendanceStatusCategory(rec, leavesForEmployee = []) {
-  if (rec.status === 'PRESENT' || rec.status === 'HALF_DAY') {
+  if (rec.status === 'PRESENT') {
     return 'PRESENT';
+  }
+  if (rec.status === 'HALF_DAY') {
+    return 'HALF_DAY';
   }
   const matchingApproved = (leavesForEmployee || []).find(
     (lv) =>

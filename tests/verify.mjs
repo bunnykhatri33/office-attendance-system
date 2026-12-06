@@ -18,6 +18,8 @@ import {
   calculatePeriodSalaryReport,
   resolveReportPeriodMonths,
   resolveAttendanceStatusCategory,
+  formatCompactAmPm,
+  evaluateShiftAttendanceStatus,
   normalizeDateToYmd,
   isPointInPolygon,
   evaluateGeofenceAndAntiSpoof,
@@ -38,6 +40,8 @@ import {
   applyLeave,
   canActorReviewLeave,
   reviewLeave,
+  submitAttendanceRequest,
+  reviewAttendanceRequest,
   addUser,
   editUser,
   updateUserSalary,
@@ -522,6 +526,35 @@ function runTests() {
   assert.ok(appJs.includes('att-log-desktop-matrix'));
   assert.equal(appJs.includes('monthIndex'), false);
   assert.ok(appJs.includes('getDaysInMonth(year, month)'));
+  assert.equal(appJs.includes('lateMins}m)'), false);
+  assert.equal(formatCompactAmPm('11:00'), '11am');
+  assert.equal(formatCompactAmPm('21:00'), '9pm');
+  assert.equal(formatCompactAmPm('19:11'), '7:11pm');
+  assert.equal(formatCompactAmPm('09:30'), '9:30am');
+
+  // 6l. Auto Half-Day (HD), Missed Check-In/Out & Timing Adjustment Workflow
+  const shiftEmp = { id: 'emp_hd', role: ROLES.STAFF, shiftStart: '09:30', shiftEnd: '18:30' };
+  assert.equal(evaluateShiftAttendanceStatus(shiftEmp, { date: '2026-12-05', checkIn: '12:30', checkOut: '18:30', status: 'PRESENT' }, null, '2026-12-06'), 'HALF_DAY');
+  assert.equal(evaluateShiftAttendanceStatus(shiftEmp, { date: '2026-12-05', checkIn: '09:30', checkOut: '', status: 'PRESENT' }, null, '2026-12-06'), 'LEAVE_OFF');
+  assert.equal(evaluateShiftAttendanceStatus(shiftEmp, { date: '2026-12-05', checkIn: '09:30', checkOut: '13:00', status: 'PRESENT' }, null, '2026-12-06'), 'HALF_DAY');
+  assert.equal(evaluateShiftAttendanceStatus(shiftEmp, { date: '2026-12-05', checkIn: '09:30', checkOut: '18:30', status: 'PRESENT' }, null, '2026-12-06'), 'PRESENT');
+
+  let reqState = buildDemoSeedState();
+  const staff101 = reqState.employees.find((e) => e.id === 'emp101');
+  const mgr301 = reqState.employees.find((e) => e.id === 'mgr301');
+  const mci = submitAttendanceRequest(reqState, staff101, { reqType: 'MISSED_CHECK_IN', date: '2026-12-27', checkIn: '09:35', checkOut: '18:30', reason: 'Forgot punch' });
+  assert.equal(mci.ok, true);
+  reqState = reviewAttendanceRequest(mci.state, mgr301, mci.request.id, 'APPROVED').state;
+  const att27 = reqState.attendance.find((a) => a.empId === 'emp101' && a.date === '2026-12-27');
+  assert.equal(att27.status, 'PRESENT');
+
+  const tAdj = submitAttendanceRequest(reqState, staff101, { reqType: 'TIMING_ADJUSTMENT', date: '2026-12-28', checkIn: '12:15', checkOut: '18:30', desiredStatus: 'PRESENT', reason: 'Approved late arrival' });
+  assert.equal(tAdj.ok, true);
+  reqState = reviewAttendanceRequest(tAdj.state, mgr301, tAdj.request.id, 'APPROVED').state;
+  const att28 = reqState.attendance.find((a) => a.empId === 'emp101' && a.date === '2026-12-28');
+  assert.equal(att28.status, 'PRESENT');
+  assert.equal(att28.approvedTimingAdjustment, true);
+  assert.ok(codeGs.includes('handleSubmitAttendanceRequest_') && codeGs.includes('handleReviewAttendanceRequest_'));
   assert.ok(appJs.includes("category === 'PRESENT'"));
   assert.ok(appJs.includes('id="report-month-select"'));
   assert.ok(appJs.includes('getReportMonthOptions'));
@@ -539,7 +572,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v7'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v9'));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));

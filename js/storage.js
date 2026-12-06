@@ -16,6 +16,8 @@ import { hashPassword, verifyPasswordHash } from './crypto.js';
 import {
   calculateLeaveBalances,
   evaluateGeofenceAndAntiSpoof,
+  evaluateShiftAttendanceStatus,
+  normalizeDateToYmd,
 } from './leave-engine.js';
 
 const memoryStorage = new Map();
@@ -83,6 +85,7 @@ export function loadState() {
       attendance: Array.isArray(parsed.attendance) ? parsed.attendance : [],
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       leaves: Array.isArray(parsed.leaves) ? parsed.leaves : [],
+      attendanceRequests: Array.isArray(parsed.attendanceRequests) ? parsed.attendanceRequests : [],
     };
   } catch {
     const empty = buildEmptyLiveState();
@@ -124,6 +127,7 @@ export function resetAllDataState(existingState, sessionUser) {
     attendance: [],
     auditLogs: [],
     leaves: [],
+    attendanceRequests: [],
   };
   saveState(fresh);
   return { ok: true, state: fresh };
@@ -375,6 +379,11 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
       };
     }
     existingRec.checkOut = timeStr;
+    const empObj = (next.employees || []).find((e) => String(e.id).toLowerCase() === empIdLower);
+    const evalStatus = evaluateShiftAttendanceStatus(empObj, { ...existingRec, status: 'PRESENT' }, null, dateStr);
+    existingRec.status = evalStatus;
+    existingRec.offUnits = evalStatus === 'HALF_DAY' ? 0.5 : evalStatus === 'LEAVE_OFF' ? 1 : 0;
+    existingRec.durationUnits = evalStatus === 'HALF_DAY' ? 0.5 : evalStatus === 'PRESENT' ? 1 : 0;
     existingRec.antiSpoofStatus = 'VERIFIED';
     existingRec.antiSpoofNotes = `Check-in & Check-out verified inside marked zone (${check.distanceMeters}m)`;
     existingRec.timestamp = nowMs;
@@ -392,7 +401,8 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
     };
   }
 
-  const presentEntry = {
+  const empObj = (next.employees || []).find((e) => String(e.id).toLowerCase() === empIdLower);
+  const draftEntry = {
     id: existingRec ? existingRec.id : `ATT-${empIdLower}-${nowMs}`,
     empId: empIdLower,
     date: dateStr,
@@ -400,6 +410,7 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
     checkOut: null,
     status: 'PRESENT',
     offUnits: 0,
+    durationUnits: 1,
     lat: sample.lat,
     lng: sample.lng,
     accuracy: Math.round(sample.accuracy),
@@ -409,6 +420,11 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
     antiSpoofNotes: `Approved inside marked clinic boundary (${check.distanceMeters}m, acc ${Math.round(sample.accuracy)}m)`,
     timestamp: nowMs,
   };
+  const inEvalStatus = evaluateShiftAttendanceStatus(empObj, draftEntry, null, dateStr);
+  draftEntry.status = inEvalStatus;
+  draftEntry.offUnits = inEvalStatus === 'HALF_DAY' ? 0.5 : 0;
+  draftEntry.durationUnits = inEvalStatus === 'HALF_DAY' ? 0.5 : 1;
+  const presentEntry = draftEntry;
 
   if (existingIdx >= 0) {
     // Upgrade earlier auto-marked LEAVE_OFF to PRESENT now that user punched inside marked zone
@@ -975,8 +991,126 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
   if (Array.isArray(snapshot.leaves)) {
     next.leaves = snapshot.leaves;
   }
+  if (Array.isArray(snapshot.attendanceRequests)) {
+    next.attendanceRequests = snapshot.attendanceRequests;
+  }
   saveState(next);
   return next;
+}
+
+export function submitAttendanceRequest(state, sessionUser, reqInput) {
+  if (!sessionUser) return { ok: false, error: 'Not authenticated.' };
+  if (sessionUser.role === ROLES.OWNER || sessionUser.role === ROLES.SUPER_ADMIN) {
+    return { ok: false, error: 'Self-attendance regularization is disabled for Owner and Super Admin.' };
+  }
+  const reqType = ['MISSED_CHECK_IN', 'MISSED_CHECK_OUT', 'TIMING_ADJUSTMENT'].includes(reqInput?.reqType)
+    ? reqInput.reqType
+    : 'MISSED_CHECK_IN';
+  const date = normalizeDateToYmd(reqInput?.date);
+  const checkIn = String(reqInput?.checkIn || '').trim();
+  const checkOut = String(reqInput?.checkOut || '').trim();
+  const desiredStatus = reqInput?.desiredStatus === 'HALF_DAY' ? 'HALF_DAY' : 'PRESENT';
+  const reason = String(reqInput?.reason || '').trim();
+
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return { ok: false, error: 'Please select a valid date.' };
+  }
+  if (reqType === 'MISSED_CHECK_IN' && !checkIn) {
+    return { ok: false, error: 'Please enter manual Check-In time.' };
+  }
+  if (reqType === 'MISSED_CHECK_OUT' && !checkOut) {
+    return { ok: false, error: 'Please enter manual Check-Out time.' };
+  }
+  if (!reason) {
+    return { ok: false, error: 'Please enter a reason for this request.' };
+  }
+
+  const next = clone(state);
+  if (!Array.isArray(next.attendanceRequests)) next.attendanceRequests = [];
+  const req = {
+    id: `ARQ-${String(sessionUser.id).toLowerCase()}-${Date.now()}`,
+    empId: String(sessionUser.id).toLowerCase(),
+    reqType,
+    date,
+    checkIn,
+    checkOut,
+    desiredStatus,
+    reason,
+    status: 'PENDING',
+    reviewedBy: null,
+    createdAt: new Date().toISOString().slice(0, 10),
+  };
+  next.attendanceRequests.unshift(req);
+  saveState(next);
+  return { ok: true, state: next, request: req };
+}
+
+export function reviewAttendanceRequest(state, actor, reqId, decision) {
+  if (!actor || !hasPermission(state, actor.role, 'canApproveLeaves')) {
+    return { ok: false, error: 'Approval is not permitted for your role.' };
+  }
+  const next = clone(state);
+  if (!Array.isArray(next.attendanceRequests)) next.attendanceRequests = [];
+  const req = next.attendanceRequests.find((r) => r.id === reqId);
+  if (!req) return { ok: false, error: 'Attendance request not found.' };
+
+  const requester = next.employees.find(
+    (e) => String(e.id).toLowerCase() === String(req.empId).toLowerCase()
+  );
+  const gate = canActorReviewLeave(actor, requester || { id: req.empId, role: ROLES.STAFF });
+  if (!gate.allowed) {
+    return { ok: false, error: gate.reason };
+  }
+
+  const finalDecision = decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
+  req.status = finalDecision;
+  req.reviewedBy = actor.displayId || actor.id;
+
+  if (finalDecision === 'APPROVED') {
+    const empLower = String(req.empId).toLowerCase();
+    const attIdx = next.attendance.findIndex(
+      (a) => String(a.empId).toLowerCase() === empLower && normalizeDateToYmd(a.date) === req.date
+    );
+    const existing = attIdx >= 0 ? next.attendance[attIdx] : null;
+    const merged = existing
+      ? { ...existing, date: req.date }
+      : {
+          id: `ATT-${empLower}-${Date.now()}`,
+          empId: empLower,
+          date: req.date,
+          checkIn: '',
+          checkOut: '',
+          status: 'PRESENT',
+          offUnits: 0,
+          durationUnits: 1,
+          antiSpoofStatus: 'VERIFIED',
+          antiSpoofNotes: '',
+          timestamp: Date.now(),
+        };
+
+    if (req.checkIn) merged.checkIn = req.checkIn;
+    if (req.checkOut) merged.checkOut = req.checkOut;
+
+    if (req.reqType === 'TIMING_ADJUSTMENT') {
+      merged.approvedTimingAdjustment = true;
+      merged.manualOverrideStatus = req.desiredStatus === 'HALF_DAY' ? 'HALF_DAY' : 'PRESENT';
+      merged.status = merged.manualOverrideStatus;
+      merged.antiSpoofNotes = `Approved timing adjustment (${req.reason})`;
+    } else {
+      merged.status = 'PRESENT';
+      const evalStatus = evaluateShiftAttendanceStatus(requester, merged, null, '');
+      merged.status = evalStatus;
+      merged.antiSpoofNotes = `Approved ${req.reqType} (${req.reason})`;
+    }
+    merged.offUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'LEAVE_OFF' ? 1 : 0;
+    merged.durationUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'PRESENT' ? 1 : 0;
+
+    if (attIdx >= 0) next.attendance[attIdx] = merged;
+    else next.attendance.unshift(merged);
+  }
+
+  saveState(next);
+  return { ok: true, state: next, request: req };
 }
 
 // Keep backward-compatible aliases for any callers

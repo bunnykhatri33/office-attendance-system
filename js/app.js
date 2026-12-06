@@ -18,6 +18,8 @@ import {
   formatPeriodLabel,
   resolveAttendanceStatusCategory,
   parseTimeToMinutes,
+  formatCompactAmPm,
+  evaluateShiftAttendanceStatus,
   normalizeDateToYmd,
   parsePolygonPointsText,
   evaluateGeofenceAndAntiSpoof,
@@ -39,6 +41,8 @@ import {
   applyLeave,
   canActorReviewLeave,
   reviewLeave,
+  submitAttendanceRequest,
+  reviewAttendanceRequest,
   addUser,
   editUser,
   updateUserSalary,
@@ -418,9 +422,9 @@ function renderAttendancePunchSection() {
   );
 
   let statusBadgeHtml = `<span class="badge badge-warning">${escapeHtml(tr('notCheckedIn'))}</span>`;
-  if (todayRec?.status === 'PRESENT') {
-    const outPart = todayRec.checkOut ? ` | Out: ${escapeHtml(todayRec.checkOut)}` : '';
-    statusBadgeHtml = `<span class="badge badge-success">${escapeHtml(tr('checkedInBadge', { in: todayRec.checkIn, out: outPart }))}</span>`;
+  if (todayRec?.status === 'PRESENT' || todayRec?.status === 'HALF_DAY') {
+    const outPart = todayRec.checkOut ? ` | Out: ${escapeHtml(formatCompactAmPm(todayRec.checkOut))}` : '';
+    statusBadgeHtml = `<span class="badge badge-success">${escapeHtml(tr('checkedInBadge', { in: formatCompactAmPm(todayRec.checkIn), out: outPart }))}</span>`;
   } else if (todayRec?.status === 'LEAVE_OFF') {
     statusBadgeHtml = `<span class="badge badge-danger">${escapeHtml(tr('markedLeaveOffToday'))}</span>`;
   }
@@ -589,6 +593,7 @@ function formatCleanStatusBadge(cat) {
 
 function formatMatrixCodeBadge(cat) {
   if (cat === 'PRESENT') return `<span class="code-pill code-p">P</span>`;
+  if (cat === 'HALF_DAY') return `<span class="code-pill code-hd">HD</span>`;
   if (cat === 'EL') return `<span class="code-pill code-el">EL</span>`;
   if (cat === 'SL') return `<span class="code-pill code-sl">SL</span>`;
   return `<span class="code-pill code-l">L</span>`;
@@ -599,6 +604,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
   const empLower = String(sessionUser.id).toLowerCase();
   const { year, month } = parseActiveYearMonth();
   const daysInMonth = getDaysInMonth(year, month);
+  const todayStr = new Date().toISOString().slice(0, 10);
   const allSubjects = getReportSubjectUsers();
   const subjects = onlySelf
     ? allSubjects.filter((e) => String(e.id).toLowerCase() === empLower)
@@ -627,6 +633,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
     const shiftStartMins = parseTimeToMinutes(emp.shiftStart || '09:30');
 
     let countP = 0;
+    let countHD = 0;
     let countL = 0;
     let countEL = 0;
     let countSL = 0;
@@ -641,13 +648,15 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
         return { dateStr, empty: true };
       }
       const category = rec
-        ? resolveAttendanceStatusCategory(rec, empLeaves)
+        ? evaluateShiftAttendanceStatus(emp, rec, approvedLeave, todayStr)
         : approvedLeave.type;
       const isHalf =
+        category === 'HALF_DAY' ||
         rec?.durationUnits === 0.5 ||
         (approvedLeave && Number(approvedLeave.days) === 0.5);
       const unitWeight = isHalf ? 0.5 : 1;
       if (category === 'PRESENT') countP += unitWeight;
+      else if (category === 'HALF_DAY') countHD += 1;
       else if (category === 'EL') countEL += unitWeight;
       else if (category === 'SL') countSL += unitWeight;
       else countL += unitWeight;
@@ -656,17 +665,19 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       const outTime = rec?.checkOut || '';
       const inMins = parseTimeToMinutes(inTime);
       const lateMins =
-        category === 'PRESENT' && inMins !== null && shiftStartMins !== null
+        (category === 'PRESENT' || category === 'HALF_DAY') &&
+        !rec?.approvedTimingAdjustment &&
+        inMins !== null &&
+        shiftStartMins !== null
           ? inMins - shiftStartMins
           : 0;
       return {
         dateStr,
         empty: false,
         category,
-        unitLabel: isHalf ? '0.5d' : '',
+        unitLabel: isHalf && category !== 'HALF_DAY' ? '0.5d' : '',
         inTime,
         outTime,
-        lateMins,
         isLate: lateMins > 10,
       };
     });
@@ -674,6 +685,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
     return {
       emp,
       countP,
+      countHD,
       countL,
       countEL,
       countSL,
@@ -692,7 +704,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('attendanceStatusLogTitle'))} (${escapeHtml(activeMonthStr)})</h2>
-          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, L = Leave/Off, EL = Earn Leave, SL = Sick Leave</p>
+          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, HD = Half Day, L = Leave/Off, EL = Earn Leave, SL = Sick Leave</p>
         </div>
       </div>
 
@@ -708,6 +720,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                 )
                 .join('')}
               <th>P</th>
+              <th>HD</th>
               <th>L</th>
               <th>EL</th>
               <th>SL</th>
@@ -730,14 +743,14 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                             if (cell.empty) {
                               return `<td class="matrix-cell matrix-empty ${isSun ? 'matrix-sun' : ''}">-</td>`;
                             }
+                            const inCompact = cell.inTime ? formatCompactAmPm(cell.inTime) : '-';
+                            const outCompact = cell.outTime ? formatCompactAmPm(cell.outTime) : '-';
                             return `
                               <td class="matrix-cell ${isSun ? 'matrix-sun' : ''}">
                                 <div>${formatMatrixCodeBadge(cell.category)} ${cell.unitLabel ? `<span class="matrix-unit">${cell.unitLabel}</span>` : ''}</div>
                                 ${
                                   cell.inTime || cell.outTime
-                                    ? cell.isLate
-                                      ? `<div class="matrix-time late-text">${escapeHtml(cell.inTime)} (+${cell.lateMins}m) / ${escapeHtml(cell.outTime || '-')}</div>`
-                                      : `<div class="matrix-time">${escapeHtml(cell.inTime || '-')} / ${escapeHtml(cell.outTime || '-')}</div>`
+                                    ? `<div class="matrix-time ${cell.isLate ? 'late-text' : ''}">${escapeHtml(inCompact)}/${escapeHtml(outCompact)}</div>`
                                     : ''
                                 }
                               </td>
@@ -745,6 +758,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                           })
                           .join('')}
                         <td><span class="code-pill code-p">${row.countP}</span></td>
+                        <td><span class="code-pill code-hd">${row.countHD}</span></td>
                         <td><span class="code-pill code-l">${row.countL}</span></td>
                         <td><span class="code-pill code-el">${row.countEL}</span></td>
                         <td><span class="code-pill code-sl">${row.countSL}</span></td>
@@ -752,7 +766,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                     `
                     )
                     .join('')
-                : `<tr><td colspan="${daysInMonth + 5}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
+                : `<tr><td colspan="${daysInMonth + 6}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
             }
           </tbody>
         </table>
@@ -858,6 +872,8 @@ function renderStaffDashboard() {
 
   return `
     ${renderAttendancePunchSection()}
+
+    ${renderAttendanceRequestSection()}
 
     ${showBalance ? renderLeaveBalanceSection(balances) : ''}
 
@@ -1233,8 +1249,147 @@ function bindSelfLeaveFormEvent() {
   }
 }
 
+function renderAttendanceRequestSection() {
+  const empLower = String(sessionUser.id).toLowerCase();
+  const myReqs = (appState.attendanceRequests || []).filter(
+    (r) => String(r.empId).toLowerCase() === empLower
+  );
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  return `
+    <section class="card no-print">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Missed Check-In / Check-Out &amp; Late/Early Adjustment</h2>
+          <p class="card-subtitle">Submit manual punch regularization or approved late arrival / early departure adjustment to Approval Queue.</p>
+        </div>
+      </div>
+
+      <form id="att-request-form" class="form-grid" style="margin-bottom:14px">
+        <div class="form-group" style="margin-bottom:0">
+          <label for="att-req-type">Request Type</label>
+          <select id="att-req-type">
+            <option value="MISSED_CHECK_IN">Missed Check-In</option>
+            <option value="MISSED_CHECK_OUT">Missed Check-Out</option>
+            <option value="TIMING_ADJUSTMENT">Approved Late Arrival / Early Departure</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="att-req-date">Date</label>
+          <input id="att-req-date" type="date" value="${escapeHtml(todayStr)}" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="att-req-checkin">Check-In Time</label>
+          <input id="att-req-checkin" type="time" />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="att-req-checkout">Check-Out Time</label>
+          <input id="att-req-checkout" type="time" />
+        </div>
+        <div class="form-group hidden" id="att-req-status-wrap" style="margin-bottom:0">
+          <label for="att-req-desired-status">Approved Status</label>
+          <select id="att-req-desired-status">
+            <option value="PRESENT">Present (P)</option>
+            <option value="HALF_DAY">Half Day (HD)</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="att-req-reason">Reason / Permission Note</label>
+          <input id="att-req-reason" type="text" placeholder="e.g. Forgot punch / Approved 11am arrival" required />
+        </div>
+        <div>
+          <button type="submit" class="btn btn-primary btn-full">Submit Request</button>
+        </div>
+      </form>
+
+      ${
+        myReqs.length
+          ? `
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Type</th>
+                <th>Date</th>
+                <th>In / Out</th>
+                <th>Reason</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${myReqs
+                .slice(0, 10)
+                .map(
+                  (r) => `
+                <tr>
+                  <td><strong>${escapeHtml(r.reqType)}</strong></td>
+                  <td class="mono">${escapeHtml(r.date)}</td>
+                  <td class="mono">${escapeHtml(r.checkIn ? formatCompactAmPm(r.checkIn) : '-')} / ${escapeHtml(r.checkOut ? formatCompactAmPm(r.checkOut) : '-')}</td>
+                  <td>${escapeHtml(r.reason)}</td>
+                  <td>
+                    <span class="badge ${
+                      r.status === 'APPROVED'
+                        ? 'badge-success'
+                        : r.status === 'REJECTED'
+                        ? 'badge-danger'
+                        : 'badge-warning'
+                    }">${escapeHtml(r.status)}</span>
+                  </td>
+                </tr>
+              `
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      `
+          : ''
+      }
+    </section>
+  `;
+}
+
+function bindAttendanceRequestEvents() {
+  const form = document.getElementById('att-request-form');
+  if (!form) return;
+  const typeSel = document.getElementById('att-req-type');
+  const statusWrap = document.getElementById('att-req-status-wrap');
+  const syncReqType = () => {
+    if (statusWrap) {
+      statusWrap.classList.toggle('hidden', typeSel?.value !== 'TIMING_ADJUSTMENT');
+    }
+  };
+  typeSel?.addEventListener('change', syncReqType);
+  syncReqType();
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const payload = {
+      reqType: document.getElementById('att-req-type').value,
+      date: document.getElementById('att-req-date').value,
+      checkIn: document.getElementById('att-req-checkin').value,
+      checkOut: document.getElementById('att-req-checkout').value,
+      desiredStatus: document.getElementById('att-req-desired-status').value,
+      reason: document.getElementById('att-req-reason').value,
+    };
+    const res = submitAttendanceRequest(appState, sessionUser, payload);
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    syncLiveAction('submitAttendanceRequest', {
+      empId: sessionUser.id,
+      ...payload,
+    });
+    showToast('Attendance regularization request submitted to Approval Queue.', 'success');
+    renderRoot();
+  });
+}
+
 function bindStaffEvents() {
   bindAttendancePunchEvents();
+  bindAttendanceRequestEvents();
   bindSelfLeaveFormEvent();
 }
 
@@ -1502,6 +1657,75 @@ function renderLeaveApprovalSection(allowApprove) {
               `;
               })
               .join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <h3 style="margin:18px 0 10px;font-size:0.95rem">Missed Check-In / Check-Out &amp; Timing Adjustment Queue</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>${escapeHtml(tr('colEmployee'))}</th>
+              <th>Type</th>
+              <th>${escapeHtml(tr('colDate'))}</th>
+              <th>In / Out</th>
+              <th>${escapeHtml(tr('reasonLabel'))}</th>
+              <th>${escapeHtml(tr('colStatus'))}</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              (appState.attendanceRequests || []).length
+                ? [...appState.attendanceRequests]
+                    .sort((a, b) => (a.status === 'PENDING' && b.status !== 'PENDING' ? -1 : 1))
+                    .map((rq) => {
+                      const emp = empMap.get(String(rq.empId).toLowerCase());
+                      const isSelfReq =
+                        String(rq.empId).toLowerCase() === String(sessionUser.id).toLowerCase();
+                      const reviewCheck = emp
+                        ? canActorReviewLeave(sessionUser, emp)
+                        : { allowed: false, reason: 'Employee not found.' };
+                      return `
+                      <tr>
+                        <td><strong>${escapeHtml(emp?.name || rq.empId)}</strong> <span class="mono">(${escapeHtml(emp?.displayId || rq.empId)})</span></td>
+                        <td>
+                          <strong>${escapeHtml(rq.reqType)}</strong>
+                          ${rq.reqType === 'TIMING_ADJUSTMENT' ? `<br><small>→ ${escapeHtml(rq.desiredStatus)}</small>` : ''}
+                        </td>
+                        <td class="mono">${escapeHtml(rq.date)}</td>
+                        <td class="mono">${escapeHtml(rq.checkIn ? formatCompactAmPm(rq.checkIn) : '-')} / ${escapeHtml(rq.checkOut ? formatCompactAmPm(rq.checkOut) : '-')}</td>
+                        <td>${escapeHtml(rq.reason)}</td>
+                        <td>
+                          <span class="badge ${
+                            rq.status === 'APPROVED'
+                              ? 'badge-success'
+                              : rq.status === 'REJECTED'
+                              ? 'badge-danger'
+                              : 'badge-warning'
+                          }">${escapeHtml(rq.status)}</span>
+                        </td>
+                        <td>
+                          ${
+                            rq.status === 'PENDING'
+                              ? reviewCheck.allowed
+                                ? `
+                              <div class="punch-actions">
+                                <button type="button" class="btn btn-success btn-sm" data-approve-att-req="${escapeHtml(rq.id)}">${escapeHtml(tr('approveBtn'))}</button>
+                                <button type="button" class="btn btn-danger btn-sm" data-reject-att-req="${escapeHtml(rq.id)}">${escapeHtml(tr('rejectBtn'))}</button>
+                              </div>
+                            `
+                                : `<span class="badge badge-locked">${escapeHtml(isSelfReq ? tr('selfApprovalBlocked') : tr('upperRoleRequired', { role: emp?.role || '' }))}</span>`
+                              : `<span style="color:var(--text-muted)">By ${escapeHtml(rq.reviewedBy || '-')}</span>`
+                          }
+                        </td>
+                      </tr>
+                    `;
+                    })
+                    .join('')
+                : `<tr><td colspan="7" style="color:var(--text-muted)">No missed punch or timing adjustment requests.</td></tr>`
+            }
           </tbody>
         </table>
       </div>
@@ -2017,6 +2241,36 @@ function bindSharedManagementEvents() {
     });
   });
 
+  document.querySelectorAll('[data-approve-att-req]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-approve-att-req');
+      const res = reviewAttendanceRequest(appState, sessionUser, id, 'APPROVED');
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      appState = res.state;
+      syncLiveAction('reviewAttendanceRequest', { actorId: sessionUser.id, reqId: id, decision: 'APPROVED' });
+      showToast('Attendance request approved.', 'success');
+      renderRoot();
+    });
+  });
+
+  document.querySelectorAll('[data-reject-att-req]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-reject-att-req');
+      const res = reviewAttendanceRequest(appState, sessionUser, id, 'REJECTED');
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      appState = res.state;
+      syncLiveAction('reviewAttendanceRequest', { actorId: sessionUser.id, reqId: id, decision: 'REJECTED' });
+      showToast('Attendance request rejected.', 'info');
+      renderRoot();
+    });
+  });
+
   document.getElementById('user-mgmt-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const isEditing = Boolean(editingUserId);
@@ -2254,6 +2508,7 @@ function renderManagementDashboard(role) {
 
   return `
     ${isTracked ? renderAttendancePunchSection() : ''}
+    ${isTracked ? renderAttendanceRequestSection() : ''}
 
     ${
       noneEnabled
@@ -2274,6 +2529,7 @@ function renderManagementDashboard(role) {
 
 function bindManagementEvents() {
   bindAttendancePunchEvents();
+  bindAttendanceRequestEvents();
   bindSelfLeaveFormEvent();
   bindSharedManagementEvents();
 }

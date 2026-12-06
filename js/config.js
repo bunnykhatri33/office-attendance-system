@@ -477,6 +477,7 @@ export function buildEmptyLiveState() {
     attendance: [],
     auditLogs: [],
     leaves: [],
+    attendanceRequests: [],
   };
 }
 
@@ -866,5 +867,6 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     attendance,
     auditLogs,
     leaves,
+    attendanceRequests: [],
   };
 }

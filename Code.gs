@@ -135,6 +135,10 @@ function doPost(e) {
         return jsonResponse_(handleApplyLeave_(body));
       case 'reviewLeave':
         return jsonResponse_(handleReviewLeave_(body));
+      case 'submitAttendanceRequest':
+        return jsonResponse_(handleSubmitAttendanceRequest_(body));
+      case 'reviewAttendanceRequest':
+        return jsonResponse_(handleReviewAttendanceRequest_(body));
       case 'addUser':
         return jsonResponse_(handleAddUser_(body));
       case 'editUser':
@@ -231,6 +235,13 @@ function ensureInitialized_() {
   if (!ss.getSheetByName('Leaves')) {
     ss.insertSheet('Leaves').appendRow([
       'id', 'empId', 'type', 'days', 'startDate', 'endDate', 'year', 'month',
+      'reason', 'status', 'reviewedBy', 'createdAt'
+    ]);
+  }
+
+  if (!ss.getSheetByName('AttendanceRequests')) {
+    ss.insertSheet('AttendanceRequests').appendRow([
+      'id', 'empId', 'reqType', 'date', 'checkIn', 'checkOut', 'desiredStatus',
       'reason', 'status', 'reviewedBy', 'createdAt'
     ]);
   }
@@ -928,7 +939,7 @@ function handleResetAllData_(body) {
     return { ok: false, error: 'Only Super Admin can reset all data.' };
   }
   var ss = getSs_();
-  ['Users', 'Attendance', 'AuditLogs', 'Leaves'].forEach(function(sheetName) {
+  ['Users', 'Attendance', 'AuditLogs', 'Leaves', 'AttendanceRequests'].forEach(function(sheetName) {
     var sh = ss.getSheetByName(sheetName);
     if (sh && sh.getLastRow() > 1) {
       sh.deleteRows(2, sh.getLastRow() - 1);
@@ -936,8 +947,115 @@ function handleResetAllData_(body) {
   });
   return {
     ok: true,
-    message: 'All Users, Attendance, Leaves, and AuditLogs cleared for fresh start.'
+    message: 'All Users, Attendance, Leaves, AuditLogs, and AttendanceRequests cleared for fresh start.'
   };
+}
+
+function handleSubmitAttendanceRequest_(body) {
+  var actor = resolveActor_(body.empId);
+  if (!actor) return { ok: false, error: 'User not found.' };
+  if (actor.role === 'Owner' || actor.role === 'Super Admin') {
+    return { ok: false, error: 'Self-attendance regularization is disabled for Owner and Super Admin.' };
+  }
+  var reqType = String(body.reqType || 'MISSED_CHECK_IN');
+  var dateStr = String(body.date || '').trim();
+  var checkIn = String(body.checkIn || '').trim();
+  var checkOut = String(body.checkOut || '').trim();
+  var desiredStatus = body.desiredStatus === 'HALF_DAY' ? 'HALF_DAY' : 'PRESENT';
+  var reason = String(body.reason || '').trim();
+  if (!dateStr || !reason) {
+    return { ok: false, error: 'Date and reason are required.' };
+  }
+  var ss = getSs_();
+  var sh = ss.getSheetByName('AttendanceRequests');
+  if (!sh) {
+    sh = ss.insertSheet('AttendanceRequests');
+    sh.appendRow(['id', 'empId', 'reqType', 'date', 'checkIn', 'checkOut', 'desiredStatus', 'reason', 'status', 'reviewedBy', 'createdAt']);
+  }
+  var id = 'ARQ-' + String(actor.id).toLowerCase() + '-' + Date.now();
+  sh.appendRow([
+    id, String(actor.id).toLowerCase(), reqType, dateStr, checkIn, checkOut, desiredStatus,
+    reason, 'PENDING', '', new Date().toISOString().slice(0, 10)
+  ]);
+  return { ok: true, id: id };
+}
+
+function handleReviewAttendanceRequest_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !hasRolePermission_(actor.role, 'canApproveLeaves')) {
+    return { ok: false, error: 'Approval is not permitted for your role.' };
+  }
+  var sh = getSs_().getSheetByName('AttendanceRequests');
+  if (!sh) return { ok: false, error: 'AttendanceRequests sheet not found.' };
+  var values = sh.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (values[i][0] === body.reqId) {
+      var reqEmpLower = String(values[i][1] || '').trim().toLowerCase();
+      var actorLower = String(actor.id || '').trim().toLowerCase();
+      if (reqEmpLower === actorLower) {
+        return { ok: false, error: 'Self approval is strictly blocked.' };
+      }
+      var requester = findUserById_(reqEmpLower);
+      if (!requester) return { ok: false, error: 'Requester not found.' };
+      if ((ROLE_RANK[actor.role] || 0) <= (ROLE_RANK[requester.role] || 0)) {
+        return { ok: false, error: requester.role + ' request can only be approved by an upper role.' };
+      }
+      var status = body.decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
+      sh.getRange(i + 1, 9).setValue(status);
+      sh.getRange(i + 1, 10).setValue(actor.displayId || actor.id);
+
+      if (status === 'APPROVED') {
+        var reqType = String(values[i][2] || '');
+        var dateStr = String(formatCellByHeader_('date', values[i][3]));
+        var reqIn = values[i][4] ? String(formatCellByHeader_('checkIn', values[i][4])) : '';
+        var reqOut = values[i][5] ? String(formatCellByHeader_('checkOut', values[i][5])) : '';
+        var desiredStatus = String(values[i][6] || 'PRESENT');
+
+        var attSh = getSs_().getSheetByName('Attendance');
+        var attVals = attSh.getDataRange().getValues();
+        var rowIdx = -1;
+        for (var a = 1; a < attVals.length; a++) {
+          if (String(attVals[a][1]).trim().toLowerCase() === reqEmpLower && String(formatCellByHeader_('date', attVals[a][2])) === dateStr) {
+            rowIdx = a + 1;
+            break;
+          }
+        }
+        var finalIn = reqIn || (rowIdx !== -1 ? String(formatCellByHeader_('checkIn', attVals[rowIdx - 1][3]) || '') : '');
+        var finalOut = reqOut || (rowIdx !== -1 ? String(formatCellByHeader_('checkOut', attVals[rowIdx - 1][4]) || '') : '');
+        var finalStatus = reqType === 'TIMING_ADJUSTMENT' ? desiredStatus : 'PRESENT';
+        if (reqType !== 'TIMING_ADJUSTMENT') {
+          var sMin = parseTimeMinutes_(requester.shiftStart || '09:30');
+          var eMin = parseTimeMinutes_(requester.shiftEnd || '18:30');
+          var shiftH = (sMin !== null && eMin !== null && eMin > sMin) ? (eMin - sMin) / 60 : 9;
+          var inM = parseTimeMinutes_(finalIn);
+          var outM = parseTimeMinutes_(finalOut);
+          if (inM !== null && sMin !== null && (inM - sMin) > 120) {
+            finalStatus = 'HALF_DAY';
+          } else if (inM !== null && outM !== null) {
+            var workedH = (outM >= inM ? outM - inM : outM + 1440 - inM) / 60;
+            if (workedH < shiftH * 0.65 || (eMin !== null && (eMin - outM) > 120)) {
+              finalStatus = 'HALF_DAY';
+            }
+          }
+        }
+        var offUnits = finalStatus === 'HALF_DAY' ? 0.5 : 0;
+        if (rowIdx !== -1) {
+          if (finalIn) attSh.getRange(rowIdx, 4).setValue(finalIn);
+          if (finalOut) attSh.getRange(rowIdx, 5).setValue(finalOut);
+          attSh.getRange(rowIdx, 6).setValue(finalStatus);
+          attSh.getRange(rowIdx, 7).setValue(offUnits);
+          attSh.getRange(rowIdx, 14).setValue('Approved ' + reqType);
+        } else {
+          attSh.appendRow([
+            'ATT-' + reqEmpLower + '-' + Date.now(), reqEmpLower, dateStr, finalIn, finalOut,
+            finalStatus, offUnits, '', '', '', 0, true, 'VERIFIED', 'Approved ' + reqType, Date.now()
+          ]);
+        }
+      }
+      return { ok: true, status: status };
+    }
+  }
+  return { ok: false, error: 'Attendance request not found.' };
 }
 
 function resolveReportPeriodMonths_(year, month, periodKey) {
@@ -1133,6 +1251,7 @@ function handleGetDashboardData_(body) {
     employees: employees,
     attendance: filterByActor(sheetToObjects_('Attendance')),
     auditLogs: auditLogs,
-    leaves: leaves
+    leaves: leaves,
+    attendanceRequests: filterByActor(sheetToObjects_('AttendanceRequests'))
   };
 }
