@@ -1058,8 +1058,14 @@ th {
 
 .att-log-desktop-matrix {
   display: block;
+  width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+.matrix-table {
+  width: max-content;
+  min-width: 100%;
 }
 
 .code-pill {

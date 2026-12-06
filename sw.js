@@ -1,11 +1,11 @@
-const CACHE_NAME = 'derma-attendance-pwa-v5';
+const CACHE_NAME = 'derma-attendance-pwa-v6';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css',
-  './js/app.js',
+  './css/styles.css?v=6',
+  './js/app.js?v=6',
   './js/config.js',
   './js/crypto.js',
   './js/i18n.js',
@@ -46,7 +46,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-store' })
       .then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();
