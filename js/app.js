@@ -594,6 +594,7 @@ function formatCleanStatusBadge(cat) {
 function formatMatrixCodeBadge(cat) {
   if (cat === 'PRESENT') return `<span class="code-pill code-p">P</span>`;
   if (cat === 'HALF_DAY') return `<span class="code-pill code-hd">HD</span>`;
+  if (cat === 'WEEK_OFF') return `<span class="code-pill code-wo">WO</span>`;
   if (cat === 'EL') return `<span class="code-pill code-el">EL</span>`;
   if (cat === 'SL') return `<span class="code-pill code-sl">SL</span>`;
   return `<span class="code-pill code-l">L</span>`;
@@ -634,6 +635,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
 
     let countP = 0;
     let countHD = 0;
+    let countWO = 0;
     let countL = 0;
     let countEL = 0;
     let countSL = 0;
@@ -657,6 +659,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       const unitWeight = isHalf ? 0.5 : 1;
       if (category === 'PRESENT') countP += unitWeight;
       else if (category === 'HALF_DAY') countHD += 1;
+      else if (category === 'WEEK_OFF') countWO += 1;
       else if (category === 'EL') countEL += unitWeight;
       else if (category === 'SL') countSL += unitWeight;
       else countL += unitWeight;
@@ -686,6 +689,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       emp,
       countP,
       countHD,
+      countWO,
       countL,
       countEL,
       countSL,
@@ -696,7 +700,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
   const weekdayShort = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   const dayHeaders = dayNumbers.map((d) => {
     const dow = new Date(year, month - 1, d).getDay();
-    return { d, dowLabel: weekdayShort[dow], isSun: dow === 0 };
+    return { d, dowLabel: weekdayShort[dow] };
   });
 
   return `
@@ -704,7 +708,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('attendanceStatusLogTitle'))} (${escapeHtml(activeMonthStr)})</h2>
-          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, HD = Half Day, L = Leave/Off, EL = Earn Leave, SL = Sick Leave</p>
+          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, HD = Half Day, WO = Week Off, L = Leave/Off, EL = Earn Leave, SL = Sick Leave</p>
         </div>
       </div>
 
@@ -716,11 +720,12 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
               ${dayHeaders
                 .map(
                   (h) =>
-                    `<th class="matrix-day-head ${h.isSun ? 'matrix-sun' : ''}"><div>${h.d}</div><div class="matrix-dow">${h.dowLabel}</div></th>`
+                    `<th class="matrix-day-head"><div>${h.d}</div><div class="matrix-dow">${h.dowLabel}</div></th>`
                 )
                 .join('')}
               <th>P</th>
               <th>HD</th>
+              <th>WO</th>
               <th>L</th>
               <th>EL</th>
               <th>SL</th>
@@ -738,15 +743,14 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                           <div class="mono" style="font-size:0.7rem;color:var(--text-muted)">${escapeHtml(row.emp.displayId || row.emp.id)}</div>
                         </td>
                         ${row.dayCells
-                          .map((cell, idx) => {
-                            const isSun = dayHeaders[idx]?.isSun;
+                          .map((cell) => {
                             if (cell.empty) {
-                              return `<td class="matrix-cell matrix-empty ${isSun ? 'matrix-sun' : ''}">-</td>`;
+                              return `<td class="matrix-cell matrix-empty">-</td>`;
                             }
                             const inCompact = cell.inTime ? formatCompactAmPm(cell.inTime) : '-';
                             const outCompact = cell.outTime ? formatCompactAmPm(cell.outTime) : '-';
                             return `
-                              <td class="matrix-cell ${isSun ? 'matrix-sun' : ''}">
+                              <td class="matrix-cell">
                                 <div>${formatMatrixCodeBadge(cell.category)} ${cell.unitLabel ? `<span class="matrix-unit">${cell.unitLabel}</span>` : ''}</div>
                                 ${
                                   cell.inTime || cell.outTime
@@ -759,6 +763,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                           .join('')}
                         <td><span class="code-pill code-p">${row.countP}</span></td>
                         <td><span class="code-pill code-hd">${row.countHD}</span></td>
+                        <td><span class="code-pill code-wo">${row.countWO}</span></td>
                         <td><span class="code-pill code-l">${row.countL}</span></td>
                         <td><span class="code-pill code-el">${row.countEL}</span></td>
                         <td><span class="code-pill code-sl">${row.countSL}</span></td>
@@ -766,7 +771,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                     `
                     )
                     .join('')
-                : `<tr><td colspan="${daysInMonth + 6}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
+                : `<tr><td colspan="${daysInMonth + 7}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
             }
           </tbody>
         </table>
@@ -1272,6 +1277,7 @@ function renderAttendanceRequestSection() {
             <option value="MISSED_CHECK_IN">Missed Check-In</option>
             <option value="MISSED_CHECK_OUT">Missed Check-Out</option>
             <option value="TIMING_ADJUSTMENT">Approved Late Arrival / Early Departure</option>
+            <option value="WEEK_OFF">Mark Week Off (WO)</option>
           </select>
         </div>
         <div class="form-group" style="margin-bottom:0">
@@ -1378,11 +1384,20 @@ function bindAttendanceRequestEvents() {
       return;
     }
     appState = res.state;
-    syncLiveAction('submitAttendanceRequest', {
-      empId: sessionUser.id,
-      ...payload,
-    });
-    showToast('Attendance regularization request submitted to Approval Queue.', 'success');
+    if (res.directWeekOff) {
+      syncLiveAction('markWeekOff', {
+        empId: sessionUser.id,
+        date: payload.date,
+        reason: payload.reason,
+      });
+      showToast('Scheduled Week Off (WO) marked.', 'success');
+    } else {
+      syncLiveAction('submitAttendanceRequest', {
+        empId: sessionUser.id,
+        ...payload,
+      });
+      showToast('Request submitted to Approval Queue.', 'success');
+    }
     renderRoot();
   });
 }
@@ -1802,6 +1817,17 @@ function renderUserManagementSection(allowManage) {
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-shift-end">${escapeHtml(tr('shiftEndLabel'))}</label>
           <input id="new-emp-shift-end" type="time" value="${escapeHtml(editingTarget?.shiftEnd || '18:30')}" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-weekoff">Week Off Day (WO)</label>
+          <select id="new-emp-weekoff">
+            ${['None', 'Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+              .map(
+                (day) =>
+                  `<option value="${day}" ${(editingTarget?.weekOffDay || 'None') === day ? 'selected' : ''}>${day}</option>`
+              )
+              .join('')}
+          </select>
         </div>
         ${
           showSalaryCols
@@ -2281,6 +2307,7 @@ function bindSharedManagementEvents() {
       department: document.getElementById('new-emp-dept').value.trim(),
       shiftStart: document.getElementById('new-emp-shift-start').value,
       shiftEnd: document.getElementById('new-emp-shift-end').value,
+      weekOffDay: document.getElementById('new-emp-weekoff')?.value || 'None',
       monthlySalary: document.getElementById('new-emp-salary').value,
       password: document.getElementById('new-emp-password').value,
     };

@@ -708,6 +708,7 @@ export function addUser(state, sessionUser, userInput) {
   const monthlySalary = Math.max(0, Number(userInput.monthlySalary || 0));
   const shiftStart = String(userInput.shiftStart || DEFAULT_SHIFT.shiftStart).trim() || DEFAULT_SHIFT.shiftStart;
   const shiftEnd = String(userInput.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim() || DEFAULT_SHIFT.shiftEnd;
+  const weekOffDay = String(userInput.weekOffDay || 'None').trim() || 'None';
   const joinDate = String(userInput.joinDate || new Date().toISOString().slice(0, 10));
 
   if (!normalizedId || !name || !exactPassword) {
@@ -736,6 +737,7 @@ export function addUser(state, sessionUser, userInput) {
     monthlySalary,
     shiftStart,
     shiftEnd,
+    weekOffDay,
     joinDate,
   };
   next.employees.push(created);
@@ -793,6 +795,9 @@ export function editUser(state, sessionUser, originalId, updates) {
   existing.name = String(updates.name || existing.name).trim();
   existing.role = newRole;
   existing.department = String(updates.department || existing.department).trim();
+  if (updates.weekOffDay !== undefined) {
+    existing.weekOffDay = String(updates.weekOffDay || 'None').trim() || 'None';
+  }
   if (updates.monthlySalary !== undefined) {
     existing.monthlySalary = Math.max(0, Number(updates.monthlySalary || 0));
   }
@@ -980,6 +985,7 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
       displayId: e.displayId || e.id,
       shiftStart: String(e.shiftStart || DEFAULT_SHIFT.shiftStart),
       shiftEnd: String(e.shiftEnd || DEFAULT_SHIFT.shiftEnd),
+      weekOffDay: String(e.weekOffDay || 'None'),
     }));
   }
   if (Array.isArray(snapshot.attendance)) {
@@ -1003,7 +1009,7 @@ export function submitAttendanceRequest(state, sessionUser, reqInput) {
   if (sessionUser.role === ROLES.OWNER || sessionUser.role === ROLES.SUPER_ADMIN) {
     return { ok: false, error: 'Self-attendance regularization is disabled for Owner and Super Admin.' };
   }
-  const reqType = ['MISSED_CHECK_IN', 'MISSED_CHECK_OUT', 'TIMING_ADJUSTMENT'].includes(reqInput?.reqType)
+  const reqType = ['MISSED_CHECK_IN', 'MISSED_CHECK_OUT', 'TIMING_ADJUSTMENT', 'WEEK_OFF'].includes(reqInput?.reqType)
     ? reqInput.reqType
     : 'MISSED_CHECK_IN';
   const date = normalizeDateToYmd(reqInput?.date);
@@ -1026,10 +1032,38 @@ export function submitAttendanceRequest(state, sessionUser, reqInput) {
   }
 
   const next = clone(state);
+  const empLower = String(sessionUser.id).toLowerCase();
+  const emp = (next.employees || []).find((e) => String(e.id).toLowerCase() === empLower);
+  if (reqType === 'WEEK_OFF') {
+    const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    const dayName = weekdayNames[new Date(`${date}T00:00:00`).getDay()];
+    const existingRec = (next.attendance || []).find(
+      (a) => String(a.empId).toLowerCase() === empLower && normalizeDateToYmd(a.date) === date
+    );
+    if (emp?.weekOffDay && emp.weekOffDay !== 'None' && emp.weekOffDay === dayName && !existingRec) {
+      const woEntry = {
+        id: `ATT-${empLower}-${Date.now()}`,
+        empId: empLower,
+        date,
+        checkIn: '',
+        checkOut: '',
+        status: 'WEEK_OFF',
+        offUnits: 0,
+        durationUnits: 0,
+        antiSpoofStatus: 'VERIFIED',
+        antiSpoofNotes: `Scheduled Week Off (${dayName}): ${reason}`,
+        timestamp: Date.now(),
+      };
+      next.attendance.unshift(woEntry);
+      saveState(next);
+      return { ok: true, state: next, directWeekOff: true, record: woEntry };
+    }
+  }
+
   if (!Array.isArray(next.attendanceRequests)) next.attendanceRequests = [];
   const req = {
-    id: `ARQ-${String(sessionUser.id).toLowerCase()}-${Date.now()}`,
-    empId: String(sessionUser.id).toLowerCase(),
+    id: `ARQ-${empLower}-${Date.now()}`,
+    empId: empLower,
     reqType,
     date,
     checkIn,
@@ -1091,7 +1125,15 @@ export function reviewAttendanceRequest(state, actor, reqId, decision) {
     if (req.checkIn) merged.checkIn = req.checkIn;
     if (req.checkOut) merged.checkOut = req.checkOut;
 
-    if (req.reqType === 'TIMING_ADJUSTMENT') {
+    if (req.reqType === 'WEEK_OFF') {
+      merged.checkIn = '';
+      merged.checkOut = '';
+      merged.status = 'WEEK_OFF';
+      merged.manualOverrideStatus = 'WEEK_OFF';
+      merged.offUnits = 0;
+      merged.durationUnits = 0;
+      merged.antiSpoofNotes = `Approved Week Off (${req.reason})`;
+    } else if (req.reqType === 'TIMING_ADJUSTMENT') {
       merged.approvedTimingAdjustment = true;
       merged.manualOverrideStatus = req.desiredStatus === 'HALF_DAY' ? 'HALF_DAY' : 'PRESENT';
       merged.status = merged.manualOverrideStatus;
@@ -1102,8 +1144,10 @@ export function reviewAttendanceRequest(state, actor, reqId, decision) {
       merged.status = evalStatus;
       merged.antiSpoofNotes = `Approved ${req.reqType} (${req.reason})`;
     }
-    merged.offUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'LEAVE_OFF' ? 1 : 0;
-    merged.durationUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'PRESENT' ? 1 : 0;
+    if (req.reqType !== 'WEEK_OFF') {
+      merged.offUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'LEAVE_OFF' ? 1 : 0;
+      merged.durationUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'PRESENT' ? 1 : 0;
+    }
 
     if (attIdx >= 0) next.attendance[attIdx] = merged;
     else next.attendance.unshift(merged);

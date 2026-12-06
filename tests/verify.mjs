@@ -522,7 +522,8 @@ function runTests() {
 
   // 6k. Simulator restricted to Owner/Super Admin, Mobile Attendance Cards, and SW v2
   assert.ok(appJs.includes('sessionUser.role === ROLES.OWNER || sessionUser.role === ROLES.SUPER_ADMIN'));
-  assert.ok(appJs.includes('matrix-dow') && appJs.includes('matrix-sun'));
+  assert.ok(appJs.includes('matrix-dow'));
+  assert.equal(appJs.includes('matrix-sun'), false);
   assert.ok(appJs.includes('att-log-desktop-matrix'));
   assert.equal(appJs.includes('monthIndex'), false);
   assert.ok(appJs.includes('getDaysInMonth(year, month)'));
@@ -555,6 +556,28 @@ function runTests() {
   assert.equal(att28.status, 'PRESENT');
   assert.equal(att28.approvedTimingAdjustment, true);
   assert.ok(codeGs.includes('handleSubmitAttendanceRequest_') && codeGs.includes('handleReviewAttendanceRequest_'));
+
+  // 6m. Individual Week Off (WO) Direct Scheduled vs Approval Queue
+  const woEmpRes = addUser(reqState, mgr301, { id: 'EMPWO1', name: 'WO Staff', role: 'Staff', department: 'Clinic', weekOffDay: 'Monday', password: 'Wo@123' });
+  assert.equal(woEmpRes.ok, true);
+  reqState = woEmpRes.state;
+  const woEmp = reqState.employees.find((e) => e.id === 'empwo1');
+  assert.equal(woEmp.weekOffDay, 'Monday');
+  // 2026-12-07 is Monday -> direct WO
+  const directWo = submitAttendanceRequest(reqState, woEmp, { reqType: 'WEEK_OFF', date: '2026-12-07', reason: 'Scheduled WO' });
+  assert.equal(directWo.ok, true);
+  assert.equal(directWo.directWeekOff, true);
+  reqState = directWo.state;
+  assert.equal(reqState.attendance.find((a) => a.empId === 'empwo1' && a.date === '2026-12-07').status, 'WEEK_OFF');
+  // 2026-12-08 is Tuesday (non-scheduled) -> Approval Queue
+  const queuedWo = submitAttendanceRequest(reqState, woEmp, { reqType: 'WEEK_OFF', date: '2026-12-08', reason: 'Swap WO' });
+  assert.equal(queuedWo.ok, true);
+  assert.equal(queuedWo.directWeekOff, undefined);
+  assert.equal(queuedWo.request.status, 'PENDING');
+  reqState = reviewAttendanceRequest(queuedWo.state, mgr301, queuedWo.request.id, 'APPROVED').state;
+  assert.equal(reqState.attendance.find((a) => a.empId === 'empwo1' && a.date === '2026-12-08').status, 'WEEK_OFF');
+  assert.ok(appJs.includes('code-wo') && appJs.includes('new-emp-weekoff'));
+  assert.ok(codeGs.includes('handleMarkWeekOff_') && codeGs.includes('weekOffDay'));
   assert.ok(appJs.includes("category === 'PRESENT'"));
   assert.ok(appJs.includes('id="report-month-select"'));
   assert.ok(appJs.includes('getReportMonthOptions'));
@@ -572,7 +595,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v9'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v10'));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));

@@ -139,6 +139,8 @@ function doPost(e) {
         return jsonResponse_(handleSubmitAttendanceRequest_(body));
       case 'reviewAttendanceRequest':
         return jsonResponse_(handleReviewAttendanceRequest_(body));
+      case 'markWeekOff':
+        return jsonResponse_(handleMarkWeekOff_(body));
       case 'addUser':
         return jsonResponse_(handleAddUser_(body));
       case 'editUser':
@@ -213,7 +215,7 @@ function ensureInitialized_() {
   var uSheet = ss.getSheetByName('Users');
   if (!uSheet) {
     uSheet = ss.insertSheet('Users');
-    uSheet.appendRow(['id', 'displayId', 'salt', 'passwordHash', 'name', 'role', 'department', 'monthlySalary', 'joinDate', 'shiftStart', 'shiftEnd']);
+    uSheet.appendRow(['id', 'displayId', 'salt', 'passwordHash', 'name', 'role', 'department', 'monthlySalary', 'joinDate', 'shiftStart', 'shiftEnd', 'weekOffDay']);
   } else {
     ensureUsersShiftColumns_(uSheet);
   }
@@ -280,6 +282,9 @@ function ensureUsersShiftColumns_(uSheet) {
   }
   if (headers.indexOf('shiftEnd') === -1) {
     uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('shiftEnd');
+  }
+  if (headers.indexOf('weekOffDay') === -1) {
+    uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('weekOffDay');
   }
 }
 
@@ -350,6 +355,7 @@ function sanitizeUser_(u) {
     monthlySalary: Number(u.monthlySalary || 0),
     shiftStart: String(u.shiftStart || '09:30'),
     shiftEnd: String(u.shiftEnd || '18:30'),
+    weekOffDay: String(u.weekOffDay || 'None'),
     joinDate: String(u.joinDate || '')
   };
 }
@@ -763,6 +769,7 @@ function handleAddUser_(body) {
   ensureUsersShiftColumns_(uSheet);
   var shiftStart = String(body.shiftStart || '09:30').trim();
   var shiftEnd = String(body.shiftEnd || '18:30').trim();
+  var weekOffDay = String(body.weekOffDay || 'None').trim();
   var joinDate = String(body.joinDate || new Date().toISOString().slice(0, 10));
   uSheet.appendRow([
     normId,
@@ -775,7 +782,8 @@ function handleAddUser_(body) {
     Number(body.monthlySalary || 0),
     joinDate,
     shiftStart,
-    shiftEnd
+    shiftEnd,
+    weekOffDay
   ]);
   return {
     ok: true,
@@ -788,7 +796,8 @@ function handleAddUser_(body) {
       monthlySalary: Number(body.monthlySalary || 0),
       joinDate: joinDate,
       shiftStart: shiftStart,
-      shiftEnd: shiftEnd
+      shiftEnd: shiftEnd,
+      weekOffDay: weekOffDay
     })
   };
 }
@@ -823,12 +832,14 @@ function handleEditUser_(body) {
       var finalSalary = body.monthlySalary !== undefined ? Number(body.monthlySalary || 0) : Number(values[i][7] || 0);
       var finalShiftStart = body.shiftStart ? String(body.shiftStart).trim() : String(formatCellByHeader_('shiftStart', values[i][9]) || '09:30');
       var finalShiftEnd = body.shiftEnd ? String(body.shiftEnd).trim() : String(formatCellByHeader_('shiftEnd', values[i][10]) || '18:30');
+      var finalWeekOffDay = body.weekOffDay !== undefined ? String(body.weekOffDay || 'None').trim() : String(values[i][11] || 'None');
       sheet.getRange(i + 1, 5).setValue(finalName);
       sheet.getRange(i + 1, 6).setValue(newRole);
       sheet.getRange(i + 1, 7).setValue(finalDept);
       sheet.getRange(i + 1, 8).setValue(finalSalary);
       sheet.getRange(i + 1, 10).setValue(finalShiftStart);
       sheet.getRange(i + 1, 11).setValue(finalShiftEnd);
+      sheet.getRange(i + 1, 12).setValue(finalWeekOffDay);
       return {
         ok: true,
         employee: sanitizeUser_({
@@ -840,7 +851,8 @@ function handleEditUser_(body) {
           monthlySalary: finalSalary,
           joinDate: formatCellByHeader_('joinDate', values[i][8]),
           shiftStart: finalShiftStart,
-          shiftEnd: finalShiftEnd
+          shiftEnd: finalShiftEnd,
+          weekOffDay: finalWeekOffDay
         })
       };
     }
@@ -951,6 +963,29 @@ function handleResetAllData_(body) {
   };
 }
 
+function handleMarkWeekOff_(body) {
+  var actor = resolveActor_(body.empId);
+  if (!actor) return { ok: false, error: 'User not found.' };
+  if (actor.role === 'Owner' || actor.role === 'Super Admin') {
+    return { ok: false, error: 'Disabled for Owner and Super Admin.' };
+  }
+  var dateStr = String(body.date || '').trim();
+  if (!dateStr) return { ok: false, error: 'Date is required.' };
+  var empLower = String(actor.id).toLowerCase();
+  var attSh = getSs_().getSheetByName('Attendance');
+  var attVals = attSh.getDataRange().getValues();
+  for (var i = 1; i < attVals.length; i++) {
+    if (String(attVals[i][1]).trim().toLowerCase() === empLower && String(formatCellByHeader_('date', attVals[i][2])) === dateStr) {
+      return { ok: false, error: 'Record already exists for this date; submit via Approval Queue.' };
+    }
+  }
+  attSh.appendRow([
+    'ATT-' + empLower + '-' + Date.now(), empLower, dateStr, '', '',
+    'WEEK_OFF', 0, '', '', '', 0, true, 'VERIFIED', 'Scheduled Week Off: ' + String(body.reason || ''), Date.now()
+  ]);
+  return { ok: true };
+}
+
 function handleSubmitAttendanceRequest_(body) {
   var actor = resolveActor_(body.empId);
   if (!actor) return { ok: false, error: 'User not found.' };
@@ -1022,8 +1057,11 @@ function handleReviewAttendanceRequest_(body) {
         }
         var finalIn = reqIn || (rowIdx !== -1 ? String(formatCellByHeader_('checkIn', attVals[rowIdx - 1][3]) || '') : '');
         var finalOut = reqOut || (rowIdx !== -1 ? String(formatCellByHeader_('checkOut', attVals[rowIdx - 1][4]) || '') : '');
-        var finalStatus = reqType === 'TIMING_ADJUSTMENT' ? desiredStatus : 'PRESENT';
-        if (reqType !== 'TIMING_ADJUSTMENT') {
+        var finalStatus = reqType === 'WEEK_OFF' ? 'WEEK_OFF' : (reqType === 'TIMING_ADJUSTMENT' ? desiredStatus : 'PRESENT');
+        if (reqType === 'WEEK_OFF') {
+          finalIn = '';
+          finalOut = '';
+        } else if (reqType !== 'TIMING_ADJUSTMENT') {
           var sMin = parseTimeMinutes_(requester.shiftStart || '09:30');
           var eMin = parseTimeMinutes_(requester.shiftEnd || '18:30');
           var shiftH = (sMin !== null && eMin !== null && eMin > sMin) ? (eMin - sMin) / 60 : 9;

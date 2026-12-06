@@ -69,6 +69,9 @@ export function evaluateShiftAttendanceStatus(emp, rec, approvedLeave = null, to
   if (rec.manualOverrideStatus) {
     return rec.manualOverrideStatus;
   }
+  if (rec.status === 'WEEK_OFF') {
+    return 'WEEK_OFF';
+  }
   if (rec.status === 'LEAVE_OFF') {
     if (approvedLeave) return approvedLeave.type === 'EL' ? 'EL' : 'SL';
     return 'LEAVE_OFF';
@@ -388,6 +391,9 @@ export function resolveAttendanceStatusCategory(rec, leavesForEmployee = []) {
   }
   if (rec.status === 'HALF_DAY') {
     return 'HALF_DAY';
+  }
+  if (rec.status === 'WEEK_OFF') {
+    return 'WEEK_OFF';
   }
   const matchingApproved = (leavesForEmployee || []).find(
     (lv) =>
