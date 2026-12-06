@@ -695,6 +695,11 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       </div>
 
       <div class="att-log-desktop-matrix table-wrap">
+        ${
+          subjects.length > 0 && mobileEntries.length === 0
+            ? `<p style="color:var(--text-muted);margin:0 0 10px">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</p>`
+            : ''
+        }
         <table class="matrix-table">
           <thead>
             <tr>
@@ -1255,6 +1260,24 @@ function bindStaffEvents() {
 }
 
 /* ==================== SHARED MANAGEMENT SECTIONS ==================== */
+function getReportMonthOptions() {
+  const set = new Set([activeMonthStr, getCurrentYearMonth()]);
+  const now = new Date();
+  for (let i = 0; i < 12; i += 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+  }
+  (appState.attendance || []).forEach((a) => {
+    const ym = String(a.date || '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
+  });
+  (appState.leaves || []).forEach((l) => {
+    const ym = String(l.startDate || '').slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
+  });
+  return [...set].sort((a, b) => b.localeCompare(a));
+}
+
 function renderSalaryCutReportSection(allowExport) {
   if (!allowExport) return '';
   const { year, month } = parseActiveYearMonth();
@@ -1303,6 +1326,17 @@ function renderSalaryCutReportSection(allowExport) {
           <p class="card-subtitle">${escapeHtml(tr('salaryCutReportSub', { days: periodTotalDays }))}</p>
         </div>
         <div class="punch-actions no-print">
+          <label class="lang-select-wrap inline" for="report-month-select">
+            <span>Month:</span>
+            <select id="report-month-select" class="lang-select">
+              ${getReportMonthOptions()
+                .map(
+                  (ym) =>
+                    `<option value="${escapeHtml(ym)}" ${ym === activeMonthStr ? 'selected' : ''}>${escapeHtml(ym)}</option>`
+                )
+                .join('')}
+            </select>
+          </label>
           <label class="lang-select-wrap inline" for="report-period-select">
             <span>${escapeHtml(tr('periodLabel'))}:</span>
             <select id="report-period-select" class="lang-select">
@@ -1932,6 +1966,15 @@ function renderGeofenceEditorSection(canEditZone, isSuperAdmin) {
 }
 
 function bindSharedManagementEvents() {
+  document.getElementById('report-month-select')?.addEventListener('change', (e) => {
+    if (e.target.value) {
+      activeMonthStr = e.target.value;
+      const topMonth = document.getElementById('active-month-input');
+      if (topMonth) topMonth.value = activeMonthStr;
+      renderRoot();
+    }
+  });
+
   document.getElementById('report-period-select')?.addEventListener('change', (e) => {
     activeReportPeriod = e.target.value || '1m';
     renderRoot();
