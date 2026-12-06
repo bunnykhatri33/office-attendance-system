@@ -597,8 +597,8 @@ function formatMatrixCodeBadge(cat) {
 function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
   if (!allowShow) return '';
   const empLower = String(sessionUser.id).toLowerCase();
-  const { year, monthIndex } = parseActiveYearMonth();
-  const daysInMonth = getDaysInMonth(year, monthIndex);
+  const { year, month } = parseActiveYearMonth();
+  const daysInMonth = getDaysInMonth(year, month);
   const allSubjects = getReportSubjectUsers();
   const subjects = onlySelf
     ? allSubjects.filter((e) => String(e.id).toLowerCase() === empLower)
@@ -683,7 +683,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
 
   const weekdayShort = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   const dayHeaders = dayNumbers.map((d) => {
-    const dow = new Date(year, monthIndex, d).getDay();
+    const dow = new Date(year, month - 1, d).getDay();
     return { d, dowLabel: weekdayShort[dow], isSun: dow === 0 };
   });
 

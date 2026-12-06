@@ -520,6 +520,8 @@ function runTests() {
   assert.ok(appJs.includes('sessionUser.role === ROLES.OWNER || sessionUser.role === ROLES.SUPER_ADMIN'));
   assert.ok(appJs.includes('matrix-dow') && appJs.includes('matrix-sun'));
   assert.ok(appJs.includes('att-log-desktop-matrix'));
+  assert.equal(appJs.includes('monthIndex'), false);
+  assert.ok(appJs.includes('getDaysInMonth(year, month)'));
   assert.ok(appJs.includes("category === 'PRESENT'"));
   assert.ok(appJs.includes('id="report-month-select"'));
   assert.ok(appJs.includes('getReportMonthOptions'));
@@ -537,7 +539,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v6'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v7'));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));
