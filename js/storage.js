@@ -945,6 +945,40 @@ export async function callAppsScript(appsScriptUrl, action, payload = {}) {
   }
 }
 
+export function applyLiveDashboardSnapshot(state, snapshot) {
+  if (!snapshot || !snapshot.ok) return state;
+  const next = clone(state);
+  if (snapshot.visibility) {
+    next.visibility = mergeMatrixDefaults(DEFAULT_VISIBILITY_CONFIG, snapshot.visibility);
+  }
+  if (snapshot.visibilityLocks) {
+    next.visibilityLocks = mergeMatrixDefaults(DEFAULT_VISIBILITY_LOCKS, snapshot.visibilityLocks);
+  }
+  if (snapshot.geofence) {
+    next.geofence = { ...DEFAULT_GEOFENCE_CONFIG, ...snapshot.geofence };
+  }
+  if (Array.isArray(snapshot.employees)) {
+    next.employees = snapshot.employees.map((e) => ({
+      ...e,
+      id: String(e.id || '').trim().toLowerCase(),
+      displayId: e.displayId || e.id,
+      shiftStart: String(e.shiftStart || DEFAULT_SHIFT.shiftStart),
+      shiftEnd: String(e.shiftEnd || DEFAULT_SHIFT.shiftEnd),
+    }));
+  }
+  if (Array.isArray(snapshot.attendance)) {
+    next.attendance = snapshot.attendance;
+  }
+  if (Array.isArray(snapshot.auditLogs)) {
+    next.auditLogs = snapshot.auditLogs;
+  }
+  if (Array.isArray(snapshot.leaves)) {
+    next.leaves = snapshot.leaves;
+  }
+  saveState(next);
+  return next;
+}
+
 // Keep backward-compatible aliases for any callers
 export const addEmployee = addUser;
 export const deleteEmployee = deleteUser;

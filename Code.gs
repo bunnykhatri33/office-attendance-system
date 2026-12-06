@@ -206,9 +206,12 @@ function ensureInitialized_() {
   ensureSuperAdminProps_();
   var ss = getSs_();
 
-  if (!ss.getSheetByName('Users')) {
-    var uSheet = ss.insertSheet('Users');
-    uSheet.appendRow(['id', 'displayId', 'salt', 'passwordHash', 'name', 'role', 'department', 'monthlySalary', 'joinDate']);
+  var uSheet = ss.getSheetByName('Users');
+  if (!uSheet) {
+    uSheet = ss.insertSheet('Users');
+    uSheet.appendRow(['id', 'displayId', 'salt', 'passwordHash', 'name', 'role', 'department', 'monthlySalary', 'joinDate', 'shiftStart', 'shiftEnd']);
+  } else {
+    ensureUsersShiftColumns_(uSheet);
   }
 
   if (!ss.getSheetByName('Attendance')) {
@@ -258,6 +261,28 @@ function ensureInitialized_() {
   }
 }
 
+function ensureUsersShiftColumns_(uSheet) {
+  if (!uSheet || uSheet.getLastColumn() < 1) return;
+  var headers = uSheet.getRange(1, 1, 1, uSheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('shiftStart') === -1) {
+    uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('shiftStart');
+  }
+  if (headers.indexOf('shiftEnd') === -1) {
+    uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('shiftEnd');
+  }
+}
+
+function formatCellByHeader_(header, val) {
+  if (val instanceof Date) {
+    var tz = Session.getScriptTimeZone();
+    if (header === 'checkIn' || header === 'checkOut' || header === 'shiftStart' || header === 'shiftEnd') {
+      return Utilities.formatDate(val, tz, 'HH:mm');
+    }
+    return Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+  }
+  return val;
+}
+
 function sheetToObjects_(sheetName) {
   var sheet = getSs_().getSheetByName(sheetName);
   if (!sheet) return [];
@@ -268,7 +293,7 @@ function sheetToObjects_(sheetName) {
   for (var i = 1; i < values.length; i++) {
     var obj = {};
     for (var c = 0; c < headers.length; c++) {
-      obj[headers[c]] = values[i][c];
+      obj[headers[c]] = formatCellByHeader_(headers[c], values[i][c]);
     }
     rows.push(obj);
   }
@@ -312,6 +337,8 @@ function sanitizeUser_(u) {
     role: u.role,
     department: u.department,
     monthlySalary: Number(u.monthlySalary || 0),
+    shiftStart: String(u.shiftStart || '09:30'),
+    shiftEnd: String(u.shiftEnd || '18:30'),
     joinDate: String(u.joinDate || '')
   };
 }
@@ -538,7 +565,8 @@ function handlePunchAttendance_(body) {
   var existingRowIdx = -1;
   var existingStatus = null;
   for (var i = 1; i < attValues.length; i++) {
-    if (String(attValues[i][1]).toLowerCase() === empIdLower && String(attValues[i][2]) === dateStr) {
+    var rowDateStr = formatCellByHeader_('date', attValues[i][2]);
+    if (String(attValues[i][1]).toLowerCase() === empIdLower && String(rowDateStr) === dateStr) {
       existingRowIdx = i + 1;
       existingStatus = attValues[i][5];
       break;
@@ -720,7 +748,12 @@ function handleAddUser_(body) {
     return { ok: false, error: 'User ID already exists.' };
   }
   var salt = 'SALT_' + Date.now();
-  getSs_().getSheetByName('Users').appendRow([
+  var uSheet = getSs_().getSheetByName('Users');
+  ensureUsersShiftColumns_(uSheet);
+  var shiftStart = String(body.shiftStart || '09:30').trim();
+  var shiftEnd = String(body.shiftEnd || '18:30').trim();
+  var joinDate = String(body.joinDate || new Date().toISOString().slice(0, 10));
+  uSheet.appendRow([
     normId,
     String(body.id).trim(),
     salt,
@@ -729,9 +762,24 @@ function handleAddUser_(body) {
     body.role,
     String(body.department || 'General'),
     Number(body.monthlySalary || 0),
-    String(body.joinDate || new Date().toISOString().slice(0, 10))
+    joinDate,
+    shiftStart,
+    shiftEnd
   ]);
-  return { ok: true };
+  return {
+    ok: true,
+    employee: sanitizeUser_({
+      id: normId,
+      displayId: String(body.id).trim(),
+      name: String(body.name).trim(),
+      role: body.role,
+      department: String(body.department || 'General'),
+      monthlySalary: Number(body.monthlySalary || 0),
+      joinDate: joinDate,
+      shiftStart: shiftStart,
+      shiftEnd: shiftEnd
+    })
+  };
 }
 
 function handleEditUser_(body) {
@@ -741,6 +789,7 @@ function handleEditUser_(body) {
   }
   var origLower = String(body.originalId || '').trim().toLowerCase();
   var sheet = getSs_().getSheetByName('Users');
+  ensureUsersShiftColumns_(sheet);
   var values = sheet.getDataRange().getValues();
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]).trim().toLowerCase() === origLower) {
@@ -758,11 +807,31 @@ function handleEditUser_(body) {
         sheet.getRange(i + 1, 3).setValue(salt);
         sheet.getRange(i + 1, 4).setValue(hashPassword_(String(body.password), salt));
       }
-      if (body.name) sheet.getRange(i + 1, 5).setValue(String(body.name).trim());
+      var finalName = body.name ? String(body.name).trim() : String(values[i][4]);
+      var finalDept = body.department ? String(body.department).trim() : String(values[i][6]);
+      var finalSalary = body.monthlySalary !== undefined ? Number(body.monthlySalary || 0) : Number(values[i][7] || 0);
+      var finalShiftStart = body.shiftStart ? String(body.shiftStart).trim() : String(formatCellByHeader_('shiftStart', values[i][9]) || '09:30');
+      var finalShiftEnd = body.shiftEnd ? String(body.shiftEnd).trim() : String(formatCellByHeader_('shiftEnd', values[i][10]) || '18:30');
+      sheet.getRange(i + 1, 5).setValue(finalName);
       sheet.getRange(i + 1, 6).setValue(newRole);
-      if (body.department) sheet.getRange(i + 1, 7).setValue(String(body.department).trim());
-      if (body.monthlySalary !== undefined) sheet.getRange(i + 1, 8).setValue(Number(body.monthlySalary || 0));
-      return { ok: true };
+      sheet.getRange(i + 1, 7).setValue(finalDept);
+      sheet.getRange(i + 1, 8).setValue(finalSalary);
+      sheet.getRange(i + 1, 10).setValue(finalShiftStart);
+      sheet.getRange(i + 1, 11).setValue(finalShiftEnd);
+      return {
+        ok: true,
+        employee: sanitizeUser_({
+          id: newLowerId,
+          displayId: newDisplayId,
+          name: finalName,
+          role: newRole,
+          department: finalDept,
+          monthlySalary: finalSalary,
+          joinDate: formatCellByHeader_('joinDate', values[i][8]),
+          shiftStart: finalShiftStart,
+          shiftEnd: finalShiftEnd
+        })
+      };
     }
   }
   return { ok: false, error: 'User not found.' };
@@ -1024,19 +1093,46 @@ function handleGetDashboardData_(body) {
   if (!actor) return { ok: false, error: 'Unauthorized.' };
   var vis = getVisibilityAndLocks_();
   var showSalaryCols = hasRolePermission_(actor.role, 'showSalaryColumns');
-  var employees = sheetToObjects_('Users').map(function(u) {
-    var safe = sanitizeUser_(u);
-    if (!showSalaryCols) delete safe.monthlySalary;
-    return safe;
+  var actorIdLower = String(actor.id || '').trim().toLowerCase();
+  var isStaff = actor.role === 'Staff';
+
+  var employees = sheetToObjects_('Users')
+    .filter(function(u) {
+      return !isStaff || String(u.id || '').trim().toLowerCase() === actorIdLower;
+    })
+    .map(function(u) {
+      var safe = sanitizeUser_(u);
+      if (!showSalaryCols) delete safe.monthlySalary;
+      return safe;
+    });
+
+  var filterByActor = function(rows) {
+    if (!isStaff) return rows;
+    return rows.filter(function(r) {
+      return String(r.empId || '').trim().toLowerCase() === actorIdLower;
+    });
+  };
+
+  var auditLogs = filterByActor(sheetToObjects_('AuditLogs')).map(function(a) {
+    if (typeof a.reasons === 'string') {
+      a.reasons = a.reasons ? a.reasons.split('; ') : [];
+    }
+    return a;
   });
+
+  var leaves = filterByActor(sheetToObjects_('Leaves')).map(function(l) {
+    if (!l.requestKind) l.requestKind = 'REGULAR';
+    return l;
+  });
+
   return {
     ok: true,
     visibility: vis.visibility,
     visibilityLocks: vis.locks,
     geofence: getSettingsMap_(),
     employees: employees,
-    attendance: sheetToObjects_('Attendance'),
-    auditLogs: sheetToObjects_('AuditLogs'),
-    leaves: sheetToObjects_('Leaves')
+    attendance: filterByActor(sheetToObjects_('Attendance')),
+    auditLogs: auditLogs,
+    leaves: leaves
   };
 }

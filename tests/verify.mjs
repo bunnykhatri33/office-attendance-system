@@ -31,6 +31,7 @@ import {
   loadState,
   resetDemoState,
   resetAllDataState,
+  applyLiveDashboardSnapshot,
   updateVisibilityToggle,
   updateVisibilityLock,
   applyLeave,
@@ -490,6 +491,29 @@ function runTests() {
   assert.equal(freshLoaded.mode, 'live');
   assert.equal(t('en', 'resetDemo'), 'Reset');
   assert.equal(t('hinglish', 'resetDemo'), 'Reset');
+
+  // 6j. Cross-Device Live Dashboard Sync & Shift Start/End Columns
+  assert.ok(codeGs.includes('ensureUsersShiftColumns_'));
+  assert.ok(codeGs.includes('formatCellByHeader_'));
+  assert.ok(codeGs.includes("shiftStart: String(u.shiftStart || '09:30')"));
+  assert.ok(codeGs.includes("shiftEnd: String(u.shiftEnd || '18:30')"));
+  assert.ok(appJs.includes('refreshFromLiveBackend'));
+  assert.ok(appJs.includes("getDashboardData"));
+  const syncedState = applyLiveDashboardSnapshot(freshLoaded, {
+    ok: true,
+    employees: [
+      { id: 'emp901', displayId: 'EMP901', name: 'Remote Staff', role: 'Staff', department: 'Clinic', shiftStart: '10:00', shiftEnd: '19:00' },
+    ],
+    attendance: [{ id: 'ATT-1', empId: 'emp901', date: '2026-12-06', checkIn: '10:05', status: 'PRESENT', offUnits: 0 }],
+    auditLogs: [],
+    leaves: [],
+    geofence: { ...freshLoaded.geofence, allowedRadiusMeters: 75 },
+  });
+  assert.equal(syncedState.employees.length, 1);
+  assert.equal(syncedState.employees[0].shiftStart, '10:00');
+  assert.equal(syncedState.employees[0].shiftEnd, '19:00');
+  assert.equal(syncedState.geofence.allowedRadiusMeters, 75);
+  assert.equal(syncedState.attendance.length, 1);
 
   // 7. Static checks on PWA manifest, Service Worker, HTML, CSS & JS
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));

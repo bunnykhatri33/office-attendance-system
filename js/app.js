@@ -47,11 +47,42 @@ import {
   updateBackendSettings,
   resolveEffectiveMode,
   callAppsScript,
+  applyLiveDashboardSnapshot,
 } from './storage.js';
+
+let isLiveSyncInFlight = false;
+
+async function refreshFromLiveBackend(silent = true) {
+  if (!sessionUser || resolveEffectiveMode(appState) !== 'live' || isLiveSyncInFlight) return;
+  isLiveSyncInFlight = true;
+  try {
+    const res = await callAppsScript(appState.appsScriptUrl, 'getDashboardData', {
+      actorId: sessionUser.id,
+    });
+    if (res && res.ok) {
+      appState = applyLiveDashboardSnapshot(appState, res);
+      if (!silent || (!editingUserId && !editingSalaryUserId)) {
+        renderRoot();
+      }
+    } else if (res && !res.fallbackToDemo && res.error === 'Unauthorized.') {
+      sessionUser = null;
+      saveSession(null);
+      renderRoot();
+    }
+  } finally {
+    isLiveSyncInFlight = false;
+  }
+}
 
 function syncLiveAction(action, payload = {}) {
   if (resolveEffectiveMode(appState) !== 'live') return;
-  callAppsScript(appState.appsScriptUrl, action, payload).catch(() => {});
+  callAppsScript(appState.appsScriptUrl, action, payload)
+    .then((res) => {
+      if (res && !res.fallbackToDemo) {
+        refreshFromLiveBackend(true);
+      }
+    })
+    .catch(() => {});
 }
 
 function upsertLiveUserToLocalCache(user) {
@@ -2292,6 +2323,7 @@ function initApp() {
     currentLang = loginDropdown || getDefaultLanguageForRole(sessionUser.role);
     showToast(tr('welcomeToast', { name: sessionUser.name, role: sessionUser.role }), 'success');
     renderRoot();
+    refreshFromLiveBackend(false);
   });
 
   document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
@@ -2336,6 +2368,7 @@ function initApp() {
         : adminLoginLang || getDefaultLanguageForRole(sessionUser.role);
     showToast(tr('adminAuthToast'), 'success');
     renderRoot();
+    refreshFromLiveBackend(false);
   });
 
   document.getElementById('logout-btn').addEventListener('click', () => {
@@ -2414,6 +2447,19 @@ function initApp() {
 
   switchLoginTab('normal', true);
   renderRoot();
+  if (sessionUser) {
+    refreshFromLiveBackend(true);
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && sessionUser) {
+      refreshFromLiveBackend(true);
+    }
+  });
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && sessionUser) {
+      refreshFromLiveBackend(true);
+    }
+  }, 30000);
 }
 
 initApp();
