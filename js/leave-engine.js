@@ -4,6 +4,25 @@ function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+export function normalizeDateToYmd(val) {
+  if (!val) return '';
+  const s = String(val).trim();
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    return `${isoMatch[1]}-${isoMatch[2].padStart(2, '0')}-${isoMatch[3].padStart(2, '0')}`;
+  }
+  const slashMatch = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (slashMatch) {
+    const a = Number(slashMatch[1]);
+    const b = Number(slashMatch[2]);
+    const yyyy = slashMatch[3];
+    // Prefer DD/MM/YYYY unless second part > 12 (MM/DD/YYYY)
+    const [dd, mm] = b > 12 && a <= 12 ? [b, a] : [a, b];
+    return `${yyyy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+  }
+  return s.slice(0, 10);
+}
+
 export function parseTimeToMinutes(hhmm) {
   if (!hhmm || typeof hhmm !== 'string') return null;
   const parts = hhmm.trim().split(':');

@@ -18,6 +18,7 @@ import {
   calculatePeriodSalaryReport,
   resolveReportPeriodMonths,
   resolveAttendanceStatusCategory,
+  normalizeDateToYmd,
   isPointInPolygon,
   evaluateGeofenceAndAntiSpoof,
   generateSalaryCutCsv,
@@ -522,6 +523,10 @@ function runTests() {
   assert.ok(appJs.includes("category === 'PRESENT'"));
   assert.ok(appJs.includes('id="report-month-select"'));
   assert.ok(appJs.includes('getReportMonthOptions'));
+  assert.ok(appJs.includes('formatMatrixCodeBadge'));
+  assert.equal(normalizeDateToYmd('06/12/2026'), '2026-12-06');
+  assert.equal(normalizeDateToYmd('12/25/2026'), '2026-12-25');
+  assert.equal(normalizeDateToYmd('2026-12-06T09:30:00Z'), '2026-12-06');
 
   // 7. Static checks on PWA manifest, Service Worker, HTML, CSS & JS
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
@@ -532,7 +537,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v3'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v4'));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));

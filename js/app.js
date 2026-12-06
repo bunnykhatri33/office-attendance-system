@@ -18,6 +18,7 @@ import {
   formatPeriodLabel,
   resolveAttendanceStatusCategory,
   parseTimeToMinutes,
+  normalizeDateToYmd,
   parsePolygonPointsText,
   evaluateGeofenceAndAntiSpoof,
   generateSalaryCutCsv,
@@ -586,6 +587,13 @@ function formatCleanStatusBadge(cat) {
   return `<span class="badge badge-danger">${escapeHtml(tr('statusLeaveOff'))}</span>`;
 }
 
+function formatMatrixCodeBadge(cat) {
+  if (cat === 'PRESENT') return `<span class="code-pill code-p">P</span>`;
+  if (cat === 'EL') return `<span class="code-pill code-el">EL</span>`;
+  if (cat === 'SL') return `<span class="code-pill code-sl">SL</span>`;
+  return `<span class="code-pill code-l">L</span>`;
+}
+
 function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
   if (!allowShow) return '';
   const empLower = String(sessionUser.id).toLowerCase();
@@ -597,35 +605,53 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
     : allSubjects;
 
   const dayNumbers = Array.from({ length: daysInMonth }, (_, i) => i + 1);
-  const mobileEntries = [];
 
-  subjects.forEach((emp) => {
+  const subjectRows = subjects.map((emp) => {
     const empIdKey = String(emp.id).toLowerCase();
-    const empLeaves = appState.leaves.filter(
-      (l) => String(l.empId).toLowerCase() === empIdKey
-    );
+    const empLeaves = appState.leaves
+      .filter((l) => String(l.empId).toLowerCase() === empIdKey)
+      .map((l) => ({
+        ...l,
+        startDate: normalizeDateToYmd(l.startDate),
+        endDate: normalizeDateToYmd(l.endDate || l.startDate),
+      }));
     const empAttMap = new Map();
     appState.attendance.forEach((a) => {
-      if (String(a.empId).toLowerCase() === empIdKey && String(a.date || '').startsWith(activeMonthStr)) {
-        empAttMap.set(a.date, a);
+      if (String(a.empId).toLowerCase() === empIdKey) {
+        const ymd = normalizeDateToYmd(a.date);
+        if (ymd.startsWith(activeMonthStr)) {
+          empAttMap.set(ymd, { ...a, date: ymd });
+        }
       }
     });
     const shiftStartMins = parseTimeToMinutes(emp.shiftStart || '09:30');
 
-    dayNumbers.forEach((d) => {
+    let countP = 0;
+    let countL = 0;
+    let countEL = 0;
+    let countSL = 0;
+
+    const dayCells = dayNumbers.map((d) => {
       const dateStr = `${activeMonthStr}-${String(d).padStart(2, '0')}`;
       const rec = empAttMap.get(dateStr);
       const approvedLeave = empLeaves.find(
         (l) => l.status === 'APPROVED' && l.startDate <= dateStr && l.endDate >= dateStr
       );
-      if (!rec && !approvedLeave) return;
+      if (!rec && !approvedLeave) {
+        return { dateStr, empty: true };
+      }
       const category = rec
         ? resolveAttendanceStatusCategory(rec, empLeaves)
         : approvedLeave.type;
       const isHalf =
         rec?.durationUnits === 0.5 ||
         (approvedLeave && Number(approvedLeave.days) === 0.5);
-      const unitLabel = isHalf ? '0.5d' : '1.0d';
+      const unitWeight = isHalf ? 0.5 : 1;
+      if (category === 'PRESENT') countP += unitWeight;
+      else if (category === 'EL') countEL += unitWeight;
+      else if (category === 'SL') countSL += unitWeight;
+      else countL += unitWeight;
+
       const inTime = rec?.checkIn || '';
       const outTime = rec?.checkOut || '';
       const inMins = parseTimeToMinutes(inTime);
@@ -633,57 +659,54 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
         category === 'PRESENT' && inMins !== null && shiftStartMins !== null
           ? inMins - shiftStartMins
           : 0;
-      mobileEntries.push({
-        empName: emp.name,
-        empDisplayId: emp.displayId || emp.id,
-        shiftStart: emp.shiftStart || '09:30',
-        shiftEnd: emp.shiftEnd || '18:30',
+      return {
         dateStr,
+        empty: false,
         category,
-        unitLabel,
+        unitLabel: isHalf ? '0.5d' : '',
         inTime,
         outTime,
         lateMins,
         isLate: lateMins > 10,
-      });
+      };
     });
-  });
 
-  mobileEntries.sort((a, b) => b.dateStr.localeCompare(a.dateStr) || a.empName.localeCompare(b.empName));
+    return {
+      emp,
+      countP,
+      countL,
+      countEL,
+      countSL,
+      dayCells,
+    };
+  });
 
   return `
     <section class="card no-print">
       <div class="card-header">
         <div>
-          <h2 class="card-title">${escapeHtml(tr('attendanceStatusLogTitle'))}</h2>
-          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))}</p>
+          <h2 class="card-title">${escapeHtml(tr('attendanceStatusLogTitle'))} (${escapeHtml(activeMonthStr)})</h2>
+          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, L = Leave/Off, EL = Earn Leave, SL = Sick Leave</p>
         </div>
       </div>
 
-      <div class="att-log-mobile-cards">
+      <div class="att-log-mobile-cards" style="margin-bottom:12px">
         ${
-          mobileEntries.length
-            ? mobileEntries
+          subjectRows.length
+            ? subjectRows
                 .map(
-                  (item) => `
+                  (row) => `
               <div class="att-mobile-card">
                 <div class="att-mobile-card-top">
                   <div>
-                    <strong>${escapeHtml(item.empName)}</strong>
-                    <span class="mono" style="color:var(--text-muted);font-size:0.78rem">(${escapeHtml(item.empDisplayId)})</span>
+                    <strong>${escapeHtml(row.emp.name)}</strong>
+                    <span class="mono" style="color:var(--text-muted);font-size:0.78rem">(${escapeHtml(row.emp.displayId || row.emp.id)})</span>
                   </div>
-                  <span class="mono" style="font-size:0.8rem;font-weight:600">${escapeHtml(item.dateStr)}</span>
-                </div>
-                <div class="att-mobile-card-bottom">
-                  <div>${formatCleanStatusBadge(item.category)} <span class="matrix-unit">${item.unitLabel}</span></div>
-                  <div class="att-mobile-times">
-                    ${
-                      item.inTime || item.outTime
-                        ? item.isLate
-                          ? `<span class="late-text">${escapeHtml(item.inTime)} (+${item.lateMins}m ${escapeHtml(tr('lateLabel'))})</span> / ${escapeHtml(item.outTime || '-')}`
-                          : `<span>${escapeHtml(item.inTime || '-')} / ${escapeHtml(item.outTime || '-')}</span>`
-                        : `<span style="color:var(--text-muted)">${escapeHtml(item.shiftStart)}–${escapeHtml(item.shiftEnd)}</span>`
-                    }
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <span class="code-pill code-p">P: ${row.countP}</span>
+                    <span class="code-pill code-l">L: ${row.countL}</span>
+                    <span class="code-pill code-el">EL: ${row.countEL}</span>
+                    <span class="code-pill code-sl">SL: ${row.countSL}</span>
                   </div>
                 </div>
               </div>
@@ -695,74 +718,44 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       </div>
 
       <div class="att-log-desktop-matrix table-wrap">
-        ${
-          subjects.length > 0 && mobileEntries.length === 0
-            ? `<p style="color:var(--text-muted);margin:0 0 10px">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</p>`
-            : ''
-        }
         <table class="matrix-table">
           <thead>
             <tr>
               <th class="matrix-sticky-col">${escapeHtml(tr('colEmployee'))}</th>
               <th>Emp ID</th>
+              <th>P</th>
+              <th>L</th>
+              <th>EL</th>
+              <th>SL</th>
               ${dayNumbers.map((d) => `<th class="matrix-day-head">${String(d).padStart(2, '0')}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
             ${
-              subjects.length
-                ? subjects
-                    .map((emp) => {
-                      const empIdKey = String(emp.id).toLowerCase();
-                      const empLeaves = appState.leaves.filter(
-                        (l) => String(l.empId).toLowerCase() === empIdKey
-                      );
-                      const empAttMap = new Map();
-                      appState.attendance.forEach((a) => {
-                        if (String(a.empId).toLowerCase() === empIdKey && String(a.date || '').startsWith(activeMonthStr)) {
-                          empAttMap.set(a.date, a);
-                        }
-                      });
-                      const shiftStartMins = parseTimeToMinutes(emp.shiftStart || '09:30');
-
-                      return `
+              subjectRows.length
+                ? subjectRows
+                    .map(
+                      (row) => `
                       <tr>
-                        <td class="matrix-sticky-col"><strong>${escapeHtml(emp.name)}</strong></td>
-                        <td class="mono">${escapeHtml(emp.displayId || emp.id)}</td>
-                        ${dayNumbers
-                          .map((d) => {
-                            const dateStr = `${activeMonthStr}-${String(d).padStart(2, '0')}`;
-                            const rec = empAttMap.get(dateStr);
-                            const approvedLeave = empLeaves.find(
-                              (l) => l.status === 'APPROVED' && l.startDate <= dateStr && l.endDate >= dateStr
-                            );
-                            if (!rec && !approvedLeave) {
+                        <td class="matrix-sticky-col"><strong>${escapeHtml(row.emp.name)}</strong></td>
+                        <td class="mono">${escapeHtml(row.emp.displayId || row.emp.id)}</td>
+                        <td><span class="code-pill code-p">${row.countP}</span></td>
+                        <td><span class="code-pill code-l">${row.countL}</span></td>
+                        <td><span class="code-pill code-el">${row.countEL}</span></td>
+                        <td><span class="code-pill code-sl">${row.countSL}</span></td>
+                        ${row.dayCells
+                          .map((cell) => {
+                            if (cell.empty) {
                               return `<td class="matrix-cell matrix-empty">-</td>`;
                             }
-                            const category = rec
-                              ? resolveAttendanceStatusCategory(rec, empLeaves)
-                              : approvedLeave.type;
-                            const isHalf =
-                              rec?.durationUnits === 0.5 ||
-                              (approvedLeave && Number(approvedLeave.days) === 0.5);
-                            const unitLabel = isHalf ? '0.5d' : '1.0d';
-                            const inTime = rec?.checkIn || '';
-                            const outTime = rec?.checkOut || '';
-                            const inMins = parseTimeToMinutes(inTime);
-                            const lateMins =
-                              category === 'PRESENT' && inMins !== null && shiftStartMins !== null
-                                ? inMins - shiftStartMins
-                                : 0;
-                            const isLate = lateMins > 10;
-
                             return `
                               <td class="matrix-cell">
-                                <div>${formatCleanStatusBadge(category)} <span class="matrix-unit">${unitLabel}</span></div>
+                                <div>${formatMatrixCodeBadge(cell.category)} ${cell.unitLabel ? `<span class="matrix-unit">${cell.unitLabel}</span>` : ''}</div>
                                 ${
-                                  inTime || outTime
-                                    ? isLate
-                                      ? `<div class="matrix-time late-text">${escapeHtml(inTime)} (+${lateMins}m ${escapeHtml(tr('lateLabel'))}) / ${escapeHtml(outTime || '-')}</div>`
-                                      : `<div class="matrix-time">${escapeHtml(inTime || '-')} / ${escapeHtml(outTime || '-')}</div>`
+                                  cell.inTime || cell.outTime
+                                    ? cell.isLate
+                                      ? `<div class="matrix-time late-text">${escapeHtml(cell.inTime)} (+${cell.lateMins}m) / ${escapeHtml(cell.outTime || '-')}</div>`
+                                      : `<div class="matrix-time">${escapeHtml(cell.inTime || '-')} / ${escapeHtml(cell.outTime || '-')}</div>`
                                     : ''
                                 }
                               </td>
@@ -770,10 +763,10 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                           })
                           .join('')}
                       </tr>
-                    `;
-                    })
+                    `
+                    )
                     .join('')
-                : `<tr><td colspan="${daysInMonth + 2}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
+                : `<tr><td colspan="${daysInMonth + 6}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
             }
           </tbody>
         </table>
@@ -1268,11 +1261,11 @@ function getReportMonthOptions() {
     set.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
   }
   (appState.attendance || []).forEach((a) => {
-    const ym = String(a.date || '').slice(0, 7);
+    const ym = normalizeDateToYmd(a.date).slice(0, 7);
     if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
   });
   (appState.leaves || []).forEach((l) => {
-    const ym = String(l.startDate || '').slice(0, 7);
+    const ym = normalizeDateToYmd(l.startDate).slice(0, 7);
     if (/^\d{4}-\d{2}$/.test(ym)) set.add(ym);
   });
   return [...set].sort((a, b) => b.localeCompare(a));
