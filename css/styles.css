@@ -1015,6 +1015,49 @@ th {
   background: #e2e8f0;
 }
 
+.att-log-mobile-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.att-mobile-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.att-mobile-card-top,
+.att-mobile-card-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.att-mobile-times {
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.att-log-desktop-matrix {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  .att-log-mobile-cards {
+    display: none;
+  }
+  .att-log-desktop-matrix {
+    display: block;
+  }
+}
+
 /* Desktop / PC / Laptop Layout (>= 1024px) */
 @media (min-width: 1024px) {
   .dashboard-container {

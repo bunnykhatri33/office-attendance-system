@@ -424,6 +424,9 @@ function renderAttendancePunchSection() {
     statusBadgeHtml = `<span class="badge badge-danger">${escapeHtml(tr('markedLeaveOffToday'))}</span>`;
   }
 
+  const showSimulator =
+    sessionUser.role === ROLES.OWNER || sessionUser.role === ROLES.SUPER_ADMIN;
+
   return `
     <section class="card no-print">
       <div class="card-header">
@@ -445,6 +448,9 @@ function renderAttendancePunchSection() {
         <button id="btn-live-checkout" type="button" class="btn btn-secondary">${escapeHtml(tr('checkOutLiveBtn'))}</button>
       </div>
 
+      ${
+        showSimulator
+          ? `
       <div class="sim-box">
         <div class="sim-box-header">${escapeHtml(tr('gpsTesterHeader'))}</div>
         <div class="form-grid">
@@ -464,6 +470,9 @@ function renderAttendancePunchSection() {
           </div>
         </div>
       </div>
+      `
+          : ''
+      }
     </section>
   `;
 }
@@ -588,6 +597,59 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
     : allSubjects;
 
   const dayNumbers = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+  const mobileEntries = [];
+
+  subjects.forEach((emp) => {
+    const empIdKey = String(emp.id).toLowerCase();
+    const empLeaves = appState.leaves.filter(
+      (l) => String(l.empId).toLowerCase() === empIdKey
+    );
+    const empAttMap = new Map();
+    appState.attendance.forEach((a) => {
+      if (String(a.empId).toLowerCase() === empIdKey && String(a.date || '').startsWith(activeMonthStr)) {
+        empAttMap.set(a.date, a);
+      }
+    });
+    const shiftStartMins = parseTimeToMinutes(emp.shiftStart || '09:30');
+
+    dayNumbers.forEach((d) => {
+      const dateStr = `${activeMonthStr}-${String(d).padStart(2, '0')}`;
+      const rec = empAttMap.get(dateStr);
+      const approvedLeave = empLeaves.find(
+        (l) => l.status === 'APPROVED' && l.startDate <= dateStr && l.endDate >= dateStr
+      );
+      if (!rec && !approvedLeave) return;
+      const category = rec
+        ? resolveAttendanceStatusCategory(rec, empLeaves)
+        : approvedLeave.type;
+      const isHalf =
+        rec?.durationUnits === 0.5 ||
+        (approvedLeave && Number(approvedLeave.days) === 0.5);
+      const unitLabel = isHalf ? '0.5d' : '1.0d';
+      const inTime = rec?.checkIn || '';
+      const outTime = rec?.checkOut || '';
+      const inMins = parseTimeToMinutes(inTime);
+      const lateMins =
+        category === 'PRESENT' && inMins !== null && shiftStartMins !== null
+          ? inMins - shiftStartMins
+          : 0;
+      mobileEntries.push({
+        empName: emp.name,
+        empDisplayId: emp.displayId || emp.id,
+        shiftStart: emp.shiftStart || '09:30',
+        shiftEnd: emp.shiftEnd || '18:30',
+        dateStr,
+        category,
+        unitLabel,
+        inTime,
+        outTime,
+        lateMins,
+        isLate: lateMins > 10,
+      });
+    });
+  });
+
+  mobileEntries.sort((a, b) => b.dateStr.localeCompare(a.dateStr) || a.empName.localeCompare(b.empName));
 
   return `
     <section class="card no-print">
@@ -597,7 +659,42 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
           <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))}</p>
         </div>
       </div>
-      <div class="table-wrap">
+
+      <div class="att-log-mobile-cards">
+        ${
+          mobileEntries.length
+            ? mobileEntries
+                .map(
+                  (item) => `
+              <div class="att-mobile-card">
+                <div class="att-mobile-card-top">
+                  <div>
+                    <strong>${escapeHtml(item.empName)}</strong>
+                    <span class="mono" style="color:var(--text-muted);font-size:0.78rem">(${escapeHtml(item.empDisplayId)})</span>
+                  </div>
+                  <span class="mono" style="font-size:0.8rem;font-weight:600">${escapeHtml(item.dateStr)}</span>
+                </div>
+                <div class="att-mobile-card-bottom">
+                  <div>${formatCleanStatusBadge(item.category)} <span class="matrix-unit">${item.unitLabel}</span></div>
+                  <div class="att-mobile-times">
+                    ${
+                      item.inTime || item.outTime
+                        ? item.isLate
+                          ? `<span class="late-text">${escapeHtml(item.inTime)} (+${item.lateMins}m ${escapeHtml(tr('lateLabel'))})</span> / ${escapeHtml(item.outTime || '-')}`
+                          : `<span>${escapeHtml(item.inTime || '-')} / ${escapeHtml(item.outTime || '-')}</span>`
+                        : `<span style="color:var(--text-muted)">${escapeHtml(item.shiftStart)}–${escapeHtml(item.shiftEnd)}</span>`
+                    }
+                  </div>
+                </div>
+              </div>
+            `
+                )
+                .join('')
+            : `<p style="color:var(--text-muted);margin:0">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</p>`
+        }
+      </div>
+
+      <div class="att-log-desktop-matrix table-wrap">
         <table class="matrix-table">
           <thead>
             <tr>
@@ -617,7 +714,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                       );
                       const empAttMap = new Map();
                       appState.attendance.forEach((a) => {
-                        if (String(a.empId).toLowerCase() === empIdKey && a.date.startsWith(activeMonthStr)) {
+                        if (String(a.empId).toLowerCase() === empIdKey && String(a.date || '').startsWith(activeMonthStr)) {
                           empAttMap.set(a.date, a);
                         }
                       });
@@ -648,7 +745,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                             const outTime = rec?.checkOut || '';
                             const inMins = parseTimeToMinutes(inTime);
                             const lateMins =
-                              category === 'Present' && inMins !== null && shiftStartMins !== null
+                              category === 'PRESENT' && inMins !== null && shiftStartMins !== null
                                 ? inMins - shiftStartMins
                                 : 0;
                             const isLate = lateMins > 10;

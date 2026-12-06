@@ -515,6 +515,12 @@ function runTests() {
   assert.equal(syncedState.geofence.allowedRadiusMeters, 75);
   assert.equal(syncedState.attendance.length, 1);
 
+  // 6k. Simulator restricted to Owner/Super Admin, Mobile Attendance Cards, and SW v2
+  assert.ok(appJs.includes('sessionUser.role === ROLES.OWNER || sessionUser.role === ROLES.SUPER_ADMIN'));
+  assert.ok(appJs.includes('att-log-mobile-cards'));
+  assert.ok(appJs.includes('att-log-desktop-matrix'));
+  assert.ok(appJs.includes("category === 'PRESENT'"));
+
   // 7. Static checks on PWA manifest, Service Worker, HTML, CSS & JS
   const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8'));
   assert.equal(manifest.display, 'standalone');
@@ -524,6 +530,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v2'));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));
