@@ -1,4 +1,4 @@
-const CACHE_NAME = 'derma-attendance-pwa-v4';
+const CACHE_NAME = 'derma-attendance-pwa-v5';
 
 const APP_SHELL_ASSETS = [
   './',

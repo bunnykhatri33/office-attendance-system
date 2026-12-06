@@ -681,6 +681,12 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
     };
   });
 
+  const weekdayShort = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  const dayHeaders = dayNumbers.map((d) => {
+    const dow = new Date(year, monthIndex, d).getDay();
+    return { d, dowLabel: weekdayShort[dow], isSun: dow === 0 };
+  });
+
   return `
     <section class="card no-print">
       <div class="card-header">
@@ -690,44 +696,21 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
         </div>
       </div>
 
-      <div class="att-log-mobile-cards" style="margin-bottom:12px">
-        ${
-          subjectRows.length
-            ? subjectRows
-                .map(
-                  (row) => `
-              <div class="att-mobile-card">
-                <div class="att-mobile-card-top">
-                  <div>
-                    <strong>${escapeHtml(row.emp.name)}</strong>
-                    <span class="mono" style="color:var(--text-muted);font-size:0.78rem">(${escapeHtml(row.emp.displayId || row.emp.id)})</span>
-                  </div>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap">
-                    <span class="code-pill code-p">P: ${row.countP}</span>
-                    <span class="code-pill code-l">L: ${row.countL}</span>
-                    <span class="code-pill code-el">EL: ${row.countEL}</span>
-                    <span class="code-pill code-sl">SL: ${row.countSL}</span>
-                  </div>
-                </div>
-              </div>
-            `
-                )
-                .join('')
-            : `<p style="color:var(--text-muted);margin:0">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</p>`
-        }
-      </div>
-
       <div class="att-log-desktop-matrix table-wrap">
         <table class="matrix-table">
           <thead>
             <tr>
               <th class="matrix-sticky-col">${escapeHtml(tr('colEmployee'))}</th>
-              <th>Emp ID</th>
+              ${dayHeaders
+                .map(
+                  (h) =>
+                    `<th class="matrix-day-head ${h.isSun ? 'matrix-sun' : ''}"><div>${h.d}</div><div class="matrix-dow">${h.dowLabel}</div></th>`
+                )
+                .join('')}
               <th>P</th>
               <th>L</th>
               <th>EL</th>
               <th>SL</th>
-              ${dayNumbers.map((d) => `<th class="matrix-day-head">${String(d).padStart(2, '0')}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
@@ -737,19 +720,18 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                     .map(
                       (row) => `
                       <tr>
-                        <td class="matrix-sticky-col"><strong>${escapeHtml(row.emp.name)}</strong></td>
-                        <td class="mono">${escapeHtml(row.emp.displayId || row.emp.id)}</td>
-                        <td><span class="code-pill code-p">${row.countP}</span></td>
-                        <td><span class="code-pill code-l">${row.countL}</span></td>
-                        <td><span class="code-pill code-el">${row.countEL}</span></td>
-                        <td><span class="code-pill code-sl">${row.countSL}</span></td>
+                        <td class="matrix-sticky-col">
+                          <strong>${escapeHtml(row.emp.name)}</strong>
+                          <div class="mono" style="font-size:0.7rem;color:var(--text-muted)">${escapeHtml(row.emp.displayId || row.emp.id)}</div>
+                        </td>
                         ${row.dayCells
-                          .map((cell) => {
+                          .map((cell, idx) => {
+                            const isSun = dayHeaders[idx]?.isSun;
                             if (cell.empty) {
-                              return `<td class="matrix-cell matrix-empty">-</td>`;
+                              return `<td class="matrix-cell matrix-empty ${isSun ? 'matrix-sun' : ''}">-</td>`;
                             }
                             return `
-                              <td class="matrix-cell">
+                              <td class="matrix-cell ${isSun ? 'matrix-sun' : ''}">
                                 <div>${formatMatrixCodeBadge(cell.category)} ${cell.unitLabel ? `<span class="matrix-unit">${cell.unitLabel}</span>` : ''}</div>
                                 ${
                                   cell.inTime || cell.outTime
@@ -762,11 +744,15 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                             `;
                           })
                           .join('')}
+                        <td><span class="code-pill code-p">${row.countP}</span></td>
+                        <td><span class="code-pill code-l">${row.countL}</span></td>
+                        <td><span class="code-pill code-el">${row.countEL}</span></td>
+                        <td><span class="code-pill code-sl">${row.countSL}</span></td>
                       </tr>
                     `
                     )
                     .join('')
-                : `<tr><td colspan="${daysInMonth + 6}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
+                : `<tr><td colspan="${daysInMonth + 5}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
             }
           </tbody>
         </table>

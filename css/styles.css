@@ -957,12 +957,23 @@ th {
 
 .matrix-day-head {
   text-align: center;
-  min-width: 96px;
+  min-width: 56px;
+}
+
+.matrix-dow {
+  font-size: 0.65rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.matrix-sun {
+  background: #fef2f2;
 }
 
 .matrix-cell {
-  vertical-align: top;
-  min-width: 96px;
+  vertical-align: middle;
+  text-align: center;
+  min-width: 56px;
 }
 
 .matrix-empty {
