@@ -1642,8 +1642,8 @@ th {
 }
 
 @page salary-slip {
-  size: A4 portrait;
-  margin: 10mm;
+  size: auto;
+  margin: 6mm;
 }
 
 @media print {
@@ -1669,6 +1669,10 @@ th {
   .printable-report-card > .card-header {
     display: none !important;
   }
+  body.printing-salary-slip {
+    height: auto !important;
+    overflow: visible !important;
+  }
   body.printing-salary-slip .app-shell,
   body.printing-salary-slip .login-shell,
   body.printing-salary-slip .modal-backdrop:not(#salary-slip-modal) {
@@ -1684,6 +1688,8 @@ th {
     width: 100% !important;
     height: auto !important;
     overflow: visible !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
   }
   body.printing-salary-slip .salary-slip-modal-card {
     box-shadow: none !important;
@@ -1693,11 +1699,21 @@ th {
     max-height: none !important;
     padding: 0 !important;
     margin: 0 !important;
-  }
-  body.printing-salary-slip .salary-slip-sheet {
-    border: 1.5px solid #132a4a !important;
+    overflow: visible !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
+  }
+  body.printing-salary-slip .salary-slip-sheet {
+    --slip-media-zoom: 1;
+    border: 1.5px solid #132a4a !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    zoom: calc(var(--slip-auto-zoom, 1) * var(--slip-media-zoom, 1));
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
   }
   body.printing-salary-slip .slip-screen-edit {
     display: none !important;
@@ -1706,15 +1722,55 @@ th {
     display: inline !important;
   }
   body.printing-salary-slip .slip-corp-header {
-    padding: 12px 16px !important;
+    grid-template-columns: 58px 1fr !important;
+    gap: 10px !important;
+    padding: 9px 14px !important;
+  }
+  body.printing-salary-slip .slip-corp-logo {
+    width: 52px !important;
+    height: 52px !important;
+  }
+  body.printing-salary-slip .slip-corp-logo svg {
+    width: 42px !important;
+    height: 42px !important;
+  }
+  body.printing-salary-slip .slip-corp-brand {
+    padding-right: 24px !important;
+  }
+  body.printing-salary-slip .slip-company-name {
+    font-size: 1.12rem !important;
+  }
+  body.printing-salary-slip .slip-company-unit {
+    font-size: 0.78rem !important;
+  }
+  body.printing-salary-slip .slip-company-address {
+    font-size: 0.7rem !important;
+  }
+  body.printing-salary-slip .slip-title-banner {
+    padding: 5px 10px !important;
+    font-size: 0.88rem !important;
+  }
+  body.printing-salary-slip .slip-details-table {
+    font-size: 0.77rem !important;
+  }
+  body.printing-salary-slip .slip-table {
+    font-size: 0.78rem !important;
   }
   body.printing-salary-slip .slip-details-table td,
   body.printing-salary-slip .slip-table th,
   body.printing-salary-slip .slip-table td {
-    padding: 6px 9px !important;
+    padding: 5px 8px !important;
+  }
+  body.printing-salary-slip .slip-net-row td {
+    font-size: 0.86rem !important;
+  }
+  body.printing-salary-slip .slip-footer-note {
+    padding: 8px 10px 2px !important;
+    font-size: 0.72rem !important;
   }
   body.printing-salary-slip .slip-signatures {
-    padding: 42px 24px 16px !important;
+    padding: 24px 20px 10px !important;
+    font-size: 0.76rem !important;
   }
   .printable-report-card .card-body.is-collapsed {
     display: block !important;
@@ -1784,5 +1840,26 @@ th {
   .printable-report-card tr {
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+}
+
+@media print and (max-height: 220mm) {
+  body.printing-salary-slip .salary-slip-sheet {
+    --slip-media-zoom: 0.88;
+  }
+}
+
+@media print and (max-width: 168mm) {
+  body.printing-salary-slip .salary-slip-sheet {
+    --slip-media-zoom: 0.82;
+  }
+}
+
+@media print and (max-height: 168mm) {
+  body.printing-salary-slip .salary-slip-sheet {
+    --slip-media-zoom: 0.74;
+  }
+  body.printing-salary-slip .slip-signatures {
+    padding: 16px 16px 8px !important;
   }
 }

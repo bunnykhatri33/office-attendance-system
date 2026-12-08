@@ -3,12 +3,12 @@ import {
   NORMAL_LOGIN_ROLES,
   ATTENDANCE_TRACKED_ROLES,
   VISIBILITY_CONTROL_META,
-} from './config.js';
+} from './config.js?v=16';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js';
+} from './i18n.js?v=16';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -40,7 +40,7 @@ import {
   formatSlipPayPeriod,
   formatShplEmpId,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js';
+} from './leave-engine.js?v=16';
 import {
   loadState,
   saveState,
@@ -73,7 +73,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js';
+} from './storage.js?v=16';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -3033,6 +3033,7 @@ function bindSharedManagementEvents() {
   });
 
   document.getElementById('btn-print-report')?.addEventListener('click', () => {
+    document.body.classList.remove('printing-salary-slip');
     window.print();
   });
 
@@ -3662,16 +3663,39 @@ function initApp() {
   document.getElementById('install-modal-close-btn')?.addEventListener('click', () => {
     document.getElementById('install-modal')?.classList.add('hidden');
   });
-  document.getElementById('salary-slip-close-btn')?.addEventListener('click', () => {
+  const prepareSalarySlipPrintFit = () => {
+    const slipModal = document.getElementById('salary-slip-modal');
+    const slipSheet = document.getElementById('salary-slip-body');
+    if (!slipModal || slipModal.classList.contains('hidden') || !slipSheet) return false;
+    document.body.classList.add('printing-salary-slip');
+    slipSheet.style.removeProperty('--slip-auto-zoom');
+    const h = slipSheet.scrollHeight || 0;
+    const w = slipSheet.scrollWidth || 0;
+    const heightScale = h > 560 ? 560 / h : 1;
+    const widthScale = w > 780 ? 780 / w : 1;
+    const autoScale = Math.max(0.72, Math.min(1, heightScale, widthScale));
+    slipSheet.style.setProperty('--slip-auto-zoom', autoScale.toFixed(3));
+    return true;
+  };
+
+  const cleanupSalarySlipPrint = () => {
     document.body.classList.remove('printing-salary-slip');
+    const slipSheet = document.getElementById('salary-slip-body');
+    if (slipSheet) slipSheet.style.removeProperty('--slip-auto-zoom');
+  };
+
+  window.addEventListener('beforeprint', () => {
+    prepareSalarySlipPrintFit();
+  });
+  window.addEventListener('afterprint', cleanupSalarySlipPrint);
+
+  document.getElementById('salary-slip-close-btn')?.addEventListener('click', () => {
+    cleanupSalarySlipPrint();
     document.getElementById('salary-slip-modal')?.classList.add('hidden');
   });
   document.getElementById('btn-print-salary-slip')?.addEventListener('click', () => {
-    document.body.classList.add('printing-salary-slip');
-    const cleanup = () => document.body.classList.remove('printing-salary-slip');
-    window.addEventListener('afterprint', cleanup, { once: true });
+    prepareSalarySlipPrintFit();
     window.print();
-    setTimeout(cleanup, 1500);
   });
 
   document.getElementById('app-change-pw-btn')?.addEventListener('click', () => {

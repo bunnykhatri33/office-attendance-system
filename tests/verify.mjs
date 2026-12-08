@@ -626,7 +626,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v15'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v16'));
   assert.ok(swJs.includes('isBypassRequest'));
   assert.ok(swJs.includes("req.mode === 'navigate'"));
 
@@ -954,7 +954,9 @@ function runTests() {
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));
-  assert.ok(css.includes('@page salary-slip') && css.includes('size: A4 portrait'));
+  assert.ok(css.includes('@page salary-slip') && css.includes('size: auto'));
+  assert.ok(css.includes('--slip-auto-zoom') && css.includes('--slip-media-zoom'));
+  assert.ok(css.includes('page-break-inside: avoid !important') && css.includes('break-inside: avoid !important'));
   assert.ok(css.includes('overflow: visible !important'));
   assert.ok(css.includes('width: 100% !important'));
   assert.ok(css.includes('@media (max-width: 767px)'));
@@ -1031,6 +1033,11 @@ function runTests() {
   ]) {
     assert.ok(appJs.includes(requiredSlipText), `Missing salary slip template text/id in app.js: ${requiredSlipText}`);
   }
+  assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
+  assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
+  assert.ok(appJs.includes("./leave-engine.js?v=16"));
+  const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8'));
+  assert.ok(Array.isArray(vercelCfg.headers) && vercelCfg.headers.length >= 4);
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal((html.match(/class="login-tab\b/g) || []).length, 2);

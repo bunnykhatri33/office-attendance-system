@@ -1,4 +1,4 @@
-import { LEAVE_POLICY, DEFAULT_SHIFT } from './config.js';
+import { LEAVE_POLICY, DEFAULT_SHIFT } from './config.js?v=16';
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
