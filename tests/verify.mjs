@@ -44,6 +44,7 @@ import {
   resetDemoState,
   resetAllDataState,
   applyLiveDashboardSnapshot,
+  syncSessionWithState,
   updateVisibilityToggle,
   updateVisibilityLock,
   applyLeave,
@@ -616,7 +617,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v12'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v13'));
   assert.ok(swJs.includes('isBypassRequest'));
   assert.ok(swJs.includes("req.mode === 'navigate'"));
 
@@ -859,6 +860,39 @@ function runTests() {
   assert.ok(pushAllSh.includes('clasp deploy -i "$DEPLOYMENT_ID"'));
   assert.ok(pushAllSh.includes('clasp show-authorized-user'));
   assert.ok(pushAllSh.includes('resolve_deployment_id'));
+
+  // 10. User List Sync, Session AuthToken Preservation & Local/Backend Merge
+  let syncTestState = buildDemoSeedState();
+  // Simulate a phone session that only cached the logged-in Manager locally (with an authToken)
+  syncTestState.employees = syncTestState.employees.filter((e) => e.id === 'mgr301');
+  const loggedInMgrSession = {
+    ...syncTestState.employees[0],
+    authToken: 'TOKEN_MGR_12345',
+  };
+  const preservedMgr = syncSessionWithState(loggedInMgrSession, syncTestState);
+  assert.equal(preservedMgr.authToken, 'TOKEN_MGR_12345');
+  assert.equal(preservedMgr.passwordHash, undefined);
+
+  // Now live backend snapshot arrives with all Google Sheet users (mixed case, trailing spaces, blank row)
+  const fullSynced = applyLiveDashboardSnapshot(syncTestState, {
+    ok: true,
+    employees: [
+      { id: '', displayId: '', name: '' },
+      { id: 'EMP101', displayId: 'EMP101', name: 'Rahul Verma', role: 'Staff ', department: ' Clinic ' },
+      { id: 'crd201', displayId: 'CRD201', name: 'Neha Kapoor', role: 'Coordinator' },
+      { id: 'mgr301', displayId: 'MGR301', name: 'Vikram Singh', role: 'Manager' },
+      { id: 'own501', displayId: 'OWN501', name: 'Dr. Sampoorna', role: 'Owner' },
+    ],
+  });
+  assert.equal(fullSynced.employees.length, 4);
+  assert.equal(fullSynced.employees[0].id, 'emp101');
+  assert.equal(fullSynced.employees[0].role, 'Staff');
+  assert.equal(fullSynced.employees[0].department, 'Clinic');
+  assert.ok(fullSynced.employees.find((e) => e.id === 'mgr301').passwordHash);
+  const preservedAfterSync = syncSessionWithState(preservedMgr, fullSynced);
+  assert.equal(preservedAfterSync.authToken, 'TOKEN_MGR_12345');
+  assert.ok(appJs.includes('syncSessionWithState') && appJs.includes('btn-sync-users'));
+  assert.ok(codeGs.includes('hasAnyValue') && codeGs.includes("var actorRole = String(actor.role || '').trim();"));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));

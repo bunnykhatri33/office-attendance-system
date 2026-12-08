@@ -385,14 +385,18 @@ function sheetToObjects_(sheetName) {
   if (!sheet) return [];
   var values = sheet.getDataRange().getValues();
   if (values.length < 2) return [];
-  var headers = values[0];
+  var headers = values[0].map(function(h) { return String(h || '').trim(); });
   var rows = [];
   for (var i = 1; i < values.length; i++) {
     var obj = {};
+    var hasAnyValue = false;
     for (var c = 0; c < headers.length; c++) {
-      obj[headers[c]] = formatCellByHeader_(headers[c], values[i][c]);
+      if (!headers[c]) continue;
+      var cellVal = formatCellByHeader_(headers[c], values[i][c]);
+      if (cellVal !== '' && cellVal !== null && cellVal !== undefined) hasAnyValue = true;
+      obj[headers[c]] = cellVal;
     }
-    rows.push(obj);
+    if (hasAnyValue) rows.push(obj);
   }
   return rows;
 }
@@ -427,17 +431,19 @@ function resolveActor_(actorId) {
 }
 
 function sanitizeUser_(u) {
+  var rawId = String(u.id || u.displayId || '').trim();
+  var normId = rawId.toLowerCase();
   return {
-    id: u.id,
-    displayId: u.displayId || u.id,
-    name: u.name,
-    role: u.role,
-    department: u.department,
+    id: normId,
+    displayId: String(u.displayId || rawId).trim(),
+    name: String(u.name || '').trim(),
+    role: String(u.role || 'Staff').trim(),
+    department: String(u.department || 'General').trim(),
     monthlySalary: Number(u.monthlySalary || 0),
-    shiftStart: String(u.shiftStart || '09:30'),
-    shiftEnd: String(u.shiftEnd || '18:30'),
-    weekOffDay: String(u.weekOffDay || 'None'),
-    joinDate: String(u.joinDate || '')
+    shiftStart: String(u.shiftStart || '09:30').trim() || '09:30',
+    shiftEnd: String(u.shiftEnd || '18:30').trim() || '18:30',
+    weekOffDay: String(u.weekOffDay || 'None').trim() || 'None',
+    joinDate: String(u.joinDate || '').trim()
   };
 }
 
@@ -1629,13 +1635,16 @@ function handleGetDashboardData_(body) {
   var actor = resolveActor_(body.actorId);
   if (!actor) return { ok: false, error: 'Unauthorized.' };
   var vis = getVisibilityAndLocks_();
-  var showSalaryCols = hasRolePermission_(actor.role, 'showSalaryColumns');
+  var actorRole = String(actor.role || '').trim();
+  var showSalaryCols = hasRolePermission_(actorRole, 'showSalaryColumns');
   var actorIdLower = String(actor.id || '').trim().toLowerCase();
-  var isStaff = actor.role === 'Staff';
+  var isStaff = actorRole === 'Staff';
 
   var employees = sheetToObjects_('Users')
     .filter(function(u) {
-      return !isStaff || String(u.id || '').trim().toLowerCase() === actorIdLower;
+      var uid = String(u.id || u.displayId || '').trim().toLowerCase();
+      if (!uid) return false;
+      return !isStaff || uid === actorIdLower;
     })
     .map(function(u) {
       var safe = sanitizeUser_(u);

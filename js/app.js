@@ -65,12 +65,22 @@ import {
   resolveEffectiveMode,
   callAppsScript,
   applyLiveDashboardSnapshot,
+  syncSessionWithState,
 } from './storage.js';
 
 let isLiveSyncInFlight = false;
+let hasShownAuthWarn = false;
 
 async function refreshFromLiveBackend(silent = true) {
-  if (!sessionUser || resolveEffectiveMode(appState) !== 'live' || isLiveSyncInFlight) return;
+  if (!sessionUser || resolveEffectiveMode(appState) !== 'live') return;
+  if (!sessionUser.authToken) {
+    if (!hasShownAuthWarn) {
+      hasShownAuthWarn = true;
+      showToast('Session token missing. Please logout and login again to sync all sheet users.', 'error');
+    }
+    return;
+  }
+  if (isLiveSyncInFlight) return;
   isLiveSyncInFlight = true;
   try {
     const res = await callAppsScript(appState.appsScriptUrl, 'getDashboardData', {
@@ -78,10 +88,23 @@ async function refreshFromLiveBackend(silent = true) {
       authToken: sessionUser.authToken || '',
     });
     if (res && res.ok) {
+      hasShownAuthWarn = false;
       appState = applyLiveDashboardSnapshot(appState, res);
       if (!silent || (!editingUserId && !editingSalaryUserId)) {
         renderRoot();
       }
+      if (!silent) {
+        showToast(`Synced ${appState.employees.length} users from Google Sheet.`, 'success');
+      }
+    } else if (res && !res.fallbackToDemo) {
+      if (res.error === 'Unauthorized.' && !hasShownAuthWarn) {
+        hasShownAuthWarn = true;
+        showToast('Session expired or unauthorized. Please logout and login again to sync sheet users.', 'error');
+      } else if (!silent) {
+        showToast(res.error || 'Failed to sync from Google Sheet.', 'error');
+      }
+    } else if (!silent) {
+      showToast(res?.error || 'Network error reaching Google Apps Script.', 'error');
     }
   } finally {
     isLiveSyncInFlight = false;
@@ -599,23 +622,15 @@ function renderRoot() {
   const normalDemoBox = document.getElementById('normal-demo-box');
   if (normalDemoBox) normalDemoBox.classList.toggle('hidden', appState.mode !== 'demo');
 
-  // Verify session user still exists
+  // Verify session user still exists while preserving authToken
   if (sessionUser) {
-    if (sessionUser.role === ROLES.SUPER_ADMIN) {
-      if (String(sessionUser.id).toLowerCase() !== String(appState.superAdminAuth?.id).toLowerCase()) {
-        sessionUser = null;
-        saveSession(null);
-      }
+    const syncedSession = syncSessionWithState(sessionUser, appState);
+    if (!syncedSession) {
+      sessionUser = null;
+      saveSession(null);
     } else {
-      const liveEmp = appState.employees.find(
-        (e) => String(e.id).toLowerCase() === String(sessionUser.id).toLowerCase()
-      );
-      if (!liveEmp) {
-        sessionUser = null;
-        saveSession(null);
-      } else {
-        sessionUser = { ...liveEmp, passwordHash: undefined, salt: undefined };
-      }
+      sessionUser = syncedSession;
+      saveSession(sessionUser);
     }
   }
 
@@ -2351,10 +2366,15 @@ function renderUserManagementSection(allowManage) {
     <section class="card no-print ${navCls}" data-nav-group="queue" data-section-id="${secId}">
       <div class="card-header">
         <div>
-          <h2 class="card-title">${escapeHtml(tr('userMgmtTitle'))}</h2>
+          <h2 class="card-title">${escapeHtml(tr('userMgmtTitle'))} <span class="badge badge-role">${appState.employees.length}</span></h2>
           <p class="card-subtitle">${escapeHtml(tr('userMgmtSub'))}</p>
         </div>
         <div class="card-header-actions">
+          ${
+            resolveEffectiveMode(appState) === 'live'
+              ? `<button id="btn-sync-users" type="button" class="btn btn-outline btn-sm no-print">Sync Sheet</button>`
+              : ''
+          }
           ${renderCollapseToggleBtn(secId)}
         </div>
       </div>
@@ -2898,6 +2918,10 @@ function bindSharedManagementEvents() {
     });
   });
 
+  document.getElementById('btn-sync-users')?.addEventListener('click', () => {
+    refreshFromLiveBackend(false);
+  });
+
   document.getElementById('user-mgmt-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const isEditing = Boolean(editingUserId);
@@ -2913,6 +2937,7 @@ function bindSharedManagementEvents() {
       password: document.getElementById('new-emp-password').value,
     };
 
+    let syncedOnLive = false;
     if (resolveEffectiveMode(appState) === 'live') {
       const liveAction = isEditing ? 'editUser' : 'addUser';
       const livePayload = isEditing
@@ -2922,6 +2947,10 @@ function bindSharedManagementEvents() {
       if (!liveRes.ok && !liveRes.fallbackToDemo) {
         showToast(liveRes.error || 'Failed to save user on live backend.', 'error');
         return;
+      }
+      if (liveRes.ok) {
+        syncedOnLive = true;
+        if (liveRes.employee) upsertLiveUserToLocalCache(liveRes.employee);
       }
     }
 
@@ -2938,6 +2967,9 @@ function bindSharedManagementEvents() {
     editingUserId = null;
     showToast(tr(msgKey, { name: res.employee.name, id: res.employee.displayId || res.employee.id }), 'success');
     renderRoot();
+    if (syncedOnLive) {
+      refreshFromLiveBackend(true);
+    }
   });
 
   document.getElementById('cancel-edit-user-btn')?.addEventListener('click', () => {
@@ -3337,13 +3369,14 @@ function initApp() {
     }
 
     errEl.classList.add('hidden');
+    hasShownAuthWarn = false;
     sessionUser = res.user;
     saveSession(sessionUser);
     const loginDropdown = document.getElementById('login-lang-select').value;
     currentLang = loginDropdown || getDefaultLanguageForRole(sessionUser.role);
     showToast(tr('welcomeToast', { name: sessionUser.name, role: sessionUser.role }), 'success');
     renderRoot();
-    refreshFromLiveBackend(false);
+    await refreshFromLiveBackend(true);
   });
 
   document.getElementById('admin-login-form').addEventListener('submit', async (e) => {
@@ -3379,6 +3412,7 @@ function initApp() {
     }
 
     errEl.classList.add('hidden');
+    hasShownAuthWarn = false;
     sessionUser = res.user;
     activeTab = sessionUser.role === ROLES.SUPER_ADMIN ? 'visibility' : 'reports';
     saveSession(sessionUser);
@@ -3389,7 +3423,7 @@ function initApp() {
         : adminLoginLang || getDefaultLanguageForRole(sessionUser.role);
     showToast(tr('adminAuthToast'), 'success');
     renderRoot();
-    refreshFromLiveBackend(false);
+    await refreshFromLiveBackend(true);
   });
 
   document.getElementById('logout-btn').addEventListener('click', () => {

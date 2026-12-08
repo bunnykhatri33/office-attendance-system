@@ -163,6 +163,34 @@ export function sanitizeUser(emp) {
   return safe;
 }
 
+export function syncSessionWithState(sessionUser, state) {
+  if (!sessionUser || !state) return null;
+  if (sessionUser.role === ROLES.SUPER_ADMIN) {
+    if (
+      String(sessionUser.id || '').trim().toLowerCase() !==
+      String(state.superAdminAuth?.id || '').trim().toLowerCase()
+    ) {
+      return null;
+    }
+    return {
+      ...sessionUser,
+      displayId: state.superAdminAuth?.displayId || sessionUser.displayId,
+      authToken: sessionUser.authToken || '',
+    };
+  }
+  const normId = String(sessionUser.id || '').trim().toLowerCase();
+  const liveEmp = (state.employees || []).find(
+    (e) => String(e.id || '').trim().toLowerCase() === normId
+  );
+  if (!liveEmp) return null;
+  return {
+    ...liveEmp,
+    authToken: sessionUser.authToken || liveEmp.authToken || '',
+    passwordHash: undefined,
+    salt: undefined,
+  };
+}
+
 /**
  * Standard Login ("Login" entry):
  * - ID is case-insensitive (.trim().toLowerCase())
@@ -1181,14 +1209,32 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
     };
   }
   if (Array.isArray(snapshot.employees)) {
-    next.employees = snapshot.employees.map((e) => ({
-      ...e,
-      id: String(e.id || '').trim().toLowerCase(),
-      displayId: e.displayId || e.id,
-      shiftStart: String(e.shiftStart || DEFAULT_SHIFT.shiftStart),
-      shiftEnd: String(e.shiftEnd || DEFAULT_SHIFT.shiftEnd),
-      weekOffDay: String(e.weekOffDay || 'None'),
-    }));
+    const existingById = new Map(
+      (state.employees || []).map((e) => [String(e.id || '').trim().toLowerCase(), e])
+    );
+    const mergedById = new Map();
+    for (const rawEmp of snapshot.employees) {
+      if (!rawEmp) continue;
+      const rawId = String(rawEmp.id || rawEmp.displayId || '').trim();
+      const normId = rawId.toLowerCase();
+      if (!normId) continue;
+      const prev = existingById.get(normId);
+      const roleTrimmed = String(rawEmp.role || prev?.role || 'Staff').trim();
+      mergedById.set(normId, {
+        ...rawEmp,
+        id: normId,
+        displayId: String(rawEmp.displayId || rawId || normId).trim(),
+        name: String(rawEmp.name || prev?.name || normId).trim(),
+        role: roleTrimmed,
+        department: String(rawEmp.department || prev?.department || 'General').trim(),
+        monthlySalary: Number(rawEmp.monthlySalary ?? prev?.monthlySalary ?? 0),
+        shiftStart: String(rawEmp.shiftStart || prev?.shiftStart || DEFAULT_SHIFT.shiftStart).trim(),
+        shiftEnd: String(rawEmp.shiftEnd || prev?.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim(),
+        weekOffDay: String(rawEmp.weekOffDay || prev?.weekOffDay || 'None').trim() || 'None',
+        ...(prev?.passwordHash ? { passwordHash: prev.passwordHash, salt: prev.salt } : {}),
+      });
+    }
+    next.employees = [...mergedById.values()];
   }
   if (Array.isArray(snapshot.attendance)) {
     next.attendance = snapshot.attendance;
