@@ -15,9 +15,11 @@ import {
 import { hashPassword, verifyPasswordHash } from './crypto.js';
 import {
   calculateLeaveBalances,
+  ensureEmployeeCodes,
   evaluateGeofenceAndAntiSpoof,
   evaluateShiftAttendanceStatus,
   evaluateShiftLateInfo,
+  generateNextEmpCode,
   isHolidayDate,
   isScheduledWeekOffDate,
   normalizeDateToYmd,
@@ -85,7 +87,7 @@ export function loadState() {
       geofence: { ...DEFAULT_GEOFENCE_CONFIG, ...(parsed.geofence || {}) },
       visibility: mergeMatrixDefaults(DEFAULT_VISIBILITY_CONFIG, parsed.visibility),
       visibilityLocks: mergeMatrixDefaults(DEFAULT_VISIBILITY_LOCKS, parsed.visibilityLocks),
-      employees: Array.isArray(parsed.employees) ? parsed.employees : [],
+      employees: Array.isArray(parsed.employees) ? ensureEmployeeCodes(parsed.employees) : [],
       attendance: Array.isArray(parsed.attendance) ? parsed.attendance : [],
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       leaves: Array.isArray(parsed.leaves) ? parsed.leaves : [],
@@ -105,6 +107,7 @@ export function saveState(state) {
 
 export function resetDemoState(existingState = null) {
   const seed = buildDemoSeedState();
+  seed.employees = ensureEmployeeCodes(seed.employees);
   if (existingState) {
     // Live Mode safety: reset ONLY local/demo state; preserve mode & Apps Script URL and never touch Google Sheet
     seed.appsScriptUrl = existingState.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL;
@@ -904,9 +907,14 @@ export function addUser(state, sessionUser, userInput) {
 
   const salt = `SALT_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const next = clone(state);
+  next.employees = ensureEmployeeCodes(next.employees);
+  const empCode =
+    String(userInput.empCode || '').trim().toUpperCase() ||
+    generateNextEmpCode(next.employees);
   const created = {
     id: normalizedId,
     displayId,
+    empCode,
     salt,
     passwordHash: hashPassword(exactPassword, salt),
     name,
@@ -970,6 +978,11 @@ export function editUser(state, sessionUser, originalId, updates) {
 
   existing.id = newLowerId;
   existing.displayId = newDisplayId;
+  if (updates.empCode !== undefined && String(updates.empCode).trim()) {
+    existing.empCode = String(updates.empCode).trim().toUpperCase();
+  } else if (!existing.empCode) {
+    existing.empCode = generateNextEmpCode(next.employees);
+  }
   existing.name = String(updates.name || existing.name).trim();
   existing.role = newRole;
   existing.department = String(updates.department || existing.department).trim();
@@ -1224,6 +1237,7 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
         ...rawEmp,
         id: normId,
         displayId: String(rawEmp.displayId || rawId || normId).trim(),
+        empCode: String(rawEmp.empCode || prev?.empCode || '').trim().toUpperCase(),
         name: String(rawEmp.name || prev?.name || normId).trim(),
         role: roleTrimmed,
         department: String(rawEmp.department || prev?.department || 'General').trim(),
@@ -1234,7 +1248,7 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
         ...(prev?.passwordHash ? { passwordHash: prev.passwordHash, salt: prev.salt } : {}),
       });
     }
-    next.employees = [...mergedById.values()];
+    next.employees = ensureEmployeeCodes([...mergedById.values()]);
   }
   if (Array.isArray(snapshot.attendance)) {
     next.attendance = snapshot.attendance;

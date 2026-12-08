@@ -1,11 +1,11 @@
-const CACHE_NAME = 'derma-attendance-pwa-v13';
+const CACHE_NAME = 'derma-attendance-pwa-v14';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=13',
-  './js/app.js?v=13',
+  './css/styles.css?v=14',
+  './js/app.js?v=14',
   './js/config.js',
   './js/crypto.js',
   './js/i18n.js',

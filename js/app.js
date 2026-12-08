@@ -33,6 +33,8 @@ import {
   buildWhatsAppShareUrl,
   buildMailtoShareUrl,
   buildGmailComposeUrl,
+  generateNextEmpCode,
+  getEmployeeDisplayCode,
 } from './leave-engine.js';
 import {
   loadState,
@@ -269,6 +271,7 @@ function openSalarySlipModal(empRawId) {
   const reportOpts = {
     gracePeriodMinutes: Number(appState.geofence?.gracePeriodMinutes ?? 15),
     holidays: appState.geofence?.holidays || [],
+    employees: appState.employees,
   };
   const r = calculatePeriodSalaryReport(
     emp,
@@ -302,7 +305,7 @@ function openSalarySlipModal(empRawId) {
     </div>
 
     <div class="slip-meta-grid">
-      <div><strong>Employee:</strong> ${escapeHtml(r.name)} (<span class="mono">${escapeHtml(r.empId)}</span>)</div>
+      <div><strong>Employee:</strong> ${escapeHtml(r.name)} (<span class="mono">${escapeHtml(r.empCode || r.empId)}</span>)</div>
       <div><strong>Role / Dept:</strong> ${escapeHtml(r.role)} • ${escapeHtml(r.department)}</div>
       <div><strong>Shift &amp; Grace:</strong> ${escapeHtml(r.shiftStart)}–${escapeHtml(r.shiftEnd)} (${r.gracePeriodMinutes}m grace)</div>
       <div><strong>Week-Off Day:</strong> ${escapeHtml(r.weekOffDay)}</div>
@@ -353,14 +356,14 @@ function openSalarySlipModal(empRawId) {
 
   const slipSummaryLines = [
     `*${clinicName} — Salary Slip (${r.periodLabel})*`,
-    `Employee: ${r.name} (${r.empId}) | ${r.role}`,
+    `Employee: ${r.name} (${r.empCode || r.empId}) | ${r.role}`,
     `Present: ${r.presentDays}d (${r.halfDays} HD) | WO: ${r.weekOffDays}d | Late: ${r.lateDays} (${r.totalLateMinutes}m)`,
     `Total Offs: ${r.totalOffs}d | Paid (EL/SL/CO): ${r.approvedEL}/${r.approvedSL}/${r.approvedCO} | Cut: ${r.salaryCutDays}d`,
     ...(showSlipSalary
       ? [`Gross: ₹${r.periodSalary.toLocaleString('en-IN')} | Deduction: ₹${r.deductionAmount.toLocaleString('en-IN')} | Net Payable: ₹${r.netPayable.toLocaleString('en-IN')}`]
       : []),
   ];
-  const slipSubject = `[${clinicName}] Salary Slip (${r.periodLabel}) — ${r.name} (${r.empId})`;
+  const slipSubject = `[${clinicName}] Salary Slip (${r.periodLabel}) — ${r.name} (${r.empCode || r.empId})`;
   const slipText = slipSummaryLines.join('\n');
   const waBtn = document.getElementById('slip-share-wa-btn');
   const mailBtn = document.getElementById('slip-share-mail-btn');
@@ -657,7 +660,7 @@ function renderRoot() {
   syncInstallUI();
 
   document.getElementById('header-user-name').textContent = sessionUser.name;
-  document.getElementById('header-user-id').textContent = sessionUser.displayId || sessionUser.id;
+  document.getElementById('header-user-id').textContent = getEmployeeDisplayCode(sessionUser, appState.employees);
   document.getElementById('header-role-badge').textContent = sessionUser.role;
 
   const modeBadge = document.getElementById('header-mode-badge');
@@ -704,7 +707,7 @@ function renderAttendancePunchSection() {
   if (todayRec?.status === 'PRESENT' || todayRec?.status === 'HALF_DAY') {
     const outPart = todayRec.checkOut ? ` | Out: ${escapeHtml(formatCompactAmPm(todayRec.checkOut))}` : '';
     const lateBadge = lateInfo?.isLate
-      ? ` <span class="badge badge-danger" style="margin-left:6px">${escapeHtml(tr('lateLabel'))} +${lateInfo.lateMinutes}m</span>`
+      ? ` <span class="badge badge-danger" style="margin-left:6px">${escapeHtml(tr('lateLabel'))}</span>`
       : '';
     statusBadgeHtml = `<span class="badge badge-success">${escapeHtml(tr('checkedInBadge', { in: formatCompactAmPm(todayRec.checkIn), out: outPart }))}</span>${lateBadge}`;
   } else if (todayRec?.status === 'LEAVE_OFF') {
@@ -790,7 +793,7 @@ function bindAttendancePunchEvents() {
         dist: result.check.distanceMeters,
       });
       if (result.lateInfo?.isLate) {
-        msg += ` (${tr('lateLabel')} +${result.lateInfo.lateMinutes}m)`;
+        msg += ` (${tr('lateLabel')})`;
       }
       if (result.workedOnWeekOff) {
         msg += ` • +${result.record?.compOffEarned || 1} Comp-Off`;
@@ -1047,6 +1050,10 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
 
   const secId = 'att-status-log';
   const navCls = getSectionNavClass('reports');
+  const currentUserCardRows = subjectRows.filter(
+    (row) => String(row.emp.id).toLowerCase() === empLower
+  );
+  const currentUserCode = getEmployeeDisplayCode(sessionUser, appState.employees);
 
   return `
     <section class="card no-print ${navCls}" data-nav-group="reports" data-section-id="${secId}">
@@ -1063,28 +1070,29 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
         <div class="att-log-mobile-cards">
           ${
-            subjectRows.length
-              ? subjectRows
+            currentUserCardRows.length
+              ? currentUserCardRows
                   .map((row) => {
                     const recentMarked = row.dayCells.filter((c) => !c.empty).slice(-5).reverse();
+                    const rowCode = getEmployeeDisplayCode(row.emp, appState.employees);
                     return `
                   <div class="att-mobile-card">
                     <div class="att-mobile-card-top">
                       <div>
                         <strong>${escapeHtml(row.emp.name)}</strong>
-                        <span class="mono" style="font-size:0.75rem;color:var(--text-muted)">(${escapeHtml(row.emp.displayId || row.emp.id)})</span>
+                        <span class="mono" style="font-size:0.75rem;color:var(--text-muted)">(${escapeHtml(rowCode)})</span>
                       </div>
                       <span class="mono" style="font-size:0.74rem;color:var(--text-muted)">${escapeHtml(row.emp.shiftStart || '09:30')}–${escapeHtml(row.emp.shiftEnd || '18:30')} • WO: ${escapeHtml(row.emp.weekOffDay || 'None')}</span>
                     </div>
                     <div class="att-mobile-card-bottom">
-                      <span><span class="code-pill code-p">P ${row.countP}</span> <span class="code-pill code-hd">HD ${row.countHD}</span> <span class="code-pill code-wo">WO ${row.countWO}</span> <span class="code-pill code-l">L ${row.countL}</span> <span class="code-pill code-el">EL ${row.countEL}</span> <span class="code-pill code-sl">SL ${row.countSL}</span>${row.countCO ? ` <span class="code-pill code-co">CO ${row.countCO}</span>` : ''}${row.countLate ? ` <span class="late-pill">${tr('lateLabel')} ${row.countLate} (${row.totalLateMinutes}m)</span>` : ''}</span>
+                      <span><span class="code-pill code-p">P ${row.countP}</span> <span class="code-pill code-hd">HD ${row.countHD}</span> <span class="code-pill code-wo">WO ${row.countWO}</span> <span class="code-pill code-l">L ${row.countL}</span> <span class="code-pill code-el">EL ${row.countEL}</span> <span class="code-pill code-sl">SL ${row.countSL}</span>${row.countCO ? ` <span class="code-pill code-co">CO ${row.countCO}</span>` : ''}${row.countLate ? ` <span class="late-pill">${tr('lateLabel')} ${row.countLate}</span>` : ''}</span>
                     </div>
                     ${
                       recentMarked.length
                         ? `<div class="att-mobile-times">${recentMarked
                             .map(
                               (c) =>
-                                `${escapeHtml(c.dateStr.slice(8))}: ${formatMatrixCodeBadge(c.category)}${c.inTime ? ` ${escapeHtml(formatCompactAmPm(c.inTime))}` : ''}${c.isLate ? `<span class="late-pill">+${c.lateMinutes}m</span>` : ''}${c.earnedCompOff ? '<span class="compoff-pill">+CO</span>' : ''}`
+                                `${escapeHtml(c.dateStr.slice(8))}: ${formatMatrixCodeBadge(c.category)}${c.inTime ? ` ${escapeHtml(formatCompactAmPm(c.inTime))}` : ''}${c.isLate ? `<span class="late-pill">${escapeHtml(tr('lateLabel'))}</span>` : ''}${c.earnedCompOff ? '<span class="compoff-pill">+CO</span>' : ''}`
                             )
                             .join(' • ')}</div>`
                         : ''
@@ -1093,7 +1101,18 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                 `;
                   })
                   .join('')
-              : `<div style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</div>`
+              : `
+                <div class="att-mobile-card">
+                  <div class="att-mobile-card-top">
+                    <div>
+                      <strong>${escapeHtml(sessionUser.name)}</strong>
+                      <span class="mono" style="font-size:0.75rem;color:var(--text-muted)">(${escapeHtml(currentUserCode)})</span>
+                    </div>
+                    <span class="badge badge-role">${escapeHtml(sessionUser.role)}</span>
+                  </div>
+                  <div style="font-size:0.8rem;color:var(--text-muted)">${escapeHtml(tr('ownerMonitoringNotice'))}</div>
+                </div>
+              `
           }
         </div>
 
@@ -1123,11 +1142,13 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                 subjectRows.length
                   ? subjectRows
                       .map(
-                        (row) => `
+                        (row) => {
+                          const rowCode = getEmployeeDisplayCode(row.emp, appState.employees);
+                          return `
                         <tr>
                           <td class="matrix-sticky-col">
                             <strong>${escapeHtml(row.emp.name)}</strong>
-                            <div class="mono" style="font-size:0.7rem;color:var(--text-muted)">${escapeHtml(row.emp.displayId || row.emp.id)} • ${escapeHtml(row.emp.shiftStart || '09:30')}</div>
+                            <div class="mono" style="font-size:0.7rem;color:var(--text-muted)">${escapeHtml(rowCode)} • ${escapeHtml(row.emp.shiftStart || '09:30')}</div>
                           </td>
                           ${row.dayCells
                             .map((cell) => {
@@ -1136,13 +1157,13 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                               }
                               const inCompact = cell.inTime ? formatCompactAmPm(cell.inTime) : '-';
                               const outCompact = cell.outTime ? formatCompactAmPm(cell.outTime) : '-';
-                              const lateTitle = cell.isLate ? ` title="Late by ${cell.lateMinutes}m"` : '';
+                              const lateTitle = cell.isLate ? ` title="Late"` : '';
                               return `
                                 <td class="matrix-cell"${lateTitle}>
                                   <div>${formatMatrixCodeBadge(cell.category)} ${cell.unitLabel ? `<span class="matrix-unit">${escapeHtml(cell.unitLabel)}</span>` : ''}${cell.earnedCompOff ? `<span class="compoff-pill">+CO</span>` : ''}</div>
                                   ${
                                     cell.inTime || cell.outTime
-                                      ? `<div class="matrix-time ${cell.isLate ? 'late-text' : ''}">${escapeHtml(inCompact)}/${escapeHtml(outCompact)}${cell.isLate ? ` +${cell.lateMinutes}m` : ''}</div>`
+                                      ? `<div class="matrix-time ${cell.isLate ? 'late-text' : ''}">${escapeHtml(inCompact)}/${escapeHtml(outCompact)}</div>`
                                       : ''
                                   }
                                 </td>
@@ -1158,7 +1179,8 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                           <td><span class="code-pill code-sl">${row.countSL}</span></td>
                           <td>${row.countLate > 0 ? `<span class="late-pill">${row.countLate} (${row.totalLateMinutes}m)</span>` : '<span style="color:var(--text-muted)">0</span>'}</td>
                         </tr>
-                      `
+                      `;
+                        }
                       )
                       .join('')
                   : `<tr><td colspan="${daysInMonth + 9}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
@@ -1223,9 +1245,10 @@ function renderAntiSpoofAuditLogSection(allowShow, onlySelf = false) {
                 ? logs
                     .map((log) => {
                       const emp = empMap.get(String(log.empId).toLowerCase());
+                      const empCode = emp ? getEmployeeDisplayCode(emp, appState.employees) : log.empId;
                       return `
                       <tr>
-                        <td><strong>${escapeHtml(emp?.name || log.empId)}</strong> <span class="mono">(${escapeHtml(emp?.displayId || log.empId)})</span></td>
+                        <td><strong>${escapeHtml(emp?.name || log.empId)}</strong> <span class="mono">(${escapeHtml(empCode)})</span></td>
                         <td class="mono">${escapeHtml(log.date)} (${escapeHtml(log.actionType || 'PUNCH')})</td>
                         <td>${log.distanceMeters != null ? `${log.distanceMeters}m` : '-'}</td>
                         <td>${log.accuracy != null ? `${log.accuracy}m` : '-'}</td>
@@ -1961,6 +1984,7 @@ function renderSalaryCutReportSection(allowExport) {
   const reportOpts = {
     gracePeriodMinutes: Number(appState.geofence?.gracePeriodMinutes ?? 15),
     holidays: appState.geofence?.holidays || [],
+    employees: appState.employees,
   };
 
   const rows = getReportSubjectUsers()
@@ -2074,7 +2098,7 @@ function renderSalaryCutReportSection(allowExport) {
               .map(
                 (r) => `
               <tr>
-                <td class="mono">${escapeHtml(r.empId)}</td>
+                <td class="mono">${escapeHtml(r.empCode || r.empId)}</td>
                 <td><strong>${escapeHtml(r.name)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(r.department)}</small></td>
                 <td>${escapeHtml(r.role)}</td>
                 <td>
@@ -2206,7 +2230,7 @@ function renderLeaveApprovalSection(allowApprove) {
                 );
                 return `
                 <tr>
-                  <td><strong>${escapeHtml(emp?.name || lv.empId)}</strong> <span class="mono">(${escapeHtml(emp?.displayId || lv.empId)})</span><br><small style="color:var(--text-muted)">${escapeHtml(emp?.role || '')}</small></td>
+                  <td><strong>${escapeHtml(emp?.name || lv.empId)}</strong> <span class="mono">(${escapeHtml(emp ? getEmployeeDisplayCode(emp, appState.employees) : lv.empId)})</span><br><small style="color:var(--text-muted)">${escapeHtml(emp?.role || '')}</small></td>
                   <td>
                     ${escapeHtml(lv.type)}
                     ${
@@ -2283,7 +2307,7 @@ function renderLeaveApprovalSection(allowApprove) {
                       );
                       return `
                       <tr>
-                        <td><strong>${escapeHtml(emp?.name || rq.empId)}</strong> <span class="mono">(${escapeHtml(emp?.displayId || rq.empId)})</span></td>
+                        <td><strong>${escapeHtml(emp?.name || rq.empId)}</strong> <span class="mono">(${escapeHtml(emp ? getEmployeeDisplayCode(emp, appState.employees) : rq.empId)})</span></td>
                         <td>
                           <strong>${escapeHtml(rq.reqType)}</strong>
                           ${rq.reqType === 'TIMING_ADJUSTMENT' ? `<br><small>→ ${escapeHtml(rq.desiredStatus)}</small>` : ''}
@@ -2445,6 +2469,7 @@ function renderUserManagementSection(allowManage) {
           </div>
         </div>
         <div class="punch-actions">
+          <span class="badge badge-role mono" title="Auto-assigned Employee ID">${escapeHtml(editingTarget ? getEmployeeDisplayCode(editingTarget, appState.employees) : generateNextEmpCode(appState.employees))}</span>
           <button type="submit" class="btn btn-primary">${escapeHtml(editingTarget ? tr('saveUserBtn') : tr('addUserBtn'))}</button>
           ${
             editingTarget
@@ -2496,7 +2521,7 @@ function renderUserManagementSection(allowManage) {
 
                 return `
                 <tr>
-                  <td class="mono">${escapeHtml(emp.displayId || emp.id)}</td>
+                  <td class="mono"><strong>${escapeHtml(getEmployeeDisplayCode(emp, appState.employees))}</strong></td>
                   <td><strong>${escapeHtml(emp.name)}</strong></td>
                   <td><span class="badge badge-role">${escapeHtml(emp.role)}</span></td>
                   <td>${escapeHtml(emp.department)}</td>
@@ -2838,7 +2863,11 @@ function bindSharedManagementEvents() {
     const rows = getReportSubjectUsers()
       .filter((emp) => ATTENDANCE_TRACKED_ROLES.includes(emp.role))
       .map((emp) =>
-        calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod)
+        calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod, {
+          gracePeriodMinutes: Number(appState.geofence?.gracePeriodMinutes ?? 15),
+          holidays: appState.geofence?.holidays || [],
+          employees: appState.employees,
+        })
       );
     const csv = generateSalaryCutCsv(rows, year, month, showSalaryCols, periodLabel);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
@@ -2965,7 +2994,7 @@ function bindSharedManagementEvents() {
     appState = res.state;
     const msgKey = isEditing ? 'userUpdatedToast' : 'userAddedToast';
     editingUserId = null;
-    showToast(tr(msgKey, { name: res.employee.name, id: res.employee.displayId || res.employee.id }), 'success');
+    showToast(tr(msgKey, { name: res.employee.name, id: getEmployeeDisplayCode(res.employee, appState.employees) }), 'success');
     renderRoot();
     if (syncedOnLive) {
       refreshFromLiveBackend(true);
@@ -3016,7 +3045,7 @@ function bindSharedManagementEvents() {
       showToast(
         tr('salaryUpdatedToast', {
           name: res.employee.name,
-          id: res.employee.displayId || res.employee.id,
+          id: getEmployeeDisplayCode(res.employee, appState.employees),
           amt: Number(res.employee.monthlySalary || 0).toLocaleString('en-IN'),
         }),
         'success'
@@ -3028,9 +3057,11 @@ function bindSharedManagementEvents() {
   document.querySelectorAll('[data-delete-emp]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const empId = btn.getAttribute('data-delete-emp');
+      const targetObj = appState.employees.find((e) => String(e.id).toLowerCase() === String(empId).toLowerCase());
+      const targetCode = targetObj ? getEmployeeDisplayCode(targetObj, appState.employees) : empId;
       const confirmed = await openConfirmModal(
         tr('deleteUserTitle'),
-        tr('deleteUserMsg', { id: empId })
+        tr('deleteUserMsg', { id: targetCode })
       );
       if (!confirmed) return;
       const res = deleteUser(appState, sessionUser, empId);
@@ -3042,7 +3073,7 @@ function bindSharedManagementEvents() {
       if (editingSalaryUserId === empId) editingSalaryUserId = null;
       appState = res.state;
       syncLiveAction('deleteUser', { actorId: sessionUser.id, targetId: empId });
-      showToast(tr('userDeletedToast', { id: empId }), 'info');
+      showToast(tr('userDeletedToast', { id: targetCode }), 'info');
       renderRoot();
     });
   });

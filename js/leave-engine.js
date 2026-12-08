@@ -4,6 +4,77 @@ function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+export function formatEmpCode(num) {
+  const n = Math.max(1, Math.floor(Number(num) || 1));
+  return `EMP${String(n).padStart(3, '0')}`;
+}
+
+export function generateNextEmpCode(employees = []) {
+  let maxNum = 0;
+  const used = new Set();
+  for (const emp of employees || []) {
+    const code = String(emp?.empCode || '').trim().toUpperCase();
+    if (!code) continue;
+    used.add(code);
+    const m = code.match(/^EMP(\d+)$/);
+    if (m) {
+      const val = Number(m[1]);
+      if (Number.isFinite(val) && val > maxNum) maxNum = val;
+    }
+  }
+  let candidate = maxNum + 1;
+  while (used.has(formatEmpCode(candidate))) {
+    candidate += 1;
+  }
+  return formatEmpCode(candidate);
+}
+
+export function ensureEmployeeCodes(employees = []) {
+  const list = Array.isArray(employees) ? employees : [];
+  const used = new Set();
+  let maxNum = 0;
+  for (const emp of list) {
+    const code = String(emp?.empCode || '').trim().toUpperCase();
+    if (code) {
+      used.add(code);
+      const m = code.match(/^EMP(\d+)$/);
+      if (m) {
+        const val = Number(m[1]);
+        if (Number.isFinite(val) && val > maxNum) maxNum = val;
+      }
+    }
+  }
+  return list.map((emp) => {
+    const existing = String(emp?.empCode || '').trim().toUpperCase();
+    if (existing) {
+      return { ...emp, empCode: existing };
+    }
+    maxNum += 1;
+    while (used.has(formatEmpCode(maxNum))) {
+      maxNum += 1;
+    }
+    const assigned = formatEmpCode(maxNum);
+    used.add(assigned);
+    return { ...emp, empCode: assigned };
+  });
+}
+
+export function getEmployeeDisplayCode(emp, allEmployees = []) {
+  if (!emp) return '';
+  if (emp.role === 'Super Admin') return emp.displayId || emp.id || 'Super Admin';
+  const direct = String(emp.empCode || '').trim().toUpperCase();
+  if (direct) return direct;
+  if (Array.isArray(allEmployees) && allEmployees.length > 0) {
+    const normId = String(emp.id || emp.displayId || '').trim().toLowerCase();
+    const assignedList = ensureEmployeeCodes(allEmployees);
+    const match = assignedList.find(
+      (e) => String(e.id || '').trim().toLowerCase() === normId
+    );
+    if (match?.empCode) return match.empCode;
+  }
+  return String(emp.displayId || emp.id || '').trim();
+}
+
 export function normalizeDateToYmd(val) {
   if (!val) return '';
   const s = String(val).trim();
@@ -467,6 +538,7 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
 
   return {
     empId: employee.displayId || employee.id,
+    empCode: getEmployeeDisplayCode(employee, options.employees || []),
     rawId: employee.id,
     name: employee.name,
     role: employee.role,
@@ -580,6 +652,7 @@ export function calculatePeriodSalaryReport(
 
   return {
     empId: employee.displayId || employee.id,
+    empCode: getEmployeeDisplayCode(employee, options.employees || []),
     rawId: employee.id,
     name: employee.name,
     role: employee.role,
@@ -853,7 +926,7 @@ export function generateSalaryCutCsv(rows, year, month, includeSalaryColumns = t
       [
         r.periodLabel || periodText,
         r.daysInMonth,
-        r.empId,
+        r.empCode || r.empId,
         r.name,
         r.role,
         r.department,
@@ -878,7 +951,7 @@ export function generateSalaryCutCsv(rows, year, month, includeSalaryColumns = t
 
 export function buildLeaveShareSummary(leave, employee = null, clinicName = 'Derma Redefined') {
   const empName = employee?.name || leave?.empId || 'Employee';
-  const empCode = employee?.displayId || employee?.id || leave?.empId || '';
+  const empCode = getEmployeeDisplayCode(employee) || leave?.empId || '';
   const typeLabel =
     leave?.type === 'CO'
       ? 'Comp-Off (CO)'
@@ -904,7 +977,7 @@ export function buildLeaveShareSummary(leave, employee = null, clinicName = 'Der
 
 export function buildAttendanceRequestShareSummary(req, employee = null, clinicName = 'Derma Redefined') {
   const empName = employee?.name || req?.empId || 'Employee';
-  const empCode = employee?.displayId || req?.empId || '';
+  const empCode = getEmployeeDisplayCode(employee) || req?.empId || '';
   const inOut = `${req?.checkIn ? formatCompactAmPm(req.checkIn) : '-'} / ${req?.checkOut ? formatCompactAmPm(req.checkOut) : '-'}`;
   const lines = [
     `*${clinicName} — Attendance Request (${req?.status || 'PENDING'})*`,

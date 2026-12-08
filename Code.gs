@@ -283,9 +283,10 @@ function ensureInitialized_() {
   var uSheet = ss.getSheetByName('Users');
   if (!uSheet) {
     uSheet = ss.insertSheet('Users');
-    uSheet.appendRow(['id', 'displayId', 'salt', 'passwordHash', 'name', 'role', 'department', 'monthlySalary', 'joinDate', 'shiftStart', 'shiftEnd', 'weekOffDay']);
+    uSheet.appendRow(['id', 'displayId', 'salt', 'passwordHash', 'name', 'role', 'department', 'monthlySalary', 'joinDate', 'shiftStart', 'shiftEnd', 'weekOffDay', 'empCode']);
   } else {
     ensureUsersShiftColumns_(uSheet);
+    ensureUsersEmpCodes_(uSheet);
   }
 
   if (!ss.getSheetByName('Attendance')) {
@@ -349,16 +350,80 @@ function ensureInitialized_() {
 
 function ensureUsersShiftColumns_(uSheet) {
   if (!uSheet || uSheet.getLastColumn() < 1) return;
-  var headers = uSheet.getRange(1, 1, 1, uSheet.getLastColumn()).getValues()[0];
+  var headers = uSheet.getRange(1, 1, 1, uSheet.getLastColumn()).getValues()[0].map(function(h) {
+    return String(h || '').trim();
+  });
   if (headers.indexOf('shiftStart') === -1) {
     uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('shiftStart');
+    headers.push('shiftStart');
   }
   if (headers.indexOf('shiftEnd') === -1) {
     uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('shiftEnd');
+    headers.push('shiftEnd');
   }
   if (headers.indexOf('weekOffDay') === -1) {
     uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('weekOffDay');
+    headers.push('weekOffDay');
   }
+  if (headers.indexOf('empCode') === -1) {
+    uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('empCode');
+  }
+}
+
+function formatEmpCode_(num) {
+  var n = Math.max(1, Math.floor(Number(num) || 1));
+  var s = String(n);
+  while (s.length < 3) s = '0' + s;
+  return 'EMP' + s;
+}
+
+function ensureUsersEmpCodes_(uSheet) {
+  if (!uSheet || uSheet.getLastRow() < 2) return;
+  var range = uSheet.getDataRange();
+  var values = range.getValues();
+  var headers = values[0].map(function(h) { return String(h || '').trim(); });
+  var codeCol = headers.indexOf('empCode');
+  if (codeCol === -1) return;
+
+  var used = {};
+  var maxNum = 0;
+  for (var i = 1; i < values.length; i++) {
+    var existing = String(values[i][codeCol] || '').trim().toUpperCase();
+    if (existing) {
+      used[existing] = true;
+      var m = existing.match(/^EMP(\d+)$/);
+      if (m && Number(m[1]) > maxNum) maxNum = Number(m[1]);
+    }
+  }
+
+  for (var r = 1; r < values.length; r++) {
+    var uid = String(values[r][0] || values[r][1] || '').trim();
+    if (!uid) continue;
+    var cur = String(values[r][codeCol] || '').trim().toUpperCase();
+    if (!cur) {
+      maxNum += 1;
+      while (used[formatEmpCode_(maxNum)]) maxNum += 1;
+      var nextCode = formatEmpCode_(maxNum);
+      used[nextCode] = true;
+      uSheet.getRange(r + 1, codeCol + 1).setValue(nextCode);
+    }
+  }
+}
+
+function generateNextEmpCode_(uSheet) {
+  var existingRows = sheetToObjects_('Users');
+  var used = {};
+  var maxNum = 0;
+  existingRows.forEach(function(u) {
+    var code = String(u.empCode || '').trim().toUpperCase();
+    if (!code) return;
+    used[code] = true;
+    var m = code.match(/^EMP(\d+)$/);
+    if (m && Number(m[1]) > maxNum) maxNum = Number(m[1]);
+  });
+  var nextNum = maxNum + 1;
+  while (used[formatEmpCode_(nextNum)]) nextNum += 1;
+  return formatEmpCode_(nextNum);
 }
 
 function ensureLeavesRequestKindColumn_(lSheet) {
@@ -436,6 +501,7 @@ function sanitizeUser_(u) {
   return {
     id: normId,
     displayId: String(u.displayId || rawId).trim(),
+    empCode: String(u.empCode || '').trim().toUpperCase(),
     name: String(u.name || '').trim(),
     role: String(u.role || 'Staff').trim(),
     department: String(u.department || 'General').trim(),
@@ -1064,10 +1130,12 @@ function handleAddUser_(body) {
   var salt = 'SALT_' + Date.now();
   var uSheet = getSs_().getSheetByName('Users');
   ensureUsersShiftColumns_(uSheet);
+  ensureUsersEmpCodes_(uSheet);
   var shiftStart = String(body.shiftStart || '09:30').trim();
   var shiftEnd = String(body.shiftEnd || '18:30').trim();
   var weekOffDay = String(body.weekOffDay || 'None').trim();
   var joinDate = String(body.joinDate || new Date().toISOString().slice(0, 10));
+  var empCode = String(body.empCode || '').trim().toUpperCase() || generateNextEmpCode_(uSheet);
   uSheet.appendRow([
     normId,
     String(body.id).trim(),
@@ -1080,13 +1148,15 @@ function handleAddUser_(body) {
     joinDate,
     shiftStart,
     shiftEnd,
-    weekOffDay
+    weekOffDay,
+    empCode
   ]);
   return {
     ok: true,
     employee: sanitizeUser_({
       id: normId,
       displayId: String(body.id).trim(),
+      empCode: empCode,
       name: String(body.name).trim(),
       role: body.role,
       department: String(body.department || 'General'),
@@ -1107,7 +1177,10 @@ function handleEditUser_(body) {
   var origLower = String(body.originalId || '').trim().toLowerCase();
   var sheet = getSs_().getSheetByName('Users');
   ensureUsersShiftColumns_(sheet);
+  ensureUsersEmpCodes_(sheet);
   var values = sheet.getDataRange().getValues();
+  var headers = values[0].map(function(h) { return String(h || '').trim(); });
+  var codeCol = headers.indexOf('empCode');
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]).trim().toLowerCase() === origLower) {
       var existingRole = values[i][5];
@@ -1130,6 +1203,8 @@ function handleEditUser_(body) {
       var finalShiftStart = body.shiftStart ? String(body.shiftStart).trim() : String(formatCellByHeader_('shiftStart', values[i][9]) || '09:30');
       var finalShiftEnd = body.shiftEnd ? String(body.shiftEnd).trim() : String(formatCellByHeader_('shiftEnd', values[i][10]) || '18:30');
       var finalWeekOffDay = body.weekOffDay !== undefined ? String(body.weekOffDay || 'None').trim() : String(values[i][11] || 'None');
+      var existingCode = codeCol !== -1 ? String(values[i][codeCol] || '').trim().toUpperCase() : '';
+      var finalEmpCode = (body.empCode && String(body.empCode).trim()) ? String(body.empCode).trim().toUpperCase() : (existingCode || generateNextEmpCode_(sheet));
       sheet.getRange(i + 1, 5).setValue(finalName);
       sheet.getRange(i + 1, 6).setValue(newRole);
       sheet.getRange(i + 1, 7).setValue(finalDept);
@@ -1137,11 +1212,15 @@ function handleEditUser_(body) {
       sheet.getRange(i + 1, 10).setValue(finalShiftStart);
       sheet.getRange(i + 1, 11).setValue(finalShiftEnd);
       sheet.getRange(i + 1, 12).setValue(finalWeekOffDay);
+      if (codeCol !== -1) {
+        sheet.getRange(i + 1, codeCol + 1).setValue(finalEmpCode);
+      }
       return {
         ok: true,
         employee: sanitizeUser_({
           id: newLowerId,
           displayId: newDisplayId,
+          empCode: finalEmpCode,
           name: finalName,
           role: newRole,
           department: finalDept,
@@ -1592,6 +1671,7 @@ function handleGetSalaryCutReport_(body) {
     var periodSalary = Math.round(monthlySalary * monthsList.length);
     var row = {
       empId: emp.displayId || emp.id,
+      empCode: emp.empCode || emp.displayId || emp.id,
       name: emp.name,
       role: emp.role,
       daysInMonth: totalDays,

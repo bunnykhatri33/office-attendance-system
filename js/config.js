@@ -498,6 +498,7 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     {
       id: 'emp101',
       displayId: 'EMP101',
+      empCode: 'EMP001',
       salt: 'EMP101_SALT',
       passwordHash: hashPassword('Staff@123', 'EMP101_SALT'),
       name: 'Rahul Verma',
@@ -511,6 +512,7 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     {
       id: 'emp102',
       displayId: 'EMP102',
+      empCode: 'EMP002',
       salt: 'EMP102_SALT',
       passwordHash: hashPassword('Staff@123', 'EMP102_SALT'),
       name: 'Priya Sharma',
@@ -524,6 +526,7 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     {
       id: 'emp103',
       displayId: 'EMP103',
+      empCode: 'EMP003',
       salt: 'EMP103_SALT',
       passwordHash: hashPassword('Staff@123', 'EMP103_SALT'),
       name: 'Amit Patel',
@@ -537,6 +540,7 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     {
       id: 'crd201',
       displayId: 'CRD201',
+      empCode: 'EMP004',
       salt: 'CRD201_SALT',
       passwordHash: hashPassword('Coord@123', 'CRD201_SALT'),
       name: 'Neha Kapoor',
@@ -550,6 +554,7 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     {
       id: 'mgr301',
       displayId: 'MGR301',
+      empCode: 'EMP005',
       salt: 'MGR301_SALT',
       passwordHash: hashPassword('Mgr@123', 'MGR301_SALT'),
       name: 'Vikram Singh',
@@ -563,6 +568,7 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     {
       id: 'smg401',
       displayId: 'SMG401',
+      empCode: 'EMP006',
       salt: 'SMG401_SALT',
       passwordHash: hashPassword('Smgr@123', 'SMG401_SALT'),
       name: 'Ananya Mehta',
@@ -576,6 +582,7 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     {
       id: 'own501',
       displayId: 'OWN501',
+      empCode: 'EMP007',
       salt: 'OWN501_SALT',
       passwordHash: hashPassword('Owner@123', 'OWN501_SALT'),
       name: 'Dr. Sampoorna',

@@ -33,6 +33,10 @@ import {
   buildWhatsAppShareUrl,
   buildMailtoShareUrl,
   buildGmailComposeUrl,
+  formatEmpCode,
+  generateNextEmpCode,
+  ensureEmployeeCodes,
+  getEmployeeDisplayCode,
 } from '../js/leave-engine.js';
 import {
   loginStandard,
@@ -281,7 +285,7 @@ function runTests() {
 
   const csvWithSalary = generateSalaryCutCsv([cut101Updated], 2026, 12, true);
   assert.ok(csvWithSalary.includes('Present Expected Hours,Actual Worked Hours,Hours Difference'));
-  assert.ok(csvWithSalary.includes('2026-12,31,EMP101,Rahul Verma,Staff,Clinic Operations,13,10,1.5,4,4.5,'));
+  assert.ok(csvWithSalary.includes('2026-12,31,EMP001,Rahul Verma,Staff,Clinic Operations,13,10,1.5,4,4.5,'));
   assert.ok(csvWithSalary.includes(',31000,1000,4500,26500'));
   const csvNoSalary = generateSalaryCutCsv([cut101Updated], 2026, 12, false);
   assert.equal(csvNoSalary.includes('Monthly Salary'), false);
@@ -617,7 +621,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v13'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v14'));
   assert.ok(swJs.includes('isBypassRequest'));
   assert.ok(swJs.includes("req.mode === 'navigate'"));
 
@@ -893,6 +897,55 @@ function runTests() {
   assert.equal(preservedAfterSync.authToken, 'TOKEN_MGR_12345');
   assert.ok(appJs.includes('syncSessionWithState') && appJs.includes('btn-sync-users'));
   assert.ok(codeGs.includes('hasAnyValue') && codeGs.includes("var actorRole = String(actor.role || '').trim();"));
+
+  // 11. Current-User Status Card, Clean Timing Display (No +...m), & Auto Sequential EMP IDs
+  // 11a. Status Log cards filtered strictly to currentUserCardRows
+  assert.ok(appJs.includes('currentUserCardRows') && appJs.includes('currentUserCardRows.length'));
+  // 11b. No +...m suffix on check-in/out timing displays in app.js
+  assert.equal(/\+\$\{[^}]*\}m/.test(appJs), false);
+
+  // 11c. Auto-generated sequential EMP IDs (EMP001, EMP002, ...) while preserving login ID/email auth
+  assert.equal(formatEmpCode(1), 'EMP001');
+  assert.equal(formatEmpCode(12), 'EMP012');
+  const emailUsers = ensureEmployeeCodes([
+    { id: 'sawan@clinic.com', displayId: 'sawan@clinic.com', name: 'Sawan', role: 'Manager' },
+    { id: 'rahul@clinic.com', displayId: 'rahul@clinic.com', name: 'Rahul', role: 'Staff' },
+  ]);
+  assert.equal(emailUsers[0].empCode, 'EMP001');
+  assert.equal(emailUsers[1].empCode, 'EMP002');
+  assert.equal(generateNextEmpCode(emailUsers), 'EMP003');
+  assert.equal(getEmployeeDisplayCode(emailUsers[0], emailUsers), 'EMP001');
+
+  let empCodeState = buildDemoSeedState();
+  empCodeState.employees = [];
+  const addSawan = addUser(empCodeState, superAdmin, {
+    id: 'sawan@clinic.com',
+    name: 'Sawan',
+    role: ROLES.MANAGER,
+    password: 'Pass@123',
+  });
+  assert.equal(addSawan.ok, true);
+  assert.equal(addSawan.employee.empCode, 'EMP001');
+  empCodeState = addSawan.state;
+
+  const addNidhi = addUser(empCodeState, superAdmin, {
+    id: 'nidhi@clinic.com',
+    name: 'Nidhi',
+    role: ROLES.STAFF,
+    password: 'Pass@123',
+  });
+  assert.equal(addNidhi.ok, true);
+  assert.equal(addNidhi.employee.empCode, 'EMP002');
+  empCodeState = addNidhi.state;
+
+  // Login still authenticates by email/login ID, and editing login ID preserves EMP001
+  assert.equal(loginStandard(empCodeState, 'SAWAN@CLINIC.COM', 'Pass@123').ok, true);
+  const editedSawan = editUser(empCodeState, superAdmin, 'sawan@clinic.com', { id: 'sawan.new@clinic.com' });
+  assert.equal(editedSawan.ok, true);
+  assert.equal(editedSawan.employee.empCode, 'EMP001');
+  assert.equal(loginStandard(editedSawan.state, 'sawan.new@clinic.com', 'Pass@123').ok, true);
+  assert.ok(appJs.includes('getEmployeeDisplayCode(') && appJs.includes('generateNextEmpCode('));
+  assert.ok(codeGs.includes('ensureUsersEmpCodes_') && codeGs.includes('generateNextEmpCode_'));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));
