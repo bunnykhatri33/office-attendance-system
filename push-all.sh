@@ -62,14 +62,16 @@ fi
 echo "==> 2. Checking @google/clasp..."
 if ! command -v clasp >/dev/null 2>&1; then
   echo "@google/clasp is not installed."
-  if command -v pnpm >/dev/null 2>&1; then
-    echo "Installing @google/clasp globally via pnpm..."
-    pnpm add -g @google/clasp
-  elif command -v npm >/dev/null 2>&1; then
+  if command -v npm >/dev/null 2>&1; then
     echo "Installing @google/clasp globally via npm..."
     npm install -g @google/clasp
+  elif command -v pnpm >/dev/null 2>&1; then
+    echo "Installing @google/clasp globally via pnpm..."
+    export PNPM_HOME="${PNPM_HOME:-$HOME/.local/share/pnpm}"
+    export PATH="$PNPM_HOME:$PNPM_HOME/bin:$PATH"
+    pnpm add -g @google/clasp
   else
-    echo "Error: Neither pnpm nor npm is installed. Cannot install @google/clasp."
+    echo "Error: Neither npm nor pnpm is installed. Cannot install @google/clasp."
     exit 1
   fi
 fi
