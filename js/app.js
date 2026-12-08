@@ -49,6 +49,7 @@ import {
   deleteUser,
   updateGeofenceConfig,
   updateSuperAdminCredentials,
+  changeOwnPassword,
   updateBackendSettings,
   resolveEffectiveMode,
   callAppsScript,
@@ -2827,6 +2828,76 @@ function initApp() {
   document.getElementById('app-install-btn')?.addEventListener('click', handleInstallAppClick);
   document.getElementById('install-modal-close-btn')?.addEventListener('click', () => {
     document.getElementById('install-modal')?.classList.add('hidden');
+  });
+
+  document.getElementById('app-change-pw-btn')?.addEventListener('click', () => {
+    const modal = document.getElementById('change-pw-modal');
+    const form = document.getElementById('change-pw-form');
+    const errEl = document.getElementById('change-pw-error');
+    if (form) form.reset();
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
+    modal?.classList.remove('hidden');
+  });
+
+  document.getElementById('change-pw-cancel-btn')?.addEventListener('click', () => {
+    document.getElementById('change-pw-modal')?.classList.add('hidden');
+  });
+
+  document.getElementById('change-pw-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!sessionUser) return;
+    const errEl = document.getElementById('change-pw-error');
+    const curPw = String(document.getElementById('cp-current-pw').value ?? '');
+    const newPw = String(document.getElementById('cp-new-pw').value ?? '');
+    const confirmPw = String(document.getElementById('cp-confirm-pw').value ?? '');
+
+    const showErr = (msg) => {
+      if (errEl) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      }
+    };
+
+    if (!curPw || !newPw || !confirmPw) {
+      showErr('All password fields are required.');
+      return;
+    }
+    if (newPw.length < 6) {
+      showErr('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPw !== confirmPw) {
+      showErr('New password and Confirm New Password do not match.');
+      return;
+    }
+
+    let usedLive = false;
+    if (resolveEffectiveMode(appState) === 'live') {
+      const liveRes = await callAppsScript(appState.appsScriptUrl, 'changePassword', {
+        actorId: sessionUser.id,
+        currentPassword: curPw,
+        newPassword: newPw,
+      });
+      if (!liveRes.ok && !liveRes.fallbackToDemo) {
+        showErr(liveRes.error || 'Failed to update password.');
+        return;
+      }
+      if (liveRes.ok) usedLive = true;
+    }
+
+    const res = changeOwnPassword(appState, sessionUser, curPw, newPw, {
+      skipLocalVerify: usedLive,
+    });
+    if (!res.ok) {
+      showErr(res.error);
+      return;
+    }
+    appState = res.state;
+    document.getElementById('change-pw-modal')?.classList.add('hidden');
+    showToast('Password updated successfully! Use your new password next time you login.', 'success');
   });
 
   window.addEventListener('beforeinstallprompt', (e) => {

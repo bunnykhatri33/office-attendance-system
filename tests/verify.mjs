@@ -49,6 +49,7 @@ import {
   punchAttendance,
   updateGeofenceConfig,
   updateSuperAdminCredentials,
+  changeOwnPassword,
   updateBackendSettings,
 } from '../js/storage.js';
 
@@ -578,6 +579,15 @@ function runTests() {
   assert.equal(reqState.attendance.find((a) => a.empId === 'empwo1' && a.date === '2026-12-08').status, 'WEEK_OFF');
   assert.ok(appJs.includes('code-wo') && appJs.includes('new-emp-weekoff'));
   assert.ok(codeGs.includes('handleMarkWeekOff_') && codeGs.includes('weekOffDay'));
+
+  // 6n. Self Change Password for all logged-in members
+  assert.equal(changeOwnPassword(reqState, woEmp, 'WrongPw', 'NewPass@1').ok, false);
+  assert.equal(changeOwnPassword(reqState, woEmp, 'Wo@123', '123').ok, false);
+  const cpOk = changeOwnPassword(reqState, woEmp, 'Wo@123', 'NewWo@999');
+  assert.equal(cpOk.ok, true);
+  assert.equal(loginStandard(cpOk.state, 'EMPWO1', 'Wo@123').ok, false);
+  assert.equal(loginStandard(cpOk.state, 'EMPWO1', 'NewWo@999').ok, true);
+  assert.ok(codeGs.includes("case 'changePassword':") && codeGs.includes('function handleChangePassword_'));
   assert.ok(appJs.includes("category === 'PRESENT'"));
   assert.ok(appJs.includes('id="report-month-select"'));
   assert.ok(appJs.includes('getReportMonthOptions'));
@@ -595,7 +605,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v10'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v11'));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));
@@ -616,6 +626,7 @@ function runTests() {
   assert.ok(html.includes('data-toggle-pw="normal-password"'));
   assert.ok(html.includes('data-toggle-pw="admin-password"'));
   assert.ok(html.includes('>Reset</button>'));
+  assert.ok(html.includes('id="app-change-pw-btn"') && html.includes('id="change-pw-modal"'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
     const content = fs.readFileSync(path.join(rootDir, 'js', jsFile), 'utf8');

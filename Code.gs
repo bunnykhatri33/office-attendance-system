@@ -153,6 +153,8 @@ function doPost(e) {
         return jsonResponse_(handleUpdateSettings_(body));
       case 'updateSuperAdminCredentials':
         return jsonResponse_(handleUpdateSuperAdminCredentials_(body));
+      case 'changePassword':
+        return jsonResponse_(handleChangePassword_(body));
       case 'resetAllData':
         return jsonResponse_(handleResetAllData_(body));
       case 'getSalaryCutReport':
@@ -944,6 +946,47 @@ function handleUpdateSuperAdminCredentials_(body) {
     props.setProperty('SUPER_ADMIN_HASH', hashPassword_(String(body.newPassword), salt));
   }
   return { ok: true };
+}
+
+function handleChangePassword_(body) {
+  var actorId = String(body.actorId || '').trim().toLowerCase();
+  var currentPw = String(body.currentPassword || '');
+  var newPw = String(body.newPassword || '');
+  if (!actorId || !currentPw || !newPw) {
+    return { ok: false, error: 'Current password and new password are required.' };
+  }
+  if (newPw.length < 6) {
+    return { ok: false, error: 'New password must be at least 6 characters.' };
+  }
+
+  if (isSuperAdminActor_(actorId)) {
+    var props = PropertiesService.getScriptProperties();
+    var sadmHash = props.getProperty('SUPER_ADMIN_HASH');
+    if (!verifyPasswordHash_(currentPw, sadmHash)) {
+      return { ok: false, error: 'Current password is incorrect.' };
+    }
+    var sadmSalt = 'SADM_' + Date.now();
+    props.setProperty('SUPER_ADMIN_SALT', sadmSalt);
+    props.setProperty('SUPER_ADMIN_HASH', hashPassword_(newPw, sadmSalt));
+    return { ok: true };
+  }
+
+  var sheet = getSs_().getSheetByName('Users');
+  if (!sheet) return { ok: false, error: 'Users sheet not found.' };
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0]).trim().toLowerCase() === actorId) {
+      var storedHash = String(values[i][3] || '');
+      if (!verifyPasswordHash_(currentPw, storedHash)) {
+        return { ok: false, error: 'Current password is incorrect.' };
+      }
+      var newSalt = 'SALT_' + Date.now();
+      sheet.getRange(i + 1, 3).setValue(newSalt);
+      sheet.getRange(i + 1, 4).setValue(hashPassword_(newPw, newSalt));
+      return { ok: true };
+    }
+  }
+  return { ok: false, error: 'User not found in Users sheet.' };
 }
 
 function handleResetAllData_(body) {

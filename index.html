@@ -11,7 +11,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="css/styles.css?v=10" />
+  <link rel="stylesheet" href="css/styles.css?v=11" />
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -181,6 +181,7 @@
 
         <button id="app-install-btn" type="button" class="btn btn-outline btn-sm install-btn">Install App</button>
         <span id="app-installed-badge" class="badge badge-success hidden">Installed</span>
+        <button id="app-change-pw-btn" type="button" class="btn btn-outline btn-sm">Change Password</button>
         <button id="reset-demo-btn" type="button" class="btn btn-danger btn-sm hidden">Reset</button>
         <button id="logout-btn" type="button" class="btn btn-outline btn-sm">Logout</button>
       </div>
@@ -189,6 +190,41 @@
     <div id="dashboard-content" class="dashboard-container"></div>
   </div>
 
-  <script type="module" src="js/app.js?v=10"></script>
+  <!-- Change Password Modal (All Logged-in Members) -->
+  <div id="change-pw-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="change-pw-modal-title">
+    <div class="modal-card">
+      <h3 id="change-pw-modal-title">Change Password</h3>
+      <form id="change-pw-form" autocomplete="off">
+        <div class="form-group">
+          <label for="cp-current-pw">Current Password</label>
+          <div class="pw-input-wrap">
+            <input id="cp-current-pw" type="password" required />
+            <button type="button" class="pw-toggle-btn" data-toggle-pw="cp-current-pw" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="cp-new-pw">New Password (min 6 chars)</label>
+          <div class="pw-input-wrap">
+            <input id="cp-new-pw" type="password" minlength="6" required />
+            <button type="button" class="pw-toggle-btn" data-toggle-pw="cp-new-pw" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="cp-confirm-pw">Confirm New Password</label>
+          <div class="pw-input-wrap">
+            <input id="cp-confirm-pw" type="password" minlength="6" required />
+            <button type="button" class="pw-toggle-btn" data-toggle-pw="cp-confirm-pw" aria-label="Show password" aria-pressed="false">Show</button>
+          </div>
+        </div>
+        <div id="change-pw-error" class="inline-error hidden"></div>
+        <div class="modal-actions">
+          <button id="change-pw-cancel-btn" type="button" class="btn btn-secondary">Cancel</button>
+          <button id="change-pw-submit-btn" type="submit" class="btn btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js?v=11"></script>
 </body>
 </html>

@@ -922,6 +922,48 @@ export function updateSuperAdminCredentials(state, sessionUser, newId, newPasswo
   return { ok: true, state: next, user: sanitizeUser(next.superAdminAuth) };
 }
 
+export function changeOwnPassword(state, sessionUser, currentPassword, newPassword, options = {}) {
+  if (!sessionUser) return { ok: false, error: 'Not authenticated.' };
+  const curPw = String(currentPassword ?? '');
+  const nextPw = String(newPassword ?? '');
+  if (!curPw || !nextPw) {
+    return { ok: false, error: 'Current password and new password are required.' };
+  }
+  if (nextPw.length < 6) {
+    return { ok: false, error: 'New password must be at least 6 characters.' };
+  }
+
+  const next = clone(state);
+  const skipLocalVerify = Boolean(options?.skipLocalVerify);
+
+  if (sessionUser.role === ROLES.SUPER_ADMIN) {
+    if (!skipLocalVerify && !verifyPasswordHash(curPw, next.superAdminAuth?.passwordHash)) {
+      return { ok: false, error: 'Current password is incorrect.' };
+    }
+    const salt = `SADM_${Date.now()}`;
+    next.superAdminAuth.salt = salt;
+    next.superAdminAuth.passwordHash = hashPassword(nextPw, salt);
+    saveState(next);
+    return { ok: true, state: next };
+  }
+
+  const empLower = String(sessionUser.id || '').trim().toLowerCase();
+  const emp = next.employees.find((e) => String(e.id || '').trim().toLowerCase() === empLower);
+  if (!emp) {
+    if (!skipLocalVerify) return { ok: false, error: 'User record not found.' };
+    saveState(next);
+    return { ok: true, state: next };
+  }
+  if (!skipLocalVerify && emp.passwordHash && !verifyPasswordHash(curPw, emp.passwordHash)) {
+    return { ok: false, error: 'Current password is incorrect.' };
+  }
+  const salt = `SALT_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  emp.salt = salt;
+  emp.passwordHash = hashPassword(nextPw, salt);
+  saveState(next);
+  return { ok: true, state: next };
+}
+
 export function updateBackendSettings(state, sessionUser, mode, appsScriptUrl) {
   if (!sessionUser || sessionUser.role !== ROLES.SUPER_ADMIN) {
     return { ok: false, error: 'Restricted: Only Super Admin can change backend mode.' };
