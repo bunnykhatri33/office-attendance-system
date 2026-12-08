@@ -61,9 +61,114 @@ export function formatCompactAmPm(hhmm) {
   return mm === 0 ? `${h12}${suffix}` : `${h12}:${String(mm).padStart(2, '0')}${suffix}`;
 }
 
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export function parseHolidayDates(holidaysInput = []) {
+  const rawList = Array.isArray(holidaysInput)
+    ? holidaysInput
+    : String(holidaysInput || '').split(/[\s,;]+/);
+  const seen = new Set();
+  for (const item of rawList) {
+    const ymd = normalizeDateToYmd(item);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+      seen.add(ymd);
+    }
+  }
+  return [...seen].sort();
+}
+
+export function isHolidayDate(dateStr, holidaysInput = []) {
+  const ymd = normalizeDateToYmd(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  return parseHolidayDates(holidaysInput).includes(ymd);
+}
+
+export function isScheduledWeekOffDate(emp, dateStr) {
+  const weekOffDay = String(emp?.weekOffDay || 'None').trim();
+  if (!weekOffDay || weekOffDay === 'None') return false;
+  const ymd = normalizeDateToYmd(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  const joinYmd = normalizeDateToYmd(emp?.joinDate);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(joinYmd) && ymd < joinYmd) return false;
+  const d = new Date(`${ymd}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return false;
+  return WEEKDAY_NAMES[d.getDay()] === weekOffDay;
+}
+
+export function evaluateShiftLateInfo(emp, rec, graceMinutes = DEFAULT_SHIFT.gracePeriodMinutes) {
+  const shiftStart = String(emp?.shiftStart || DEFAULT_SHIFT.shiftStart).trim() || DEFAULT_SHIFT.shiftStart;
+  const grace = Math.max(0, Number(graceMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15));
+  const shiftStartMin = parseTimeToMinutes(shiftStart);
+  const inMin = parseTimeToMinutes(rec?.checkIn);
+  const rawLateMinutes =
+    inMin !== null && shiftStartMin !== null ? Math.max(0, inMin - shiftStartMin) : 0;
+  const isWorkStatus = rec?.status === 'PRESENT' || rec?.status === 'HALF_DAY';
+  const isLate = Boolean(isWorkStatus && !rec?.approvedTimingAdjustment && rawLateMinutes > grace);
+  return {
+    isLate,
+    lateMinutes: isLate ? rawLateMinutes : 0,
+    rawLateMinutes,
+    graceMinutes: grace,
+    shiftStart,
+  };
+}
+
+export function calculateCompOffSummary(
+  employee,
+  attendance = [],
+  leaves = [],
+  referenceDate = new Date(),
+  holidays = []
+) {
+  if (!employee) return { earnedCompOff: 0, usedCompOff: 0, remainingCompOff: 0 };
+  const year = referenceDate.getFullYear();
+  const empIdLower = String(employee.id).toLowerCase();
+  const holidayList = parseHolidayDates(holidays);
+
+  let earnedCompOff = 0;
+  for (const rec of attendance || []) {
+    if (String(rec.empId).toLowerCase() !== empIdLower) continue;
+    if (rec.status !== 'PRESENT' && rec.status !== 'HALF_DAY') continue;
+    const ymd = normalizeDateToYmd(rec.date);
+    if (!ymd.startsWith(`${year}-`)) continue;
+    const isWoOrHol =
+      rec.workedOnWeekOff === true ||
+      Number(rec.compOffEarned || 0) > 0 ||
+      isScheduledWeekOffDate(employee, ymd) ||
+      holidayList.includes(ymd);
+    if (!isWoOrHol) continue;
+    const units =
+      Number(rec.compOffEarned || 0) > 0
+        ? Number(rec.compOffEarned)
+        : rec.status === 'HALF_DAY'
+        ? 0.5
+        : 1;
+    earnedCompOff += units;
+  }
+
+  const usedCompOff = (leaves || [])
+    .filter(
+      (lv) =>
+        String(lv.empId).toLowerCase() === empIdLower &&
+        lv.status === 'APPROVED' &&
+        Number(lv.year) === year &&
+        lv.type === 'CO'
+    )
+    .reduce((sum, lv) => sum + Number(lv.days || 0), 0);
+
+  earnedCompOff = round2(earnedCompOff);
+  const roundedUsed = round2(usedCompOff);
+  return {
+    earnedCompOff,
+    usedCompOff: roundedUsed,
+    remainingCompOff: Math.max(0, round2(earnedCompOff - roundedUsed)),
+  };
+}
+
 export function evaluateShiftAttendanceStatus(emp, rec, approvedLeave = null, todayStr = '') {
+  const resolveLeaveCode = (lv) => (lv.type === 'CO' ? 'CO' : lv.type === 'EL' ? 'EL' : 'SL');
   if (!rec) {
-    if (approvedLeave) return approvedLeave.type === 'EL' ? 'EL' : 'SL';
+    if (approvedLeave) return resolveLeaveCode(approvedLeave);
     return 'LEAVE_OFF';
   }
   if (rec.manualOverrideStatus) {
@@ -73,7 +178,7 @@ export function evaluateShiftAttendanceStatus(emp, rec, approvedLeave = null, to
     return 'WEEK_OFF';
   }
   if (rec.status === 'LEAVE_OFF') {
-    if (approvedLeave) return approvedLeave.type === 'EL' ? 'EL' : 'SL';
+    if (approvedLeave) return resolveLeaveCode(approvedLeave);
     return 'LEAVE_OFF';
   }
   if (rec.checkIn && !rec.checkOut && todayStr && rec.date < todayStr) {
@@ -129,8 +234,15 @@ function getEligibleMonthsInYear(joinDateStr, year, upToMonth) {
 /**
  * Earned Leave: 1.5/month, Jan–Dec carry forward, expires after 31 Dec, resets 1 Jan.
  * Sick Leave: 4/year (Jan–Dec), resets 1 Jan.
+ * Comp-Off: accrued when working on assigned Week-Off or Holiday (+1 full day, +0.5 half day).
  */
-export function calculateLeaveBalances(employee, leaves, referenceDate = new Date()) {
+export function calculateLeaveBalances(
+  employee,
+  leaves,
+  referenceDate = new Date(),
+  attendance = [],
+  holidays = []
+) {
   const year = referenceDate.getFullYear();
   const month = referenceDate.getMonth() + 1;
   const prevYear = year - 1;
@@ -172,6 +284,7 @@ export function calculateLeaveBalances(employee, leaves, referenceDate = new Dat
   const advanceDebtEL = Math.max(0, round2(usedELThisYear - accruedEL));
   const annualRemainingEL = Math.max(0, round2(annualMaxEL - usedELThisYear));
   const remainingSL = Math.max(0, round2(LEAVE_POLICY.SL_PER_YEAR - usedSLThisYear));
+  const compOff = calculateCompOffSummary(employee, attendance, leaves, referenceDate, holidays);
 
   return {
     year,
@@ -186,6 +299,9 @@ export function calculateLeaveBalances(employee, leaves, referenceDate = new Dat
     slQuota: LEAVE_POLICY.SL_PER_YEAR,
     usedSL: usedSLThisYear,
     remainingSL,
+    earnedCompOff: compOff.earnedCompOff,
+    usedCompOff: compOff.usedCompOff,
+    remainingCompOff: compOff.remainingCompOff,
     cycleLabel: `${year}-01-01 to ${year}-12-31`,
   };
 }
@@ -198,38 +314,78 @@ export function calculateLeaveBalances(employee, leaves, referenceDate = new Dat
  *   Actual Worked Hours = sum of (Check-Out - Check-In) hours on PRESENT/HALF_DAY days
  *   Hours Difference = Actual Worked Hours - Present Expected Hours
  */
-export function calculateMonthlySalaryCut(employee, attendance, leaves, year, month) {
+export function calculateMonthlySalaryCut(employee, attendance, leaves, year, month, options = {}) {
   const ym = `${year}-${String(month).padStart(2, '0')}`;
   const empIdLower = String(employee.id).toLowerCase();
   const dailyShiftHours = calculateShiftHours(employee.shiftStart, employee.shiftEnd);
+  const gracePeriodMinutes = Math.max(
+    0,
+    Number(options.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15)
+  );
+  const holidays = parseHolidayDates(options.holidays || []);
 
   const empAttendance = (attendance || []).filter(
     (rec) =>
       String(rec.empId).toLowerCase() === empIdLower &&
       typeof rec.date === 'string' &&
-      rec.date.startsWith(ym)
+      normalizeDateToYmd(rec.date).startsWith(ym)
   );
 
   let presentDays = 0;
+  let fullPresentDays = 0;
+  let halfDays = 0;
+  let explicitWeekOffDays = 0;
+  let lateDays = 0;
+  let totalLateMinutes = 0;
+  let compOffEarnedInMonth = 0;
   let recordedOffs = 0;
   let presentExpectedHours = 0;
   let actualWorkedHours = 0;
   const offByDate = new Map();
+  const attByDate = new Map();
 
   for (const rec of empAttendance) {
+    const recYmd = normalizeDateToYmd(rec.date);
+    attByDate.set(recYmd, rec);
     if (rec.status === 'PRESENT') {
+      fullPresentDays += 1;
       presentDays += 1;
       presentExpectedHours += dailyShiftHours;
       actualWorkedHours += calculateWorkedHours(rec.checkIn, rec.checkOut);
     } else if (rec.status === 'HALF_DAY') {
+      halfDays += 1;
       presentDays += 0.5;
       presentExpectedHours += 0.5 * dailyShiftHours;
       actualWorkedHours += calculateWorkedHours(rec.checkIn, rec.checkOut);
+    } else if (rec.status === 'WEEK_OFF') {
+      explicitWeekOffDays += 1;
     }
+
+    if (rec.status === 'PRESENT' || rec.status === 'HALF_DAY') {
+      const lateInfo = evaluateShiftLateInfo(employee, rec, gracePeriodMinutes);
+      if (lateInfo.isLate) {
+        lateDays += 1;
+        totalLateMinutes += lateInfo.lateMinutes;
+      }
+      const isWoHol =
+        rec.workedOnWeekOff === true ||
+        Number(rec.compOffEarned || 0) > 0 ||
+        isScheduledWeekOffDate(employee, recYmd) ||
+        holidays.includes(recYmd);
+      if (isWoHol) {
+        compOffEarnedInMonth +=
+          Number(rec.compOffEarned || 0) > 0
+            ? Number(rec.compOffEarned)
+            : rec.status === 'HALF_DAY'
+            ? 0.5
+            : 1;
+      }
+    }
+
     const units = Number(rec.offUnits || 0);
     if (units > 0) {
       recordedOffs += units;
-      offByDate.set(rec.date, (offByDate.get(rec.date) || 0) + units);
+      offByDate.set(recYmd, (offByDate.get(recYmd) || 0) + units);
     }
   }
 
@@ -243,12 +399,18 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
 
   let approvedEL = 0;
   let approvedSL = 0;
+  let approvedCO = 0;
+  let advanceELConsumed = 0;
   let uncoveredLeaveOffs = 0;
 
   for (const lv of approvedLeavesInMonth) {
     const days = Number(lv.days || 0);
-    if (lv.type === 'EL') approvedEL += days;
+    if (lv.type === 'EL') {
+      approvedEL += days;
+      if (lv.requestKind === 'SPECIAL_ADVANCE') advanceELConsumed += days;
+    }
     if (lv.type === 'SL') approvedSL += days;
+    if (lv.type === 'CO') approvedCO += days;
 
     let recordedInSpan = 0;
     for (const [dateStr, units] of offByDate.entries()) {
@@ -261,16 +423,43 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     }
   }
 
+  const daysInMonth = getDaysInMonth(year, month); // Exact 28 / 29 / 30 / 31
+  let autoWeekOffDays = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${ym}-${String(d).padStart(2, '0')}`;
+    if (attByDate.has(dateStr)) continue;
+    const hasApprovedLv = approvedLeavesInMonth.some(
+      (lv) => normalizeDateToYmd(lv.startDate) <= dateStr && normalizeDateToYmd(lv.endDate || lv.startDate) >= dateStr
+    );
+    if (!hasApprovedLv && (isScheduledWeekOffDate(employee, dateStr) || holidays.includes(dateStr))) {
+      autoWeekOffDays += 1;
+    }
+  }
+
   const totalOffs = round2(recordedOffs + uncoveredLeaveOffs);
   approvedEL = round2(approvedEL);
   approvedSL = round2(approvedSL);
+  approvedCO = round2(approvedCO);
+  advanceELConsumed = round2(advanceELConsumed);
+  compOffEarnedInMonth = round2(compOffEarnedInMonth);
 
-  const salaryCutDays = Math.max(0, round2(totalOffs - (approvedEL + approvedSL)));
-  const daysInMonth = getDaysInMonth(year, month); // Exact 28 / 29 / 30 / 31
+  const totalApprovedPaidLeaves = round2(approvedEL + approvedSL + approvedCO);
+  const salaryCutDays = Math.max(0, round2(totalOffs - totalApprovedPaidLeaves));
+  const halfDayOffUnits = round2(halfDays * 0.5);
   const monthlySalary = Number(employee.monthlySalary || 0);
   const dailyRate = daysInMonth > 0 ? monthlySalary / daysInMonth : 0;
   const deductionAmount = Math.round(salaryCutDays * dailyRate);
+  const halfDayDeductionAmount = Math.round(Math.min(salaryCutDays, halfDayOffUnits) * dailyRate);
+  const unpaidLeaveDeductionAmount = Math.max(0, deductionAmount - halfDayDeductionAmount);
   const netPayable = Math.max(0, Math.round(monthlySalary - deductionAmount));
+
+  const balAtMonthEnd = calculateLeaveBalances(
+    employee,
+    leaves,
+    new Date(year, month - 1, daysInMonth),
+    attendance,
+    holidays
+  );
 
   presentExpectedHours = round2(presentExpectedHours);
   actualWorkedHours = round2(actualWorkedHours);
@@ -284,14 +473,29 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     department: employee.department || '-',
     shiftStart: employee.shiftStart || DEFAULT_SHIFT.shiftStart,
     shiftEnd: employee.shiftEnd || DEFAULT_SHIFT.shiftEnd,
+    weekOffDay: employee.weekOffDay || 'None',
+    joinDate: employee.joinDate || '-',
+    gracePeriodMinutes,
     dailyShiftHours,
     year,
     month,
     daysInMonth,
     presentDays: round2(presentDays),
+    fullPresentDays,
+    halfDays,
+    halfDayOffUnits,
+    weekOffDays: explicitWeekOffDays + autoWeekOffDays,
+    lateDays,
+    totalLateMinutes,
+    compOffEarnedInMonth,
     totalOffs,
     approvedEL,
     approvedSL,
+    approvedCO,
+    totalApprovedPaidLeaves,
+    advanceELConsumed,
+    advanceDebtEL: balAtMonthEnd.advanceDebtEL,
+    unpaidLeaveDays: salaryCutDays,
     salaryCutDays,
     presentExpectedHours,
     actualWorkedHours,
@@ -299,6 +503,8 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     monthlySalary,
     periodSalary: monthlySalary,
     perDaySalary: round2(dailyRate),
+    halfDayDeductionAmount,
+    unpaidLeaveDeductionAmount,
     deductionAmount,
     netPayable,
   };
@@ -330,26 +536,47 @@ export function formatPeriodLabel(monthsList, periodKey = '1m') {
   return `${fmt(monthsList[0])} to ${fmt(monthsList[monthsList.length - 1])}`;
 }
 
-export function calculatePeriodSalaryReport(employee, attendance, leaves, year, month, periodKey = '1m') {
+export function calculatePeriodSalaryReport(
+  employee,
+  attendance,
+  leaves,
+  year,
+  month,
+  periodKey = '1m',
+  options = {}
+) {
   const monthsList = resolveReportPeriodMonths(year, month, periodKey);
   const monthlyStats = monthsList.map((ymObj) =>
-    calculateMonthlySalaryCut(employee, attendance, leaves, ymObj.year, ymObj.month)
+    calculateMonthlySalaryCut(employee, attendance, leaves, ymObj.year, ymObj.month, options)
   );
 
   const daysInMonth = monthlyStats.reduce((s, r) => s + r.daysInMonth, 0);
   const presentDays = round2(monthlyStats.reduce((s, r) => s + r.presentDays, 0));
+  const fullPresentDays = monthlyStats.reduce((s, r) => s + (r.fullPresentDays || 0), 0);
+  const halfDays = monthlyStats.reduce((s, r) => s + (r.halfDays || 0), 0);
+  const halfDayOffUnits = round2(monthlyStats.reduce((s, r) => s + (r.halfDayOffUnits || 0), 0));
+  const weekOffDays = monthlyStats.reduce((s, r) => s + (r.weekOffDays || 0), 0);
+  const lateDays = monthlyStats.reduce((s, r) => s + (r.lateDays || 0), 0);
+  const totalLateMinutes = monthlyStats.reduce((s, r) => s + (r.totalLateMinutes || 0), 0);
+  const compOffEarnedInMonth = round2(monthlyStats.reduce((s, r) => s + (r.compOffEarnedInMonth || 0), 0));
   const totalOffs = round2(monthlyStats.reduce((s, r) => s + r.totalOffs, 0));
   const approvedEL = round2(monthlyStats.reduce((s, r) => s + r.approvedEL, 0));
   const approvedSL = round2(monthlyStats.reduce((s, r) => s + r.approvedSL, 0));
+  const approvedCO = round2(monthlyStats.reduce((s, r) => s + (r.approvedCO || 0), 0));
+  const totalApprovedPaidLeaves = round2(approvedEL + approvedSL + approvedCO);
+  const advanceELConsumed = round2(monthlyStats.reduce((s, r) => s + (r.advanceELConsumed || 0), 0));
   const salaryCutDays = round2(monthlyStats.reduce((s, r) => s + r.salaryCutDays, 0));
   const presentExpectedHours = round2(monthlyStats.reduce((s, r) => s + r.presentExpectedHours, 0));
   const actualWorkedHours = round2(monthlyStats.reduce((s, r) => s + r.actualWorkedHours, 0));
   const diffHours = round2(actualWorkedHours - presentExpectedHours);
   const deductionAmount = Math.round(monthlyStats.reduce((s, r) => s + r.deductionAmount, 0));
+  const halfDayDeductionAmount = Math.round(monthlyStats.reduce((s, r) => s + (r.halfDayDeductionAmount || 0), 0));
+  const unpaidLeaveDeductionAmount = Math.max(0, deductionAmount - halfDayDeductionAmount);
   const monthlySalary = Number(employee.monthlySalary || 0);
   const periodSalary = Math.round(monthlySalary * monthsList.length);
   const netPayable = Math.max(0, periodSalary - deductionAmount);
-  const lastPerDay = monthlyStats[monthlyStats.length - 1]?.perDaySalary || 0;
+  const lastStat = monthlyStats[monthlyStats.length - 1] || {};
+  const lastPerDay = lastStat.perDaySalary || 0;
 
   return {
     empId: employee.displayId || employee.id,
@@ -359,6 +586,9 @@ export function calculatePeriodSalaryReport(employee, attendance, leaves, year, 
     department: employee.department || '-',
     shiftStart: employee.shiftStart || DEFAULT_SHIFT.shiftStart,
     shiftEnd: employee.shiftEnd || DEFAULT_SHIFT.shiftEnd,
+    weekOffDay: employee.weekOffDay || 'None',
+    joinDate: employee.joinDate || '-',
+    gracePeriodMinutes: lastStat.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15,
     year,
     month,
     periodKey,
@@ -366,9 +596,21 @@ export function calculatePeriodSalaryReport(employee, attendance, leaves, year, 
     monthCount: monthsList.length,
     daysInMonth,
     presentDays,
+    fullPresentDays,
+    halfDays,
+    halfDayOffUnits,
+    weekOffDays,
+    lateDays,
+    totalLateMinutes,
+    compOffEarnedInMonth,
     totalOffs,
     approvedEL,
     approvedSL,
+    approvedCO,
+    totalApprovedPaidLeaves,
+    advanceELConsumed,
+    advanceDebtEL: lastStat.advanceDebtEL || 0,
+    unpaidLeaveDays: salaryCutDays,
     salaryCutDays,
     presentExpectedHours,
     actualWorkedHours,
@@ -376,6 +618,8 @@ export function calculatePeriodSalaryReport(employee, attendance, leaves, year, 
     monthlySalary,
     periodSalary,
     perDaySalary: lastPerDay,
+    halfDayDeductionAmount,
+    unpaidLeaveDeductionAmount,
     deductionAmount,
     netPayable,
   };
@@ -402,6 +646,7 @@ export function resolveAttendanceStatusCategory(rec, leavesForEmployee = []) {
       rec.date <= lv.endDate
   );
   if (matchingApproved) {
+    if (matchingApproved.type === 'CO') return 'CO';
     return matchingApproved.type === 'EL' ? 'EL' : 'SL';
   }
   return 'LEAVE_OFF';
@@ -629,4 +874,67 @@ export function generateSalaryCutCsv(rows, year, month, includeSalaryColumns = t
     );
   }
   return lines.join('\r\n');
+}
+
+export function buildLeaveShareSummary(leave, employee = null, clinicName = 'Derma Redefined') {
+  const empName = employee?.name || leave?.empId || 'Employee';
+  const empCode = employee?.displayId || employee?.id || leave?.empId || '';
+  const typeLabel =
+    leave?.type === 'CO'
+      ? 'Comp-Off (CO)'
+      : leave?.type === 'SL'
+      ? 'Sick Leave (SL)'
+      : 'Earned Leave (EL)';
+  const kindTag = leave?.requestKind === 'SPECIAL_ADVANCE' ? ' [Special / Advance]' : '';
+  const lines = [
+    `*${clinicName} — Leave Request (${leave?.status || 'PENDING'})*`,
+    `Employee: ${empName} (${empCode})`,
+    `Type: ${typeLabel}${kindTag}`,
+    `Dates: ${normalizeDateToYmd(leave?.startDate)} to ${normalizeDateToYmd(leave?.endDate || leave?.startDate)} (${leave?.days || 1} day(s))`,
+    `Reason: ${leave?.reason || '-'}`,
+  ];
+  if (leave?.reviewedBy) {
+    lines.push(`Reviewed By: ${leave.reviewedBy}`);
+  }
+  return {
+    subject: `[${clinicName}] Leave Request (${leave?.status || 'PENDING'}) — ${empName} (${empCode})`,
+    body: lines.join('\n'),
+  };
+}
+
+export function buildAttendanceRequestShareSummary(req, employee = null, clinicName = 'Derma Redefined') {
+  const empName = employee?.name || req?.empId || 'Employee';
+  const empCode = employee?.displayId || req?.empId || '';
+  const inOut = `${req?.checkIn ? formatCompactAmPm(req.checkIn) : '-'} / ${req?.checkOut ? formatCompactAmPm(req.checkOut) : '-'}`;
+  const lines = [
+    `*${clinicName} — Attendance Request (${req?.status || 'PENDING'})*`,
+    `Employee: ${empName} (${empCode})`,
+    `Request: ${req?.reqType || 'MISSED_CHECK_IN'}${req?.reqType === 'TIMING_ADJUSTMENT' ? ` -> ${req?.desiredStatus || 'PRESENT'}` : ''}`,
+    `Date: ${normalizeDateToYmd(req?.date)}`,
+    `In / Out: ${inOut}`,
+    `Reason: ${req?.reason || '-'}`,
+  ];
+  if (req?.reviewedBy) {
+    lines.push(`Reviewed By: ${req.reviewedBy}`);
+  }
+  return {
+    subject: `[${clinicName}] Attendance Request (${req?.status || 'PENDING'}) — ${empName} (${empCode})`,
+    body: lines.join('\n'),
+  };
+}
+
+export function buildWhatsAppShareUrl(text, phone = '') {
+  const cleanPhone = String(phone || '').replace(/[^\d]/g, '');
+  const base = cleanPhone ? `https://wa.me/${cleanPhone}` : 'https://wa.me/';
+  return `${base}?text=${encodeURIComponent(String(text || ''))}`;
+}
+
+export function buildMailtoShareUrl(subject, body, toEmail = '') {
+  const cleanTo = String(toEmail || '').trim();
+  return `mailto:${encodeURIComponent(cleanTo)}?subject=${encodeURIComponent(String(subject || ''))}&body=${encodeURIComponent(String(body || ''))}`;
+}
+
+export function buildGmailComposeUrl(subject, body, toEmail = '') {
+  const cleanTo = String(toEmail || '').trim();
+  return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(cleanTo)}&su=${encodeURIComponent(String(subject || ''))}&body=${encodeURIComponent(String(body || ''))}`;
 }

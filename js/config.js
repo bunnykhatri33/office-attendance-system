@@ -49,6 +49,7 @@ export const LEAVE_POLICY = {
 export const DEFAULT_SHIFT = {
   shiftStart: '09:30',
   shiftEnd: '18:30',
+  gracePeriodMinutes: 15,
 };
 
 export const DEFAULT_GEOFENCE_CONFIG = {
@@ -61,6 +62,8 @@ export const DEFAULT_GEOFENCE_CONFIG = {
   maxAccuracyMeters: 100,
   maxTravelSpeedKmh: 120,
   maxTimestampAgeMs: 120000,
+  gracePeriodMinutes: 15,
+  holidays: [],
   // Marked boundary polygon enclosing clinic building & entrance near Ramprastha Rd / Maharana Pratap Marg
   polygonPoints: [
     [28.65878, 77.32318],

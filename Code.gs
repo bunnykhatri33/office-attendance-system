@@ -171,6 +171,8 @@ function doPost(e) {
         return jsonResponse_(handleResetAllData_(body));
       case 'getSalaryCutReport':
         return jsonResponse_(handleGetSalaryCutReport_(body));
+      case 'sendNotificationEmail':
+        return jsonResponse_(handleSendNotificationEmail_(body));
       default:
         return jsonResponse_({ ok: false, error: 'Unknown action: ' + action });
     }
@@ -339,6 +341,8 @@ function ensureInitialized_() {
     sSheet.appendRow(['maxAccuracyMeters', '100']);
     sSheet.appendRow(['maxTravelSpeedKmh', '120']);
     sSheet.appendRow(['maxTimestampAgeMs', '120000']);
+    sSheet.appendRow(['gracePeriodMinutes', '15']);
+    sSheet.appendRow(['holidays', '']);
     sSheet.appendRow(['polygonPoints', JSON.stringify(DEFAULT_POLYGON)]);
   }
 }
@@ -569,6 +573,47 @@ function handleUpdateVisibilityLock_(body) {
   return { ok: true, visibility: updated.visibility, visibilityLocks: updated.locks };
 }
 
+function normalizeYmd_(val) {
+  if (!val) return '';
+  var formatted = formatCellByHeader_('date', val);
+  var s = String(formatted || '').trim();
+  var m = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (m) {
+    return m[1] + '-' + ('0' + Number(m[2])).slice(-2) + '-' + ('0' + Number(m[3])).slice(-2);
+  }
+  return s.slice(0, 10);
+}
+
+function parseHolidays_(val) {
+  var list = Array.isArray(val) ? val : String(val || '').split(/[\s,;]+/);
+  var out = [];
+  list.forEach(function(item) {
+    var ymd = normalizeYmd_(item);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(ymd) && out.indexOf(ymd) === -1) {
+      out.push(ymd);
+    }
+  });
+  return out.sort();
+}
+
+function isHolidayDate_(dateStr, holidays) {
+  var ymd = normalizeYmd_(dateStr);
+  return parseHolidays_(holidays).indexOf(ymd) !== -1;
+}
+
+function isScheduledWeekOffDate_(emp, dateStr) {
+  var woDay = String((emp && emp.weekOffDay) || 'None').trim();
+  if (!woDay || woDay === 'None') return false;
+  var ymd = normalizeYmd_(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return false;
+  var joinYmd = normalizeYmd_(emp && emp.joinDate);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(joinYmd) && ymd < joinYmd) return false;
+  var parts = ymd.split('-');
+  var d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+  var names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  return names[d.getDay()] === woDay;
+}
+
 function getSettingsMap_() {
   var rows = sheetToObjects_('Settings');
   var map = {};
@@ -577,6 +622,7 @@ function getSettingsMap_() {
   try {
     if (map.polygonPoints) poly = JSON.parse(map.polygonPoints);
   } catch (e) {}
+  var graceVal = Number(map.gracePeriodMinutes);
   return {
     officeName: String(map.officeName || 'Derma Redefined by Dr. Sampoorna'),
     officeAddress: String(map.officeAddress || ''),
@@ -586,6 +632,8 @@ function getSettingsMap_() {
     maxAccuracyMeters: Number(map.maxAccuracyMeters || 100),
     maxTravelSpeedKmh: Number(map.maxTravelSpeedKmh || 120),
     maxTimestampAgeMs: Number(map.maxTimestampAgeMs || 120000),
+    gracePeriodMinutes: isFinite(graceVal) && map.gracePeriodMinutes !== '' && map.gracePeriodMinutes !== undefined ? graceVal : 15,
+    holidays: parseHolidays_(map.holidays),
     polygonPoints: poly
   };
 }
@@ -704,21 +752,64 @@ function handlePunchAttendance_(body) {
     return { ok: false, error: 'Already checked in today.' };
   }
 
+  var shiftStartMin = parseTimeMinutes_(actor.shiftStart || '09:30');
+  var inMin = parseTimeMinutes_(timeStr);
+  var graceMinutes = Number(cfg.gracePeriodMinutes !== undefined ? cfg.gracePeriodMinutes : 15);
+  var rawLate = (inMin !== null && shiftStartMin !== null) ? Math.max(0, inMin - shiftStartMin) : 0;
+  var isLate = rawLate > graceMinutes;
+  var lateMinutes = isLate ? rawLate : 0;
+  var workedOnWeekOff = isScheduledWeekOffDate_(actor, dateStr) || isHolidayDate_(dateStr, cfg.holidays);
+  var compOffEarned = workedOnWeekOff ? 1 : 0;
+  var noteParts = ['Approved inside marked clinic boundary'];
+  if (workedOnWeekOff) noteParts.push('WO/Holiday +1 Comp-Off');
+  if (isLate) noteParts.push('Late (' + lateMinutes + 'm after ' + (actor.shiftStart || '09:30') + ')');
+
   if (existingRowIdx !== -1 && existingStatus === 'LEAVE_OFF') {
     attSheet.getRange(existingRowIdx, 4, 1, 12).setValues([[
       timeStr, '', 'PRESENT', 0, lat, lng, Math.round(accuracy), dist, Boolean(insidePoly), 'VERIFIED',
-      'Upgraded from Leave/Off after valid inside-zone punch', nowMs
+      'Upgraded from Leave/Off after valid inside-zone punch' + (workedOnWeekOff ? ' • WO/Holiday +1 Comp-Off' : '') + (isLate ? ' • Late ' + lateMinutes + 'm' : ''), nowMs
     ]]);
   } else {
     attSheet.appendRow([
       'ATT-' + empIdLower + '-' + nowMs, empIdLower, dateStr, timeStr, '', 'PRESENT', 0,
-      lat, lng, Math.round(accuracy), dist, Boolean(insidePoly), 'VERIFIED', 'Approved inside marked clinic boundary', nowMs
+      lat, lng, Math.round(accuracy), dist, Boolean(insidePoly), 'VERIFIED', noteParts.join(' • '), nowMs
     ]);
   }
-  return { ok: true, distanceMeters: dist, date: dateStr, checkIn: timeStr };
+  return {
+    ok: true,
+    distanceMeters: dist,
+    date: dateStr,
+    checkIn: timeStr,
+    isLate: isLate,
+    lateMinutes: lateMinutes,
+    workedOnWeekOff: workedOnWeekOff,
+    compOffEarned: compOffEarned
+  };
 }
 
-function calcLeaveBalance_(emp, leaves, year, upToMonth) {
+function calcCompOffBalance_(emp, attendance, leaves, year, holidays) {
+  var empIdLower = String(emp.id).toLowerCase();
+  var earned = 0;
+  (attendance || []).forEach(function(a) {
+    if (String(a.empId).toLowerCase() !== empIdLower) return;
+    if (a.status !== 'PRESENT' && a.status !== 'HALF_DAY') return;
+    var ymd = normalizeYmd_(a.date);
+    if (ymd.indexOf(String(year) + '-') !== 0) return;
+    if (isScheduledWeekOffDate_(emp, ymd) || isHolidayDate_(ymd, holidays)) {
+      earned += (a.status === 'HALF_DAY' ? 0.5 : 1);
+    }
+  });
+  var used = (leaves || []).filter(function(l) {
+    return String(l.empId).toLowerCase() === empIdLower && l.status === 'APPROVED' && Number(l.year) === year && l.type === 'CO';
+  }).reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+  return {
+    earnedCompOff: Math.round(earned * 100) / 100,
+    usedCompOff: Math.round(used * 100) / 100,
+    remainingCompOff: Math.max(0, Math.round((earned - used) * 100) / 100)
+  };
+}
+
+function calcLeaveBalance_(emp, leaves, year, upToMonth, attendance, holidays) {
   var empIdLower = String(emp.id).toLowerCase();
   var empLeaves = leaves.filter(function(l) {
     return String(l.empId).toLowerCase() === empIdLower && l.status === 'APPROVED' && Number(l.year) === year;
@@ -728,6 +819,7 @@ function calcLeaveBalance_(emp, leaves, year, upToMonth) {
     .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
   var usedSL = empLeaves.filter(function(l) { return l.type === 'SL'; })
     .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+  var co = calcCompOffBalance_(emp, attendance || [], leaves, year, holidays || []);
 
   return {
     accruedEL: accruedEL,
@@ -735,8 +827,85 @@ function calcLeaveBalance_(emp, leaves, year, upToMonth) {
     remainingEL: Math.max(0, accruedEL - usedEL),
     slQuota: LEAVE_POLICY.SL_PER_YEAR,
     usedSL: usedSL,
-    remainingSL: Math.max(0, LEAVE_POLICY.SL_PER_YEAR - usedSL)
+    remainingSL: Math.max(0, LEAVE_POLICY.SL_PER_YEAR - usedSL),
+    earnedCompOff: co.earnedCompOff,
+    usedCompOff: co.usedCompOff,
+    remainingCompOff: co.remainingCompOff
   };
+}
+
+function findDuplicateOrConflictingLeave_(empIdLower, startDate, endDate, durationMode) {
+  var leaves = sheetToObjects_('Leaves');
+  for (var i = 0; i < leaves.length; i++) {
+    var lv = leaves[i];
+    if (String(lv.empId).toLowerCase() !== empIdLower) continue;
+    if (lv.status !== 'PENDING' && lv.status !== 'APPROVED') continue;
+    var lvStart = normalizeYmd_(lv.startDate);
+    var lvEnd = normalizeYmd_(lv.endDate || lv.startDate);
+    if (lvStart && lvEnd && startDate <= lvEnd && endDate >= lvStart) {
+      if (lv.status === 'PENDING') {
+        return 'Duplicate blocked: You already have a PENDING ' + lv.type + ' leave request for overlapping date(s) (' + lvStart + ' to ' + lvEnd + ').';
+      }
+      return 'Conflict blocked: You already have an APPROVED ' + lv.type + ' leave for overlapping date(s) (' + lvStart + ' to ' + lvEnd + ').';
+    }
+  }
+  var reqs = sheetToObjects_('AttendanceRequests');
+  for (var j = 0; j < reqs.length; j++) {
+    var rq = reqs[j];
+    if (String(rq.empId).toLowerCase() !== empIdLower || rq.status !== 'PENDING') continue;
+    var rDate = normalizeYmd_(rq.date);
+    if (rDate >= startDate && rDate <= endDate) {
+      return 'Conflict blocked: You already have a PENDING ' + rq.reqType + ' request on ' + rDate + '.';
+    }
+  }
+  var att = sheetToObjects_('Attendance');
+  for (var k = 0; k < att.length; k++) {
+    var a = att[k];
+    if (String(a.empId).toLowerCase() !== empIdLower) continue;
+    var aDate = normalizeYmd_(a.date);
+    if (aDate < startDate || aDate > endDate) continue;
+    if (a.status === 'PRESENT' || (a.status === 'HALF_DAY' && durationMode === 'FULL')) {
+      return 'Conflict blocked: Attendance is already marked ' + a.status + ' on ' + aDate + '.';
+    }
+  }
+  return null;
+}
+
+function findDuplicateOrConflictingAttendanceRequest_(empIdLower, dateStr, reqType) {
+  var reqs = sheetToObjects_('AttendanceRequests');
+  for (var i = 0; i < reqs.length; i++) {
+    var r = reqs[i];
+    if (String(r.empId).toLowerCase() === empIdLower && r.status === 'PENDING' && normalizeYmd_(r.date) === dateStr) {
+      return 'Duplicate blocked: A PENDING ' + r.reqType + ' request already exists for ' + dateStr + '.';
+    }
+  }
+  var leaves = sheetToObjects_('Leaves');
+  for (var j = 0; j < leaves.length; j++) {
+    var lv = leaves[j];
+    if (String(lv.empId).toLowerCase() !== empIdLower) continue;
+    if (lv.status !== 'PENDING' && lv.status !== 'APPROVED') continue;
+    var lvStart = normalizeYmd_(lv.startDate);
+    var lvEnd = normalizeYmd_(lv.endDate || lv.startDate);
+    if (lvStart && lvEnd && dateStr >= lvStart && dateStr <= lvEnd) {
+      return 'Conflict blocked: You already have a ' + lv.status + ' ' + lv.type + ' leave covering ' + dateStr + '.';
+    }
+  }
+  var att = sheetToObjects_('Attendance');
+  for (var k = 0; k < att.length; k++) {
+    var a = att[k];
+    if (String(a.empId).toLowerCase() === empIdLower && normalizeYmd_(a.date) === dateStr) {
+      if (reqType === 'MISSED_CHECK_IN' && (a.status === 'PRESENT' || a.status === 'HALF_DAY') && a.checkIn) {
+        return 'Conflict blocked: Check-In is already recorded for ' + dateStr + '.';
+      }
+      if (reqType === 'MISSED_CHECK_OUT' && a.checkOut) {
+        return 'Conflict blocked: Check-Out is already recorded for ' + dateStr + '.';
+      }
+      if (reqType === 'WEEK_OFF' && a.status === 'WEEK_OFF') {
+        return 'Duplicate blocked: Week Off (WO) is already marked for ' + dateStr + '.';
+      }
+    }
+  }
+  return null;
 }
 
 function handleApplyLeave_(body) {
@@ -750,7 +919,8 @@ function handleApplyLeave_(body) {
   }
 
   var requestKind = body.requestKind === 'SPECIAL_ADVANCE' ? 'SPECIAL_ADVANCE' : 'REGULAR';
-  var type = body.type === 'SL' ? 'SL' : 'EL';
+  var type = (body.type === 'SL' || body.type === 'CO') ? body.type : 'EL';
+  var durationMode = body.durationMode === 'HALF' ? 'HALF' : 'FULL';
   var days = Math.round(Number(body.days) * 2) / 2;
   if (!isFinite(days) || days <= 0) {
     return { ok: false, error: 'Invalid leave days.' };
@@ -759,14 +929,33 @@ function handleApplyLeave_(body) {
     return { ok: false, error: 'Sick Leave (SL) is Full Day (1.0) only. Half Day is not allowed.' };
   }
 
-  var startDate = String(body.startDate || '');
-  var endDate = String(body.endDate || startDate);
+  var startDate = normalizeYmd_(body.startDate || '');
+  var endDate = normalizeYmd_(body.endDate || startDate);
+  if (!startDate || !endDate || endDate < startDate) {
+    return { ok: false, error: 'Invalid leave date range.' };
+  }
   var parts = startDate.split('-');
   var year = Number(parts[0]);
   var month = Number(parts[1]);
 
-  var bal = calcLeaveBalance_(actor, sheetToObjects_('Leaves'), year, month);
-  if (requestKind === 'REGULAR') {
+  var empIdLower = String(actor.id).toLowerCase();
+  var dupErr = findDuplicateOrConflictingLeave_(empIdLower, startDate, endDate, durationMode);
+  if (dupErr) {
+    return { ok: false, error: dupErr };
+  }
+
+  var allLeaves = sheetToObjects_('Leaves');
+  var allAtt = sheetToObjects_('Attendance');
+  var cfg = getSettingsMap_();
+  var bal = calcLeaveBalance_(actor, allLeaves, year, month, allAtt, cfg.holidays);
+  if (type === 'CO') {
+    if (bal.remainingCompOff <= 0) {
+      return { ok: false, error: 'Comp-Off balance is 0. Work on a Week-Off or Holiday to accrue Comp-Off.' };
+    }
+    if (days > bal.remainingCompOff) {
+      return { ok: false, error: 'Insufficient Comp-Off balance (' + bal.remainingCompOff + ' available).' };
+    }
+  } else if (requestKind === 'REGULAR') {
     var now = new Date();
     var isFutureMonth = year > now.getFullYear() || (year === now.getFullYear() && (month - 1) > now.getMonth());
     if (type === 'EL') {
@@ -791,7 +980,7 @@ function handleApplyLeave_(body) {
       }
     }
   } else {
-    var yearEndBal = calcLeaveBalance_(actor, sheetToObjects_('Leaves'), year, 12);
+    var yearEndBal = calcLeaveBalance_(actor, allLeaves, year, 12, allAtt, cfg.holidays);
     if (type === 'EL' && (yearEndBal.remainingEL <= 0 || days > yearEndBal.remainingEL)) {
       return { ok: false, error: 'Exceeds Jan-Dec annual EL ceiling (' + yearEndBal.remainingEL + ' available).' };
     }
@@ -829,6 +1018,14 @@ function handleReviewLeave_(body) {
         return { ok: false, error: requester.role + ' leave can only be approved by an upper role.' };
       }
       var status = body.decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
+      if (status === 'APPROVED' && String(values[i][2]) === 'CO') {
+        var lvYear = Number(values[i][6] || new Date().getFullYear());
+        var lvDays = Number(values[i][3] || 0);
+        var coBal = calcLeaveBalance_(requester, sheetToObjects_('Leaves'), lvYear, 12, sheetToObjects_('Attendance'), getSettingsMap_().holidays);
+        if (lvDays > coBal.remainingCompOff) {
+          return { ok: false, error: 'Cannot approve: employee only has ' + coBal.remainingCompOff + ' Comp-Off remaining.' };
+        }
+      }
       sheet.getRange(i + 1, 10).setValue(status);
       sheet.getRange(i + 1, 11).setValue(actor.displayId || actor.id);
       return { ok: true, status: status };
@@ -1008,9 +1205,14 @@ function handleUpdateSettings_(body) {
   var values = sheet.getDataRange().getValues();
   var updates = body.settings || {};
   Object.keys(updates).forEach(function(k) {
-    var val = (k === 'polygonPoints' && typeof updates[k] !== 'string')
-      ? JSON.stringify(updates[k])
-      : String(updates[k]);
+    var val;
+    if (k === 'polygonPoints' && typeof updates[k] !== 'string') {
+      val = JSON.stringify(updates[k]);
+    } else if (k === 'holidays') {
+      val = parseHolidays_(updates[k]).join(',');
+    } else {
+      val = String(updates[k]);
+    }
     var updated = false;
     for (var i = 1; i < values.length; i++) {
       if (values[i][0] === k) {
@@ -1104,9 +1306,11 @@ function handleMarkWeekOff_(body) {
   if (actor.role === 'Owner' || actor.role === 'Super Admin') {
     return { ok: false, error: 'Disabled for Owner and Super Admin.' };
   }
-  var dateStr = String(body.date || '').trim();
+  var dateStr = normalizeYmd_(body.date || '');
   if (!dateStr) return { ok: false, error: 'Date is required.' };
   var empLower = String(actor.id).toLowerCase();
+  var dupErr = findDuplicateOrConflictingAttendanceRequest_(empLower, dateStr, 'WEEK_OFF');
+  if (dupErr) return { ok: false, error: dupErr };
   var attSh = getSs_().getSheetByName('Attendance');
   var attVals = attSh.getDataRange().getValues();
   for (var i = 1; i < attVals.length; i++) {
@@ -1128,7 +1332,7 @@ function handleSubmitAttendanceRequest_(body) {
     return { ok: false, error: 'Self-attendance regularization is disabled for Owner and Super Admin.' };
   }
   var reqType = String(body.reqType || 'MISSED_CHECK_IN');
-  var dateStr = String(body.date || '').trim();
+  var dateStr = normalizeYmd_(body.date || '');
   var checkIn = String(body.checkIn || '').trim();
   var checkOut = String(body.checkOut || '').trim();
   var desiredStatus = body.desiredStatus === 'HALF_DAY' ? 'HALF_DAY' : 'PRESENT';
@@ -1136,15 +1340,20 @@ function handleSubmitAttendanceRequest_(body) {
   if (!dateStr || !reason) {
     return { ok: false, error: 'Date and reason are required.' };
   }
+  var empLower = String(actor.id).toLowerCase();
+  var dupErr = findDuplicateOrConflictingAttendanceRequest_(empLower, dateStr, reqType);
+  if (dupErr) {
+    return { ok: false, error: dupErr };
+  }
   var ss = getSs_();
   var sh = ss.getSheetByName('AttendanceRequests');
   if (!sh) {
     sh = ss.insertSheet('AttendanceRequests');
     sh.appendRow(['id', 'empId', 'reqType', 'date', 'checkIn', 'checkOut', 'desiredStatus', 'reason', 'status', 'reviewedBy', 'createdAt']);
   }
-  var id = 'ARQ-' + String(actor.id).toLowerCase() + '-' + Date.now();
+  var id = 'ARQ-' + empLower + '-' + Date.now();
   sh.appendRow([
-    id, String(actor.id).toLowerCase(), reqType, dateStr, checkIn, checkOut, desiredStatus,
+    id, empLower, reqType, dateStr, checkIn, checkOut, desiredStatus,
     reason, 'PENDING', '', new Date().toISOString().slice(0, 10)
   ]);
   return { ok: true, id: id };
@@ -1275,14 +1484,22 @@ function handleGetSalaryCutReport_(body) {
   });
   var attendance = sheetToObjects_('Attendance');
   var leaves = sheetToObjects_('Leaves');
+  var cfg = getSettingsMap_();
+  var graceMinutes = Number(cfg.gracePeriodMinutes !== undefined ? cfg.gracePeriodMinutes : 15);
 
   var rows = users.map(function(emp) {
     var empLower = String(emp.id).toLowerCase();
     var totalDays = 0;
     var presentDays = 0;
+    var halfDays = 0;
+    var weekOffDays = 0;
+    var lateDays = 0;
+    var totalLateMinutes = 0;
     var totalOffs = 0;
     var approvedEL = 0;
     var approvedSL = 0;
+    var approvedCO = 0;
+    var advanceELConsumed = 0;
     var salaryCutDays = 0;
     var deductionAmount = 0;
     var presentExpectedHours = 0;
@@ -1300,18 +1517,27 @@ function handleGetSalaryCutReport_(body) {
       totalDays += daysInM;
 
       var att = attendance.filter(function(a) {
-        return String(a.empId).toLowerCase() === empLower && String(a.date).indexOf(ymStr) === 0;
+        return String(a.empId).toLowerCase() === empLower && normalizeYmd_(a.date).indexOf(ymStr) === 0;
       });
       var mPresent = 0;
       var mExpectedHrs = 0;
       var mWorkedHrs = 0;
+      var attByDate = {};
       att.forEach(function(a) {
+        var aYmd = normalizeYmd_(a.date);
+        attByDate[aYmd] = a;
         var unit = a.status === 'PRESENT' ? 1 : (a.status === 'HALF_DAY' ? 0.5 : 0);
+        if (a.status === 'HALF_DAY') halfDays += 1;
+        if (a.status === 'WEEK_OFF') weekOffDays += 1;
         if (unit > 0) {
           mPresent += unit;
           mExpectedHrs += dailyShiftHrs * unit;
           var inM = parseTimeMinutes_(a.checkIn);
           var outM = parseTimeMinutes_(a.checkOut);
+          if (inM !== null && sMin !== null && (inM - sMin) > graceMinutes) {
+            lateDays += 1;
+            totalLateMinutes += (inM - sMin);
+          }
           if (inM !== null && outM !== null && outM > inM) {
             mWorkedHrs += (outM - inM) / 60;
           } else {
@@ -1326,9 +1552,19 @@ function handleGetSalaryCutReport_(body) {
       });
       var mEL = approved.filter(function(l) { return l.type === 'EL'; })
         .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+      var mAdvEL = approved.filter(function(l) { return l.type === 'EL' && l.requestKind === 'SPECIAL_ADVANCE'; })
+        .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
       var mSL = approved.filter(function(l) { return l.type === 'SL'; })
         .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
-      var mCut = Math.max(0, mOffs - (mEL + mSL));
+      var mCO = approved.filter(function(l) { return l.type === 'CO'; })
+        .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+      for (var dNum = 1; dNum <= daysInM; dNum++) {
+        var dStr = ymStr + '-' + (dNum < 10 ? '0' + dNum : String(dNum));
+        if (!attByDate[dStr] && (isScheduledWeekOffDate_(emp, dStr) || isHolidayDate_(dStr, cfg.holidays))) {
+          weekOffDays += 1;
+        }
+      }
+      var mCut = Math.max(0, mOffs - (mEL + mSL + mCO));
       var perDay = daysInM > 0 ? monthlySalary / daysInM : 0;
       lastPerDay = Math.round(perDay * 100) / 100;
 
@@ -1336,6 +1572,8 @@ function handleGetSalaryCutReport_(body) {
       totalOffs += mOffs;
       approvedEL += mEL;
       approvedSL += mSL;
+      approvedCO += mCO;
+      advanceELConsumed += mAdvEL;
       salaryCutDays += mCut;
       deductionAmount += Math.round(mCut * perDay);
       presentExpectedHours += mExpectedHrs;
@@ -1352,12 +1590,20 @@ function handleGetSalaryCutReport_(body) {
       role: emp.role,
       daysInMonth: totalDays,
       presentDays: presentDays,
+      halfDays: halfDays,
+      weekOffDays: weekOffDays,
+      lateDays: lateDays,
+      totalLateMinutes: totalLateMinutes,
+      gracePeriodMinutes: graceMinutes,
       presentExpectedHours: presentExpectedHours,
       actualWorkedHours: actualWorkedHours,
       diffHours: diffHours,
       totalOffs: totalOffs,
       approvedEL: approvedEL,
       approvedSL: approvedSL,
+      approvedCO: approvedCO,
+      advanceELConsumed: advanceELConsumed,
+      unpaidLeaveDays: salaryCutDays,
       salaryCutDays: salaryCutDays
     };
     if (showSalaryCols) {
@@ -1427,4 +1673,21 @@ function handleGetDashboardData_(body) {
     leaves: leaves,
     attendanceRequests: filterByActor(sheetToObjects_('AttendanceRequests'))
   };
+}
+
+function handleSendNotificationEmail_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor) return { ok: false, error: 'Unauthorized.' };
+  var to = String(body.to || '').trim();
+  var subject = String(body.subject || '').trim();
+  var message = String(body.body || '').trim();
+  if (!to || !subject || !message) {
+    return { ok: false, error: 'Recipient email, subject, and message are required.' };
+  }
+  try {
+    MailApp.sendEmail(to, subject, message);
+    return { ok: true, sentTo: to };
+  } catch (err) {
+    return { ok: false, error: 'Email send failed: ' + (err && err.message ? err.message : String(err)) };
+  }
 }

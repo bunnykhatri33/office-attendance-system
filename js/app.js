@@ -20,10 +20,19 @@ import {
   parseTimeToMinutes,
   formatCompactAmPm,
   evaluateShiftAttendanceStatus,
+  evaluateShiftLateInfo,
+  isHolidayDate,
+  isScheduledWeekOffDate,
+  parseHolidayDates,
   normalizeDateToYmd,
   parsePolygonPointsText,
   evaluateGeofenceAndAntiSpoof,
   generateSalaryCutCsv,
+  buildLeaveShareSummary,
+  buildAttendanceRequestShareSummary,
+  buildWhatsAppShareUrl,
+  buildMailtoShareUrl,
+  buildGmailComposeUrl,
 } from './leave-engine.js';
 import {
   loadState,
@@ -39,6 +48,8 @@ import {
   updateVisibilityLock,
   punchAttendance,
   applyLeave,
+  findDuplicateOrConflictingLeave,
+  findDuplicateOrConflictingAttendanceRequest,
   canActorReviewLeave,
   reviewLeave,
   submitAttendanceRequest,
@@ -111,12 +122,255 @@ let sessionUser = loadSession();
 let loginMode = 'normal'; // 'normal' | 'admin'
 let currentLang = sessionUser ? getDefaultLanguageForRole(sessionUser.role) : getDefaultLanguageForLoginTab(loginMode);
 let activeTab = 'main';
+let activeMobileTab = 'punch';
 let activeMonthStr = getCurrentYearMonth();
 let activeReportPeriod = '1m';
 let activeLeaveTab = 'REGULAR';
 let editingUserId = null;
 let editingSalaryUserId = null;
 let deferredInstallPrompt = null;
+
+const COLLAPSED_SECTIONS_KEY = 'oas_collapsed_sections_v1';
+
+function loadCollapsedSections() {
+  try {
+    if (typeof localStorage === 'undefined') return new Set();
+    const raw = localStorage.getItem(COLLAPSED_SECTIONS_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr : []);
+  } catch {
+    return new Set();
+  }
+}
+
+let collapsedSections = loadCollapsedSections();
+
+function saveCollapsedSections() {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(COLLAPSED_SECTIONS_KEY, JSON.stringify([...collapsedSections]));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function isSectionCollapsed(sectionId) {
+  return collapsedSections.has(sectionId);
+}
+
+function renderCollapseToggleBtn(sectionId) {
+  const collapsed = isSectionCollapsed(sectionId);
+  return `<button type="button" class="section-collapse-btn no-print" data-collapse-toggle="${escapeHtml(sectionId)}" aria-expanded="${collapsed ? 'false' : 'true'}">${collapsed ? `▸ ${escapeHtml(tr('expandBtn'))}` : `▾ ${escapeHtml(tr('collapseBtn'))}`}</button>`;
+}
+
+function getSectionNavClass(navGroup) {
+  if (!navGroup || activeMobileTab === 'all') return '';
+  return activeMobileTab === navGroup ? '' : 'mobile-tab-hidden';
+}
+
+function getMobileNavTabs(role, allowOwnerVis = false) {
+  if (role === ROLES.STAFF) {
+    return [
+      { id: 'punch', label: tr('navPunch') },
+      { id: 'leaves', label: tr('navLeaves') },
+      { id: 'reports', label: tr('navReports') },
+      { id: 'all', label: tr('navAll') },
+    ];
+  }
+  if (role === ROLES.OWNER) {
+    return [
+      { id: 'queue', label: tr('navQueue') },
+      { id: 'reports', label: tr('navReports') },
+      ...(allowOwnerVis ? [{ id: 'controls', label: tr('navControls') }] : []),
+      { id: 'all', label: tr('navAll') },
+    ];
+  }
+  return [
+    { id: 'punch', label: tr('navPunch') },
+    { id: 'leaves', label: tr('navLeaves') },
+    { id: 'queue', label: tr('navQueue') },
+    { id: 'reports', label: tr('navReports') },
+    { id: 'all', label: tr('navAll') },
+  ];
+}
+
+function renderMobileNavBar(tabs) {
+  if (!tabs || !tabs.length) return '';
+  if (!tabs.some((tb) => tb.id === activeMobileTab)) {
+    activeMobileTab = tabs[0].id;
+  }
+  return `
+    <nav class="mobile-nav-bar no-print" aria-label="Mobile Navigation">
+      ${tabs
+        .map(
+          (tb) => `
+        <button
+          type="button"
+          class="mobile-nav-btn ${activeMobileTab === tb.id ? 'active' : ''}"
+          data-mobile-tab="${escapeHtml(tb.id)}"
+        >
+          ${escapeHtml(tb.label)}
+        </button>
+      `
+        )
+        .join('')}
+    </nav>
+  `;
+}
+
+function renderShareActionsHtml(summaryObj, toEmail = '') {
+  const waHref = buildWhatsAppShareUrl(summaryObj.body);
+  const mailHref = buildMailtoShareUrl(summaryObj.subject, summaryObj.body, toEmail);
+  const gmailHref = buildGmailComposeUrl(summaryObj.subject, summaryObj.body, toEmail);
+  return `
+    <div class="share-actions-row no-print">
+      <a class="btn-xs btn-wa" href="${escapeHtml(waHref)}" target="_blank" rel="noopener noreferrer">${escapeHtml(tr('shareWhatsAppBtn'))}</a>
+      <a class="btn-xs btn-mail" href="${escapeHtml(mailHref)}">${escapeHtml(tr('sendEmailBtn'))}</a>
+      <a class="btn-xs btn-gmail" href="${escapeHtml(gmailHref)}" target="_blank" rel="noopener noreferrer">Gmail</a>
+    </div>
+  `;
+}
+
+function openSalarySlipModal(empRawId) {
+  const emp = appState.employees.find(
+    (e) => String(e.id).toLowerCase() === String(empRawId || '').toLowerCase()
+  );
+  const modal = document.getElementById('salary-slip-modal');
+  const bodyEl = document.getElementById('salary-slip-body');
+  const titleEl = document.getElementById('salary-slip-title');
+  if (!emp || !modal || !bodyEl) return;
+
+  const { year, month } = parseActiveYearMonth();
+  const reportOpts = {
+    gracePeriodMinutes: Number(appState.geofence?.gracePeriodMinutes ?? 15),
+    holidays: appState.geofence?.holidays || [],
+  };
+  const r = calculatePeriodSalaryReport(
+    emp,
+    appState.attendance,
+    appState.leaves,
+    year,
+    month,
+    activeReportPeriod,
+    reportOpts
+  );
+  const isOwnSlip = String(emp.id).toLowerCase() === String(sessionUser?.id || '').toLowerCase();
+  const showSlipSalary =
+    hasPermission(appState, sessionUser?.role, 'showSalaryColumns') ||
+    (isOwnSlip && sessionUser?.role === ROLES.STAFF);
+  const clinicName = appState.geofence?.officeName || 'Derma Redefined';
+
+  if (titleEl) {
+    titleEl.textContent = `${tr('salarySlipTitle')} — ${r.name} (${r.periodLabel})`;
+  }
+
+  bodyEl.innerHTML = `
+    <div class="slip-header">
+      <div>
+        <h3 style="margin:0;font-size:1.05rem">${escapeHtml(clinicName)}</h3>
+        <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px">${escapeHtml(appState.geofence?.officeAddress || '')}</div>
+      </div>
+      <div style="text-align:right">
+        <div class="badge badge-role">PAYSLIP / ATTENDANCE SUMMARY</div>
+        <div class="mono" style="font-size:0.8rem;margin-top:4px">${escapeHtml(r.periodLabel)} (${r.daysInMonth} days)</div>
+      </div>
+    </div>
+
+    <div class="slip-meta-grid">
+      <div><strong>Employee:</strong> ${escapeHtml(r.name)} (<span class="mono">${escapeHtml(r.empId)}</span>)</div>
+      <div><strong>Role / Dept:</strong> ${escapeHtml(r.role)} • ${escapeHtml(r.department)}</div>
+      <div><strong>Shift &amp; Grace:</strong> ${escapeHtml(r.shiftStart)}–${escapeHtml(r.shiftEnd)} (${r.gracePeriodMinutes}m grace)</div>
+      <div><strong>Week-Off Day:</strong> ${escapeHtml(r.weekOffDay)}</div>
+      <div><strong>Joining Date:</strong> ${escapeHtml(r.joinDate)}</div>
+      <div><strong>Working Hours:</strong> ${r.actualWorkedHours}h / ${r.presentExpectedHours}h exp. (${r.diffHours >= 0 ? `+${r.diffHours}` : r.diffHours}h)</div>
+    </div>
+
+    <table class="slip-table">
+      <thead>
+        <tr>
+          <th>Attendance &amp; Leave Breakdown</th>
+          <th class="text-right">Count / Value</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Present Days (Full + Half-Day)</td><td class="text-right">${r.presentDays} days (${r.fullPresentDays} full, ${r.halfDays} half-day)</td></tr>
+        <tr><td>Week-Offs (Auto + Marked WO)</td><td class="text-right">${r.weekOffDays} days (Comp-Off Earned: +${r.compOffEarnedInMonth})</td></tr>
+        <tr><td>Shift Late Marks (&gt; ${r.gracePeriodMinutes}m grace)</td><td class="text-right">${r.lateDays} time(s) • ${r.totalLateMinutes} mins</td></tr>
+        <tr><td>Total Offs Recorded</td><td class="text-right">${r.totalOffs} days</td></tr>
+        <tr><td>Approved Paid Leaves (EL / SL / CO)</td><td class="text-right">EL: ${r.approvedEL} + SL: ${r.approvedSL} + CO: ${r.approvedCO} = ${r.totalApprovedPaidLeaves} days</td></tr>
+        <tr><td>Advance EL (Special / Future Debt)</td><td class="text-right">Used in period: ${r.advanceELConsumed} • Year debt: ${r.advanceDebtEL} days</td></tr>
+        <tr><td>Unpaid Leaves / Salary Cut Days</td><td class="text-right"><strong style="color:${r.salaryCutDays > 0 ? 'var(--danger)' : 'var(--success)'}">${r.salaryCutDays} days</strong> (Half-day cuts: ${r.halfDayOffUnits}, Absent/Unpaid: ${Math.max(0, Math.round((r.salaryCutDays - r.halfDayOffUnits) * 100) / 100)})</td></tr>
+      </tbody>
+    </table>
+
+    ${
+      showSlipSalary
+        ? `
+      <table class="slip-table">
+        <thead>
+          <tr>
+            <th>Payroll Earnings &amp; Deductions</th>
+            <th class="text-right">Amount (₹)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Gross Period Salary (Per-Day Rate: ₹${r.perDaySalary.toLocaleString('en-IN')})</td><td class="text-right">₹${r.periodSalary.toLocaleString('en-IN')}</td></tr>
+          <tr><td>Half-Day Deduction</td><td class="text-right">-₹${r.halfDayDeductionAmount.toLocaleString('en-IN')}</td></tr>
+          <tr><td>Unpaid Leave / Absent Deduction</td><td class="text-right">-₹${r.unpaidLeaveDeductionAmount.toLocaleString('en-IN')}</td></tr>
+          <tr><td>Total Salary-Cut Deduction (${r.salaryCutDays} days)</td><td class="text-right" style="color:var(--danger)"><strong>-₹${r.deductionAmount.toLocaleString('en-IN')}</strong></td></tr>
+          <tr class="slip-net-row"><td>Net Payable Salary</td><td class="text-right">₹${r.netPayable.toLocaleString('en-IN')}</td></tr>
+        </tbody>
+      </table>
+    `
+        : `<div class="notice-banner">Salary amount columns are hidden for your role visibility settings.</div>`
+    }
+  `;
+
+  const slipSummaryLines = [
+    `*${clinicName} — Salary Slip (${r.periodLabel})*`,
+    `Employee: ${r.name} (${r.empId}) | ${r.role}`,
+    `Present: ${r.presentDays}d (${r.halfDays} HD) | WO: ${r.weekOffDays}d | Late: ${r.lateDays} (${r.totalLateMinutes}m)`,
+    `Total Offs: ${r.totalOffs}d | Paid (EL/SL/CO): ${r.approvedEL}/${r.approvedSL}/${r.approvedCO} | Cut: ${r.salaryCutDays}d`,
+    ...(showSlipSalary
+      ? [`Gross: ₹${r.periodSalary.toLocaleString('en-IN')} | Deduction: ₹${r.deductionAmount.toLocaleString('en-IN')} | Net Payable: ₹${r.netPayable.toLocaleString('en-IN')}`]
+      : []),
+  ];
+  const slipSubject = `[${clinicName}] Salary Slip (${r.periodLabel}) — ${r.name} (${r.empId})`;
+  const slipText = slipSummaryLines.join('\n');
+  const waBtn = document.getElementById('slip-share-wa-btn');
+  const mailBtn = document.getElementById('slip-share-mail-btn');
+  if (waBtn) waBtn.href = buildWhatsAppShareUrl(slipText);
+  if (mailBtn) mailBtn.href = buildMailtoShareUrl(slipSubject, slipText, emp.email || '');
+
+  modal.classList.remove('hidden');
+}
+
+function bindDashboardCommonEvents() {
+  document.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeMobileTab = btn.getAttribute('data-mobile-tab') || 'punch';
+      renderRoot();
+    });
+  });
+  document.querySelectorAll('[data-collapse-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const secId = btn.getAttribute('data-collapse-toggle');
+      if (!secId) return;
+      if (collapsedSections.has(secId)) collapsedSections.delete(secId);
+      else collapsedSections.add(secId);
+      saveCollapsedSections();
+      renderRoot();
+    });
+  });
+  document.querySelectorAll('[data-open-slip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const empId = btn.getAttribute('data-open-slip');
+      if (empId) openSalarySlipModal(empId);
+    });
+  });
+}
 
 function formatHoursDiffHtml(diffHours) {
   const val = Math.round((Number(diffHours || 0) + Number.EPSILON) * 100) / 100;
@@ -419,23 +673,38 @@ function renderAttendancePunchSection() {
   const g = appState.geofence;
   const todayStr = new Date().toISOString().slice(0, 10);
   const empLower = String(sessionUser.id).toLowerCase();
+  const empObj = appState.employees.find((e) => String(e.id).toLowerCase() === empLower);
   const todayRec = appState.attendance.find(
-    (a) => String(a.empId).toLowerCase() === empLower && a.date === todayStr
+    (a) => String(a.empId).toLowerCase() === empLower && normalizeDateToYmd(a.date) === todayStr
   );
+  const graceMinutes = Number(g.gracePeriodMinutes ?? 15);
+  const isWoToday = empObj && isScheduledWeekOffDate(empObj, todayStr);
+  const isHolidayToday = isHolidayDate(todayStr, g.holidays);
+  const lateInfo =
+    todayRec && (todayRec.status === 'PRESENT' || todayRec.status === 'HALF_DAY')
+      ? evaluateShiftLateInfo(empObj, todayRec, graceMinutes)
+      : null;
 
   let statusBadgeHtml = `<span class="badge badge-warning">${escapeHtml(tr('notCheckedIn'))}</span>`;
   if (todayRec?.status === 'PRESENT' || todayRec?.status === 'HALF_DAY') {
     const outPart = todayRec.checkOut ? ` | Out: ${escapeHtml(formatCompactAmPm(todayRec.checkOut))}` : '';
-    statusBadgeHtml = `<span class="badge badge-success">${escapeHtml(tr('checkedInBadge', { in: formatCompactAmPm(todayRec.checkIn), out: outPart }))}</span>`;
+    const lateBadge = lateInfo?.isLate
+      ? ` <span class="badge badge-danger" style="margin-left:6px">${escapeHtml(tr('lateLabel'))} +${lateInfo.lateMinutes}m</span>`
+      : '';
+    statusBadgeHtml = `<span class="badge badge-success">${escapeHtml(tr('checkedInBadge', { in: formatCompactAmPm(todayRec.checkIn), out: outPart }))}</span>${lateBadge}`;
   } else if (todayRec?.status === 'LEAVE_OFF') {
     statusBadgeHtml = `<span class="badge badge-danger">${escapeHtml(tr('markedLeaveOffToday'))}</span>`;
+  } else if (todayRec?.status === 'WEEK_OFF') {
+    statusBadgeHtml = `<span class="badge badge-role">WO</span>`;
   }
 
   const showSimulator =
     sessionUser.role === ROLES.OWNER || sessionUser.role === ROLES.SUPER_ADMIN;
+  const secId = 'punch-card';
+  const navCls = getSectionNavClass('punch');
 
   return `
-    <section class="card no-print">
+    <section class="card no-print ${navCls}" data-nav-group="punch" data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('punchTitle'))}</h2>
@@ -445,41 +714,54 @@ function renderAttendancePunchSection() {
             <span class="mono">(${Number(g.officeLat).toFixed(4)}, ${Number(g.officeLng).toFixed(4)})</span>
             • <strong>${escapeHtml(tr('polygonLabel'))}:</strong> ${escapeHtml(tr('verticesCount', { n: (g.polygonPoints || []).length }))}
             • <strong>${escapeHtml(tr('radiusLabel'))}:</strong> ${g.allowedRadiusMeters}m
+            • <strong>Grace:</strong> ${graceMinutes}m
           </p>
+          ${
+            isWoToday
+              ? `<span class="badge badge-role" style="margin-top:6px;display:inline-flex">${escapeHtml(tr('weekOffTodayBadge'))}</span>`
+              : isHolidayToday
+              ? `<span class="badge badge-role" style="margin-top:6px;display:inline-flex">${escapeHtml(tr('holidayTodayBadge'))}</span>`
+              : ''
+          }
         </div>
-        ${statusBadgeHtml}
-      </div>
-
-      <div class="punch-actions">
-        <button id="btn-live-checkin" type="button" class="btn btn-primary">${escapeHtml(tr('checkInLiveBtn'))}</button>
-        <button id="btn-live-checkout" type="button" class="btn btn-secondary">${escapeHtml(tr('checkOutLiveBtn'))}</button>
-      </div>
-
-      ${
-        showSimulator
-          ? `
-      <div class="sim-box">
-        <div class="sim-box-header">${escapeHtml(tr('gpsTesterHeader'))}</div>
-        <div class="form-grid">
-          <div class="form-group" style="margin-bottom:0">
-            <label for="sim-gps-scenario">${escapeHtml(tr('simScenarioLabel'))}</label>
-            <select id="sim-gps-scenario">
-              <option value="VALID_INSIDE">${escapeHtml(tr('simValidInside'))}</option>
-              <option value="OUTSIDE_ZONE">${escapeHtml(tr('simOutsideZone'))}</option>
-              <option value="MOCK_ZERO_ACC">${escapeHtml(tr('simMockZero'))}</option>
-              <option value="STALE_FIX">${escapeHtml(tr('simStaleFix'))}</option>
-              <option value="TELEPORT_JUMP">${escapeHtml(tr('simTeleport'))}</option>
-            </select>
-          </div>
-          <div class="punch-actions">
-            <button id="btn-sim-checkin" type="button" class="btn btn-dark btn-sm">${escapeHtml(tr('testCheckInBtn'))}</button>
-            <button id="btn-sim-checkout" type="button" class="btn btn-outline btn-sm">${escapeHtml(tr('testCheckOutBtn'))}</button>
-          </div>
+        <div class="card-header-actions">
+          ${statusBadgeHtml}
+          ${renderCollapseToggleBtn(secId)}
         </div>
       </div>
-      `
-          : ''
-      }
+
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
+        <div class="punch-actions">
+          <button id="btn-live-checkin" type="button" class="btn btn-primary">${escapeHtml(tr('checkInLiveBtn'))}</button>
+          <button id="btn-live-checkout" type="button" class="btn btn-secondary">${escapeHtml(tr('checkOutLiveBtn'))}</button>
+        </div>
+
+        ${
+          showSimulator
+            ? `
+        <div class="sim-box">
+          <div class="sim-box-header">${escapeHtml(tr('gpsTesterHeader'))}</div>
+          <div class="form-grid">
+            <div class="form-group" style="margin-bottom:0">
+              <label for="sim-gps-scenario">${escapeHtml(tr('simScenarioLabel'))}</label>
+              <select id="sim-gps-scenario">
+                <option value="VALID_INSIDE">${escapeHtml(tr('simValidInside'))}</option>
+                <option value="OUTSIDE_ZONE">${escapeHtml(tr('simOutsideZone'))}</option>
+                <option value="MOCK_ZERO_ACC">${escapeHtml(tr('simMockZero'))}</option>
+                <option value="STALE_FIX">${escapeHtml(tr('simStaleFix'))}</option>
+                <option value="TELEPORT_JUMP">${escapeHtml(tr('simTeleport'))}</option>
+              </select>
+            </div>
+            <div class="punch-actions">
+              <button id="btn-sim-checkin" type="button" class="btn btn-dark btn-sm">${escapeHtml(tr('testCheckInBtn'))}</button>
+              <button id="btn-sim-checkout" type="button" class="btn btn-outline btn-sm">${escapeHtml(tr('testCheckOutBtn'))}</button>
+            </div>
+          </div>
+        </div>
+        `
+            : ''
+        }
+      </div>
     </section>
   `;
 }
@@ -488,13 +770,17 @@ function bindAttendancePunchEvents() {
   const processResult = (result, actionType) => {
     if (result.state) appState = result.state;
     if (result.ok) {
-      showToast(
-        tr('punchVerifiedMsg', {
-          action: actionType === 'CHECK_OUT' ? 'Check-Out' : 'Check-In',
-          dist: result.check.distanceMeters,
-        }),
-        'success'
-      );
+      let msg = tr('punchVerifiedMsg', {
+        action: actionType === 'CHECK_OUT' ? 'Check-Out' : 'Check-In',
+        dist: result.check.distanceMeters,
+      });
+      if (result.lateInfo?.isLate) {
+        msg += ` (${tr('lateLabel')} +${result.lateInfo.lateMinutes}m)`;
+      }
+      if (result.workedOnWeekOff) {
+        msg += ` • +${result.record?.compOffEarned || 1} Comp-Off`;
+      }
+      showToast(msg, 'success');
     } else {
       showToast(
         actionType === 'CHECK_OUT'
@@ -588,6 +874,7 @@ function bindAttendancePunchEvents() {
 /* ==================== TWO SEPARATE LOG SECTIONS ==================== */
 function formatCleanStatusBadge(cat) {
   if (cat === 'PRESENT') return `<span class="badge badge-success">${escapeHtml(tr('statusPresent'))}</span>`;
+  if (cat === 'CO') return `<span class="badge badge-role">Comp-Off (CO)</span>`;
   if (cat === 'EL') return `<span class="badge badge-role">${escapeHtml(tr('statusEL'))}</span>`;
   if (cat === 'SL') return `<span class="badge badge-warning">${escapeHtml(tr('statusSL'))}</span>`;
   return `<span class="badge badge-danger">${escapeHtml(tr('statusLeaveOff'))}</span>`;
@@ -597,6 +884,7 @@ function formatMatrixCodeBadge(cat) {
   if (cat === 'PRESENT') return `<span class="code-pill code-p">P</span>`;
   if (cat === 'HALF_DAY') return `<span class="code-pill code-hd">HD</span>`;
   if (cat === 'WEEK_OFF') return `<span class="code-pill code-wo">WO</span>`;
+  if (cat === 'CO') return `<span class="code-pill code-co">CO</span>`;
   if (cat === 'EL') return `<span class="code-pill code-el">EL</span>`;
   if (cat === 'SL') return `<span class="code-pill code-sl">SL</span>`;
   return `<span class="code-pill code-l">L</span>`;
@@ -608,6 +896,8 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
   const { year, month } = parseActiveYearMonth();
   const daysInMonth = getDaysInMonth(year, month);
   const todayStr = new Date().toISOString().slice(0, 10);
+  const graceMinutes = Number(appState.geofence?.gracePeriodMinutes ?? 15);
+  const holidays = parseHolidayDates(appState.geofence?.holidays);
   const allSubjects = getReportSubjectUsers();
   const subjects = onlySelf
     ? allSubjects.filter((e) => String(e.id).toLowerCase() === empLower)
@@ -633,7 +923,6 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
         }
       }
     });
-    const shiftStartMins = parseTimeToMinutes(emp.shiftStart || '09:30');
 
     let countP = 0;
     let countHD = 0;
@@ -641,6 +930,9 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
     let countL = 0;
     let countEL = 0;
     let countSL = 0;
+    let countCO = 0;
+    let countLate = 0;
+    let totalLateMinutes = 0;
 
     const dayCells = dayNumbers.map((d) => {
       const dateStr = `${activeMonthStr}-${String(d).padStart(2, '0')}`;
@@ -648,11 +940,32 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       const approvedLeave = empLeaves.find(
         (l) => l.status === 'APPROVED' && l.startDate <= dateStr && l.endDate >= dateStr
       );
+      const scheduledWo = isScheduledWeekOffDate(emp, dateStr);
+      const isHoliday = holidays.includes(dateStr);
+
       if (!rec && !approvedLeave) {
+        if (scheduledWo || isHoliday) {
+          countWO += 1;
+          return {
+            dateStr,
+            empty: false,
+            category: 'WEEK_OFF',
+            unitLabel: isHoliday ? 'HOL' : '',
+            inTime: '',
+            outTime: '',
+            isLate: false,
+            lateMinutes: 0,
+            earnedCompOff: false,
+            autoWeekOff: true,
+          };
+        }
         return { dateStr, empty: true };
       }
+
       const category = rec
         ? evaluateShiftAttendanceStatus(emp, rec, approvedLeave, todayStr)
+        : approvedLeave.type === 'CO'
+        ? 'CO'
         : approvedLeave.type;
       const isHalf =
         category === 'HALF_DAY' ||
@@ -662,20 +975,26 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       if (category === 'PRESENT') countP += unitWeight;
       else if (category === 'HALF_DAY') countHD += 1;
       else if (category === 'WEEK_OFF') countWO += 1;
+      else if (category === 'CO') countCO += unitWeight;
       else if (category === 'EL') countEL += unitWeight;
       else if (category === 'SL') countSL += unitWeight;
       else countL += unitWeight;
 
       const inTime = rec?.checkIn || '';
       const outTime = rec?.checkOut || '';
-      const inMins = parseTimeToMinutes(inTime);
-      const lateMins =
+      const lateInfo = evaluateShiftLateInfo(
+        emp,
+        { ...(rec || {}), status: category, checkIn: inTime },
+        graceMinutes
+      );
+      if (lateInfo.isLate) {
+        countLate += 1;
+        totalLateMinutes += lateInfo.lateMinutes;
+      }
+      const earnedCompOff =
         (category === 'PRESENT' || category === 'HALF_DAY') &&
-        !rec?.approvedTimingAdjustment &&
-        inMins !== null &&
-        shiftStartMins !== null
-          ? inMins - shiftStartMins
-          : 0;
+        (rec?.workedOnWeekOff === true || Number(rec?.compOffEarned || 0) > 0 || scheduledWo || isHoliday);
+
       return {
         dateStr,
         empty: false,
@@ -683,7 +1002,10 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
         unitLabel: isHalf && category !== 'HALF_DAY' ? '0.5d' : '',
         inTime,
         outTime,
-        isLate: lateMins > 10,
+        isLate: lateInfo.isLate,
+        lateMinutes: lateInfo.lateMinutes,
+        earnedCompOff,
+        autoWeekOff: false,
       };
     });
 
@@ -695,6 +1017,9 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       countL,
       countEL,
       countSL,
+      countCO,
+      countLate,
+      totalLateMinutes,
       dayCells,
     };
   });
@@ -705,78 +1030,127 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
     return { d, dowLabel: weekdayShort[dow] };
   });
 
+  const secId = 'att-status-log';
+  const navCls = getSectionNavClass('reports');
+
   return `
-    <section class="card no-print">
+    <section class="card no-print ${navCls}" data-nav-group="reports" data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('attendanceStatusLogTitle'))} (${escapeHtml(activeMonthStr)})</h2>
-          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, HD = Half Day, WO = Week Off, L = Leave/Off, EL = Earn Leave, SL = Sick Leave</p>
+          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, HD = Half Day, WO = Week Off (Auto), CO = Comp-Off, L = Leave/Off, EL = Earn Leave, SL = Sick Leave • Grace: ${graceMinutes}m</p>
+        </div>
+        <div class="card-header-actions">
+          ${renderCollapseToggleBtn(secId)}
         </div>
       </div>
 
-      <div class="att-log-desktop-matrix table-wrap">
-        <table class="matrix-table">
-          <thead>
-            <tr>
-              <th class="matrix-sticky-col">${escapeHtml(tr('colEmployee'))}</th>
-              ${dayHeaders
-                .map(
-                  (h) =>
-                    `<th class="matrix-day-head"><div>${h.d}</div><div class="matrix-dow">${h.dowLabel}</div></th>`
-                )
-                .join('')}
-              <th>P</th>
-              <th>HD</th>
-              <th>WO</th>
-              <th>L</th>
-              <th>EL</th>
-              <th>SL</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${
-              subjectRows.length
-                ? subjectRows
-                    .map(
-                      (row) => `
-                      <tr>
-                        <td class="matrix-sticky-col">
-                          <strong>${escapeHtml(row.emp.name)}</strong>
-                          <div class="mono" style="font-size:0.7rem;color:var(--text-muted)">${escapeHtml(row.emp.displayId || row.emp.id)}</div>
-                        </td>
-                        ${row.dayCells
-                          .map((cell) => {
-                            if (cell.empty) {
-                              return `<td class="matrix-cell matrix-empty">-</td>`;
-                            }
-                            const inCompact = cell.inTime ? formatCompactAmPm(cell.inTime) : '-';
-                            const outCompact = cell.outTime ? formatCompactAmPm(cell.outTime) : '-';
-                            return `
-                              <td class="matrix-cell">
-                                <div>${formatMatrixCodeBadge(cell.category)} ${cell.unitLabel ? `<span class="matrix-unit">${cell.unitLabel}</span>` : ''}</div>
-                                ${
-                                  cell.inTime || cell.outTime
-                                    ? `<div class="matrix-time ${cell.isLate ? 'late-text' : ''}">${escapeHtml(inCompact)}/${escapeHtml(outCompact)}</div>`
-                                    : ''
-                                }
-                              </td>
-                            `;
-                          })
-                          .join('')}
-                        <td><span class="code-pill code-p">${row.countP}</span></td>
-                        <td><span class="code-pill code-hd">${row.countHD}</span></td>
-                        <td><span class="code-pill code-wo">${row.countWO}</span></td>
-                        <td><span class="code-pill code-l">${row.countL}</span></td>
-                        <td><span class="code-pill code-el">${row.countEL}</span></td>
-                        <td><span class="code-pill code-sl">${row.countSL}</span></td>
-                      </tr>
-                    `
-                    )
-                    .join('')
-                : `<tr><td colspan="${daysInMonth + 7}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
-            }
-          </tbody>
-        </table>
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
+        <div class="att-log-mobile-cards">
+          ${
+            subjectRows.length
+              ? subjectRows
+                  .map((row) => {
+                    const recentMarked = row.dayCells.filter((c) => !c.empty).slice(-5).reverse();
+                    return `
+                  <div class="att-mobile-card">
+                    <div class="att-mobile-card-top">
+                      <div>
+                        <strong>${escapeHtml(row.emp.name)}</strong>
+                        <span class="mono" style="font-size:0.75rem;color:var(--text-muted)">(${escapeHtml(row.emp.displayId || row.emp.id)})</span>
+                      </div>
+                      <span class="mono" style="font-size:0.74rem;color:var(--text-muted)">${escapeHtml(row.emp.shiftStart || '09:30')}–${escapeHtml(row.emp.shiftEnd || '18:30')} • WO: ${escapeHtml(row.emp.weekOffDay || 'None')}</span>
+                    </div>
+                    <div class="att-mobile-card-bottom">
+                      <span><span class="code-pill code-p">P ${row.countP}</span> <span class="code-pill code-hd">HD ${row.countHD}</span> <span class="code-pill code-wo">WO ${row.countWO}</span> <span class="code-pill code-l">L ${row.countL}</span> <span class="code-pill code-el">EL ${row.countEL}</span> <span class="code-pill code-sl">SL ${row.countSL}</span>${row.countCO ? ` <span class="code-pill code-co">CO ${row.countCO}</span>` : ''}${row.countLate ? ` <span class="late-pill">${tr('lateLabel')} ${row.countLate} (${row.totalLateMinutes}m)</span>` : ''}</span>
+                    </div>
+                    ${
+                      recentMarked.length
+                        ? `<div class="att-mobile-times">${recentMarked
+                            .map(
+                              (c) =>
+                                `${escapeHtml(c.dateStr.slice(8))}: ${formatMatrixCodeBadge(c.category)}${c.inTime ? ` ${escapeHtml(formatCompactAmPm(c.inTime))}` : ''}${c.isLate ? `<span class="late-pill">+${c.lateMinutes}m</span>` : ''}${c.earnedCompOff ? '<span class="compoff-pill">+CO</span>' : ''}`
+                            )
+                            .join(' • ')}</div>`
+                        : ''
+                    }
+                  </div>
+                `;
+                  })
+                  .join('')
+              : `<div style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</div>`
+          }
+        </div>
+
+        <div class="att-log-desktop-matrix table-wrap">
+          <table class="matrix-table">
+            <thead>
+              <tr>
+                <th class="matrix-sticky-col">${escapeHtml(tr('colEmployee'))}</th>
+                ${dayHeaders
+                  .map(
+                    (h) =>
+                      `<th class="matrix-day-head"><div>${h.d}</div><div class="matrix-dow">${h.dowLabel}</div></th>`
+                  )
+                  .join('')}
+                <th>P</th>
+                <th>HD</th>
+                <th>WO</th>
+                <th>CO</th>
+                <th>L</th>
+                <th>EL</th>
+                <th>SL</th>
+                <th>Late</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                subjectRows.length
+                  ? subjectRows
+                      .map(
+                        (row) => `
+                        <tr>
+                          <td class="matrix-sticky-col">
+                            <strong>${escapeHtml(row.emp.name)}</strong>
+                            <div class="mono" style="font-size:0.7rem;color:var(--text-muted)">${escapeHtml(row.emp.displayId || row.emp.id)} • ${escapeHtml(row.emp.shiftStart || '09:30')}</div>
+                          </td>
+                          ${row.dayCells
+                            .map((cell) => {
+                              if (cell.empty) {
+                                return `<td class="matrix-cell matrix-empty">-</td>`;
+                              }
+                              const inCompact = cell.inTime ? formatCompactAmPm(cell.inTime) : '-';
+                              const outCompact = cell.outTime ? formatCompactAmPm(cell.outTime) : '-';
+                              const lateTitle = cell.isLate ? ` title="Late by ${cell.lateMinutes}m"` : '';
+                              return `
+                                <td class="matrix-cell"${lateTitle}>
+                                  <div>${formatMatrixCodeBadge(cell.category)} ${cell.unitLabel ? `<span class="matrix-unit">${escapeHtml(cell.unitLabel)}</span>` : ''}${cell.earnedCompOff ? `<span class="compoff-pill">+CO</span>` : ''}</div>
+                                  ${
+                                    cell.inTime || cell.outTime
+                                      ? `<div class="matrix-time ${cell.isLate ? 'late-text' : ''}">${escapeHtml(inCompact)}/${escapeHtml(outCompact)}${cell.isLate ? ` +${cell.lateMinutes}m` : ''}</div>`
+                                      : ''
+                                  }
+                                </td>
+                              `;
+                            })
+                            .join('')}
+                          <td><span class="code-pill code-p">${row.countP}</span></td>
+                          <td><span class="code-pill code-hd">${row.countHD}</span></td>
+                          <td><span class="code-pill code-wo">${row.countWO}</span></td>
+                          <td><span class="code-pill code-co">${row.countCO}</span></td>
+                          <td><span class="code-pill code-l">${row.countL}</span></td>
+                          <td><span class="code-pill code-el">${row.countEL}</span></td>
+                          <td><span class="code-pill code-sl">${row.countSL}</span></td>
+                          <td>${row.countLate > 0 ? `<span class="late-pill">${row.countLate} (${row.totalLateMinutes}m)</span>` : '<span style="color:var(--text-muted)">0</span>'}</td>
+                        </tr>
+                      `
+                      )
+                      .join('')
+                  : `<tr><td colspan="${daysInMonth + 9}" style="color:var(--text-muted)">${escapeHtml(tr('noRecordsMonth', { ym: activeMonthStr }))}</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   `;
@@ -800,14 +1174,21 @@ function renderAntiSpoofAuditLogSection(allowShow, onlySelf = false) {
     .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
     .slice(0, 50);
 
+  const secId = 'anti-spoof-log';
+  const navCls = getSectionNavClass('reports');
+
   return `
-    <section class="card no-print">
+    <section class="card no-print ${navCls}" data-nav-group="reports" data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('antiSpoofAuditLogTitle'))}</h2>
           <p class="card-subtitle">${escapeHtml(tr('antiSpoofAuditLogSub'))}</p>
         </div>
+        <div class="card-header-actions">
+          ${renderCollapseToggleBtn(secId)}
+        </div>
       </div>
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
       <div class="table-wrap">
         <table>
           <thead>
@@ -853,6 +1234,7 @@ function renderAntiSpoofAuditLogSection(allowShow, onlySelf = false) {
           </tbody>
         </table>
       </div>
+      </div>
     </section>
   `;
 }
@@ -871,13 +1253,27 @@ function renderStaffDashboard() {
   const showStatusLog = hasPermission(appState, ROLES.STAFF, 'showAttendanceStatusLog');
   const showAntiSpoof = hasPermission(appState, ROLES.STAFF, 'showAntiSpoofAuditLog');
 
-  const balances = calculateLeaveBalances(emp, appState.leaves, refDate);
-  const monthly = calculateMonthlySalaryCut(emp, appState.attendance, appState.leaves, year, month);
+  const balances = calculateLeaveBalances(
+    emp,
+    appState.leaves,
+    refDate,
+    appState.attendance,
+    appState.geofence?.holidays || []
+  );
+  const monthly = calculateMonthlySalaryCut(emp, appState.attendance, appState.leaves, year, month, {
+    gracePeriodMinutes: Number(appState.geofence?.gracePeriodMinutes ?? 15),
+    holidays: appState.geofence?.holidays || [],
+  });
   const myLeaves = appState.leaves.filter(
     (l) => String(l.empId).toLowerCase() === String(emp.id).toLowerCase()
   );
+  const navTabs = getMobileNavTabs(ROLES.STAFF);
+  const summarySecId = 'staff-monthly-summary';
+  const summaryNavCls = getSectionNavClass('reports');
 
   return `
+    ${renderMobileNavBar(navTabs)}
+
     ${renderAttendancePunchSection()}
 
     ${renderAttendanceRequestSection()}
@@ -887,41 +1283,47 @@ function renderStaffDashboard() {
     ${
       showSummary
         ? `
-      <section class="card">
+      <section class="card ${summaryNavCls}" data-nav-group="reports" data-section-id="${summarySecId}">
         <div class="card-header">
           <div>
             <h2 class="card-title">${escapeHtml(tr('monthlySummaryTitle', { ym: activeMonthStr }))}</h2>
             <p class="card-subtitle">${escapeHtml(tr('formulaSubtitle'))}</p>
           </div>
+          <div class="card-header-actions">
+            <button type="button" class="btn btn-outline btn-sm no-print" data-open-slip="${escapeHtml(emp.id)}">${escapeHtml(tr('salarySlipBtn'))}</button>
+            ${renderCollapseToggleBtn(summarySecId)}
+          </div>
         </div>
-        <div class="formula-banner">
-          ${escapeHtml(tr('formulaBanner', {
-            days: monthly.daysInMonth,
-            offs: monthly.totalOffs,
-            el: monthly.approvedEL,
-            sl: monthly.approvedSL,
-            cut: monthly.salaryCutDays,
-          }))}
-        </div>
-        <div class="grid-4">
-          <div class="stat-card">
-            <div class="stat-label">${escapeHtml(tr('presentDaysLabel'))}</div>
-            <div class="stat-value">${monthly.presentDays}</div>
+        <div class="card-body ${isSectionCollapsed(summarySecId) ? 'is-collapsed' : ''}">
+          <div class="formula-banner">
+            ${escapeHtml(tr('formulaBanner', {
+              days: monthly.daysInMonth,
+              offs: monthly.totalOffs,
+              el: monthly.approvedEL,
+              sl: monthly.approvedSL,
+              cut: monthly.salaryCutDays,
+            }))}
           </div>
-          <div class="stat-card">
-            <div class="stat-label">${escapeHtml(tr('totalOffsLabel'))}</div>
-            <div class="stat-value">${monthly.totalOffs}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">${escapeHtml(tr('approvedElSlLabel'))}</div>
-            <div class="stat-value">${monthly.approvedEL} + ${monthly.approvedSL}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-label">${escapeHtml(tr('salaryCutDaysLabel'))}</div>
-            <div class="stat-value" style="color:${monthly.salaryCutDays > 0 ? 'var(--danger)' : 'var(--success)'}">
-              ${monthly.salaryCutDays}
+          <div class="grid-4">
+            <div class="stat-card">
+              <div class="stat-label">${escapeHtml(tr('presentDaysLabel'))}</div>
+              <div class="stat-value">${monthly.presentDays}</div>
             </div>
-            <div class="stat-note">${escapeHtml(tr('estDeductionLabel', { amt: monthly.deductionAmount.toLocaleString('en-IN') }))}</div>
+            <div class="stat-card">
+              <div class="stat-label">${escapeHtml(tr('totalOffsLabel'))}</div>
+              <div class="stat-value">${monthly.totalOffs}</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">${escapeHtml(tr('approvedElSlLabel'))}</div>
+              <div class="stat-value">${monthly.approvedEL} + ${monthly.approvedSL}${monthly.approvedCO ? ` (+${monthly.approvedCO} CO)` : ''}</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">${escapeHtml(tr('salaryCutDaysLabel'))}</div>
+              <div class="stat-value" style="color:${monthly.salaryCutDays > 0 ? 'var(--danger)' : 'var(--success)'}">
+                ${monthly.salaryCutDays}
+              </div>
+              <div class="stat-note">${escapeHtml(tr('estDeductionLabel', { amt: monthly.deductionAmount.toLocaleString('en-IN') }))}</div>
+            </div>
           </div>
         </div>
       </section>
@@ -937,46 +1339,53 @@ function renderStaffDashboard() {
 }
 
 function renderLeaveBalanceSection(balances) {
+  const secId = 'leave-balance';
+  const navCls = getSectionNavClass('leaves');
   return `
-    <section class="card">
+    <section class="card ${navCls}" data-nav-group="leaves" data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('leaveBalanceTitle', { year: balances.year }))}</h2>
           <p class="card-subtitle">${escapeHtml(tr('leaveExpiryNote', { year: balances.year, nextYear: balances.year + 1 }))}</p>
         </div>
-        <div class="punch-actions">
-          ${
-            balances.advanceDebtEL > 0
-              ? `<span class="badge badge-danger">${escapeHtml(tr('advanceAdjustedBadge', { days: balances.advanceDebtEL }))}</span>`
-              : ''
-          }
-          ${
-            balances.expiredPrevYearEL > 0
-              ? `<span class="badge badge-warning">${escapeHtml(tr('expiredPrevElBadge', { days: balances.expiredPrevYearEL }))}</span>`
-              : ''
-          }
+        <div class="card-header-actions">
+          <div class="punch-actions">
+            ${
+              balances.advanceDebtEL > 0
+                ? `<span class="badge badge-danger">${escapeHtml(tr('advanceAdjustedBadge', { days: balances.advanceDebtEL }))}</span>`
+                : ''
+            }
+            ${
+              balances.expiredPrevYearEL > 0
+                ? `<span class="badge badge-warning">${escapeHtml(tr('expiredPrevElBadge', { days: balances.expiredPrevYearEL }))}</span>`
+                : ''
+            }
+          </div>
+          ${renderCollapseToggleBtn(secId)}
         </div>
       </div>
-      <div class="grid-4">
-        <div class="stat-card">
-          <div class="stat-label">${escapeHtml(tr('elAccruedLabel'))}</div>
-          <div class="stat-value">${balances.accruedEL}</div>
-          <div class="stat-note">${escapeHtml(tr('elAccruedNote', { max: balances.annualMaxEL }))}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">${escapeHtml(tr('elAvailableLabel'))}</div>
-          <div class="stat-value" style="color:var(--primary)">${balances.remainingEL}</div>
-          <div class="stat-note">${escapeHtml(tr('approvedUsedNote', { days: balances.usedEL }))}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">${escapeHtml(tr('slQuotaLabel'))}</div>
-          <div class="stat-value">${balances.slQuota}</div>
-          <div class="stat-note">${escapeHtml(tr('slQuotaNote'))}</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-label">${escapeHtml(tr('slAvailableLabel'))}</div>
-          <div class="stat-value" style="color:var(--success)">${balances.remainingSL}</div>
-          <div class="stat-note">${escapeHtml(tr('approvedUsedNote', { days: balances.usedSL }))}</div>
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
+        <div class="grid-4">
+          <div class="stat-card">
+            <div class="stat-label">${escapeHtml(tr('elAccruedLabel'))}</div>
+            <div class="stat-value">${balances.accruedEL}</div>
+            <div class="stat-note">${escapeHtml(tr('elAccruedNote', { max: balances.annualMaxEL }))}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">${escapeHtml(tr('elAvailableLabel'))}</div>
+            <div class="stat-value" style="color:var(--primary)">${balances.remainingEL}</div>
+            <div class="stat-note">${escapeHtml(tr('approvedUsedNote', { days: balances.usedEL }))}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">${escapeHtml(tr('slAvailableLabel'))}</div>
+            <div class="stat-value" style="color:var(--success)">${balances.remainingSL} / ${balances.slQuota}</div>
+            <div class="stat-note">${escapeHtml(tr('approvedUsedNote', { days: balances.usedSL }))}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">${escapeHtml(tr('compOffAvailableLabel'))}</div>
+            <div class="stat-value" style="color:#5b21b6">${balances.remainingCompOff ?? 0}</div>
+            <div class="stat-note">${escapeHtml(tr('compOffNote', { earned: balances.earnedCompOff ?? 0, used: balances.usedCompOff ?? 0 }))}</div>
+          </div>
         </div>
       </div>
     </section>
@@ -989,36 +1398,49 @@ function renderApplyLeaveSection(myLeaves) {
     (e) => String(e.id).toLowerCase() === String(sessionUser.id).toLowerCase()
   );
   const bal = emp
-    ? calculateLeaveBalances(emp, appState.leaves, getReferenceDateForActiveMonth())
-    : { remainingEL: 0, annualRemainingEL: 0, remainingSL: 0 };
+    ? calculateLeaveBalances(
+        emp,
+        appState.leaves,
+        getReferenceDateForActiveMonth(),
+        appState.attendance,
+        appState.geofence?.holidays || []
+      )
+    : { remainingEL: 0, annualRemainingEL: 0, remainingSL: 0, remainingCompOff: 0 };
   const elAvail = isSpecial ? bal.annualRemainingEL : bal.remainingEL;
   const slAvail = bal.remainingSL;
-  const bothExhausted = isSpecial ? elAvail <= 0 : elAvail <= 0 && slAvail <= 0;
+  const coAvail = bal.remainingCompOff ?? 0;
+  const bothExhausted = isSpecial ? elAvail <= 0 : elAvail <= 0 && slAvail <= 0 && coAvail <= 0;
+  const secId = 'apply-leave';
+  const navCls = getSectionNavClass('leaves');
 
   return `
-    <section class="card no-print">
+    <section class="card no-print ${navCls}" data-nav-group="leaves" data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('applyLeaveTitle'))}</h2>
           <p class="card-subtitle">${escapeHtml(isSpecial ? tr('specialLeaveSub') : tr('regularLeaveSub'))}</p>
         </div>
-        <div class="leave-mode-tabs" role="tablist">
-          <button
-            type="button"
-            class="nav-pill ${!isSpecial ? 'active' : ''}"
-            data-leave-mode-tab="REGULAR"
-          >
-            ${escapeHtml(tr('regularLeaveTab'))}
-          </button>
-          <button
-            type="button"
-            class="nav-pill ${isSpecial ? 'active' : ''}"
-            data-leave-mode-tab="SPECIAL_ADVANCE"
-          >
-            ${escapeHtml(tr('specialLeaveTab'))}
-          </button>
+        <div class="card-header-actions">
+          <div class="leave-mode-tabs" role="tablist">
+            <button
+              type="button"
+              class="nav-pill ${!isSpecial ? 'active' : ''}"
+              data-leave-mode-tab="REGULAR"
+            >
+              ${escapeHtml(tr('regularLeaveTab'))}
+            </button>
+            <button
+              type="button"
+              class="nav-pill ${isSpecial ? 'active' : ''}"
+              data-leave-mode-tab="SPECIAL_ADVANCE"
+            >
+              ${escapeHtml(tr('specialLeaveTab'))}
+            </button>
+          </div>
+          ${renderCollapseToggleBtn(secId)}
         </div>
       </div>
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
       <div
         id="leave-quota-alert"
         class="alert alert-error ${bothExhausted ? '' : 'hidden'}"
@@ -1026,7 +1448,8 @@ function renderApplyLeaveSection(myLeaves) {
       >
         ${escapeHtml(elAvail <= 0 ? tr('elExhaustedMsg') : tr('slExhaustedMsg'))}
       </div>
-      <form id="staff-leave-form" class="form-grid" data-el-avail="${elAvail}" data-sl-avail="${slAvail}">
+      <div id="leave-conflict-alert" class="alert alert-error hidden" style="margin-bottom:12px"></div>
+      <form id="staff-leave-form" class="form-grid" data-el-avail="${elAvail}" data-sl-avail="${slAvail}" data-co-avail="${coAvail}">
         <input id="leave-request-kind" type="hidden" value="${escapeHtml(activeLeaveTab)}" />
         <div class="form-group" style="margin-bottom:0">
           <label for="leave-type">${escapeHtml(tr('leaveTypeLabel'))}</label>
@@ -1038,6 +1461,9 @@ function renderApplyLeaveSection(myLeaves) {
               !isSpecial
                 ? `<option value="SL" ${slAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail > 0 ? 'selected' : ''}>
                     ${escapeHtml(tr('leaveTypeSL'))} (${slAvail})
+                  </option>
+                  <option value="CO" ${coAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail <= 0 && coAvail > 0 ? 'selected' : ''}>
+                    ${escapeHtml(tr('leaveTypeCO'))} (${coAvail})
                   </option>`
                 : ''
             }
@@ -1095,6 +1521,7 @@ function renderApplyLeaveSection(myLeaves) {
               <th>${escapeHtml(tr('daysLabel'))}</th>
               <th>${escapeHtml(tr('reasonLabel'))}</th>
               <th>${escapeHtml(tr('colStatus'))}</th>
+              <th class="no-print">Share</th>
             </tr>
           </thead>
           <tbody>
@@ -1102,7 +1529,13 @@ function renderApplyLeaveSection(myLeaves) {
               myLeaves.length
                 ? myLeaves
                     .map(
-                      (lv) => `
+                      (lv) => {
+                        const shareSummary = buildLeaveShareSummary(
+                          lv,
+                          emp,
+                          appState.geofence?.officeName || 'Derma Redefined'
+                        );
+                        return `
                 <tr>
                   <td>
                     <strong>${escapeHtml(lv.type)}</strong>
@@ -1124,14 +1557,17 @@ function renderApplyLeaveSection(myLeaves) {
                         : 'badge-warning'
                     }">${escapeHtml(lv.status)}</span>
                   </td>
+                  <td class="no-print">${renderShareActionsHtml(shareSummary)}</td>
                 </tr>
-              `
+              `;
+                      }
                     )
                     .join('')
-                : `<tr><td colspan="5" style="color:var(--text-muted)">${escapeHtml(tr('noLeavesYet'))}</td></tr>`
+                : `<tr><td colspan="6" style="color:var(--text-muted)">${escapeHtml(tr('noLeavesYet'))}</td></tr>`
             }
           </tbody>
         </table>
+      </div>
       </div>
     </section>
   `;
@@ -1155,8 +1591,10 @@ function bindSelfLeaveFormEvent() {
     const typeEl = document.getElementById('leave-type');
     const submitBtn = document.getElementById('leave-submit-btn');
     const quotaAlertEl = document.getElementById('leave-quota-alert');
+    const conflictAlertEl = document.getElementById('leave-conflict-alert');
     const elAvail = Number(leaveForm.getAttribute('data-el-avail') || 0);
     const slAvail = Number(leaveForm.getAttribute('data-sl-avail') || 0);
+    const coAvail = Number(leaveForm.getAttribute('data-co-avail') || 0);
 
     const syncDurationInputs = () => {
       const selectedType = typeEl?.value || 'EL';
@@ -1196,17 +1634,41 @@ function bindSelfLeaveFormEvent() {
       }
       if (daysEl && activeLeaveTab === 'REGULAR') {
         if (selectedType === 'EL') daysEl.max = '6';
+        else if (selectedType === 'CO') daysEl.max = String(Math.max(1, coAvail));
         else daysEl.max = '4';
       } else if (daysEl) {
         daysEl.max = '18';
       }
 
-      const activeAvail = selectedType === 'SL' ? slAvail : elAvail;
+      const activeAvail = selectedType === 'SL' ? slAvail : selectedType === 'CO' ? coAvail : elAvail;
       const exhausted = activeAvail <= 0;
-      if (submitBtn) submitBtn.disabled = exhausted;
+      const conflictMsg =
+        startEl?.value && sessionUser
+          ? findDuplicateOrConflictingLeave(
+              appState,
+              String(sessionUser.id).toLowerCase(),
+              startEl.value,
+              endEl?.value || startEl.value,
+              mode
+            )
+          : null;
+      if (conflictAlertEl) {
+        if (conflictMsg) {
+          conflictAlertEl.textContent = conflictMsg;
+          conflictAlertEl.classList.remove('hidden');
+        } else {
+          conflictAlertEl.classList.add('hidden');
+        }
+      }
+      if (submitBtn) submitBtn.disabled = exhausted || Boolean(conflictMsg);
       if (quotaAlertEl) {
         if (exhausted) {
-          quotaAlertEl.textContent = selectedType === 'SL' ? tr('slExhaustedMsg') : tr('elExhaustedMsg');
+          quotaAlertEl.textContent =
+            selectedType === 'SL'
+              ? tr('slExhaustedMsg')
+              : selectedType === 'CO'
+              ? tr('compOffExhaustedMsg')
+              : tr('elExhaustedMsg');
           quotaAlertEl.classList.remove('hidden');
         } else {
           quotaAlertEl.classList.add('hidden');
@@ -1244,6 +1706,7 @@ function bindSelfLeaveFormEvent() {
       syncLiveAction('applyLeave', {
         empId: sessionUser.id,
         requestKind: res.leave.requestKind,
+        durationMode: res.leave.durationMode,
         type: res.leave.type,
         startDate: res.leave.startDate,
         endDate: res.leave.endDate,
@@ -1262,16 +1725,23 @@ function renderAttendanceRequestSection() {
     (r) => String(r.empId).toLowerCase() === empLower
   );
   const todayStr = new Date().toISOString().slice(0, 10);
+  const secId = 'att-requests';
+  const navCls = getSectionNavClass('punch');
 
   return `
-    <section class="card no-print">
+    <section class="card no-print ${navCls}" data-nav-group="punch" data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">Missed Check-In / Check-Out &amp; Late/Early Adjustment</h2>
           <p class="card-subtitle">Submit manual punch regularization or approved late arrival / early departure adjustment to Approval Queue.</p>
         </div>
+        <div class="card-header-actions">
+          ${renderCollapseToggleBtn(secId)}
+        </div>
       </div>
 
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
+      <div id="att-req-conflict-alert" class="alert alert-error hidden" style="margin-bottom:12px"></div>
       <form id="att-request-form" class="form-grid" style="margin-bottom:14px">
         <div class="form-group" style="margin-bottom:0">
           <label for="att-req-type">Request Type</label>
@@ -1306,7 +1776,7 @@ function renderAttendanceRequestSection() {
           <input id="att-req-reason" type="text" placeholder="e.g. Forgot punch / Approved 11am arrival" required />
         </div>
         <div>
-          <button type="submit" class="btn btn-primary btn-full">Submit Request</button>
+          <button id="att-req-submit-btn" type="submit" class="btn btn-primary btn-full">Submit Request</button>
         </div>
       </form>
 
@@ -1322,13 +1792,23 @@ function renderAttendanceRequestSection() {
                 <th>In / Out</th>
                 <th>Reason</th>
                 <th>Status</th>
+                <th class="no-print">Share</th>
               </tr>
             </thead>
             <tbody>
               ${myReqs
                 .slice(0, 10)
                 .map(
-                  (r) => `
+                  (r) => {
+                    const reqEmp = appState.employees.find(
+                      (e) => String(e.id).toLowerCase() === String(r.empId).toLowerCase()
+                    );
+                    const reqSummary = buildAttendanceRequestShareSummary(
+                      r,
+                      reqEmp || sessionUser,
+                      appState.geofence?.officeName || 'Derma Redefined'
+                    );
+                    return `
                 <tr>
                   <td><strong>${escapeHtml(r.reqType)}</strong></td>
                   <td class="mono">${escapeHtml(r.date)}</td>
@@ -1343,8 +1823,10 @@ function renderAttendanceRequestSection() {
                         : 'badge-warning'
                     }">${escapeHtml(r.status)}</span>
                   </td>
+                  <td class="no-print">${renderShareActionsHtml(reqSummary)}</td>
                 </tr>
-              `
+              `;
+                  }
                 )
                 .join('')}
             </tbody>
@@ -1353,6 +1835,7 @@ function renderAttendanceRequestSection() {
       `
           : ''
       }
+      </div>
     </section>
   `;
 }
@@ -1361,13 +1844,36 @@ function bindAttendanceRequestEvents() {
   const form = document.getElementById('att-request-form');
   if (!form) return;
   const typeSel = document.getElementById('att-req-type');
+  const dateInput = document.getElementById('att-req-date');
   const statusWrap = document.getElementById('att-req-status-wrap');
+  const conflictEl = document.getElementById('att-req-conflict-alert');
+  const submitBtn = document.getElementById('att-req-submit-btn');
+
   const syncReqType = () => {
     if (statusWrap) {
       statusWrap.classList.toggle('hidden', typeSel?.value !== 'TIMING_ADJUSTMENT');
     }
+    const conflictMsg =
+      dateInput?.value && sessionUser
+        ? findDuplicateOrConflictingAttendanceRequest(
+            appState,
+            String(sessionUser.id).toLowerCase(),
+            dateInput.value,
+            typeSel?.value || 'MISSED_CHECK_IN'
+          )
+        : null;
+    if (conflictEl) {
+      if (conflictMsg) {
+        conflictEl.textContent = conflictMsg;
+        conflictEl.classList.remove('hidden');
+      } else {
+        conflictEl.classList.add('hidden');
+      }
+    }
+    if (submitBtn) submitBtn.disabled = Boolean(conflictMsg);
   };
   typeSel?.addEventListener('change', syncReqType);
+  dateInput?.addEventListener('change', syncReqType);
   syncReqType();
 
   form.addEventListener('submit', (e) => {
@@ -1405,6 +1911,7 @@ function bindAttendanceRequestEvents() {
 }
 
 function bindStaffEvents() {
+  bindDashboardCommonEvents();
   bindAttendancePunchEvents();
   bindAttendanceRequestEvents();
   bindSelfLeaveFormEvent();
@@ -1436,10 +1943,15 @@ function renderSalaryCutReportSection(allowExport) {
   const periodLabel = formatPeriodLabel(monthsList, activeReportPeriod);
   const showSalaryCols = hasPermission(appState, sessionUser.role, 'showSalaryColumns');
 
+  const reportOpts = {
+    gracePeriodMinutes: Number(appState.geofence?.gracePeriodMinutes ?? 15),
+    holidays: appState.geofence?.holidays || [],
+  };
+
   const rows = getReportSubjectUsers()
     .filter((emp) => ATTENDANCE_TRACKED_ROLES.includes(emp.role))
     .map((emp) =>
-      calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod)
+      calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod, reportOpts)
     );
 
   const periodTotalDays = rows[0]?.daysInMonth ?? getDaysInMonth(year, month);
@@ -1447,9 +1959,13 @@ function renderSalaryCutReportSection(allowExport) {
   const totals = rows.reduce(
     (acc, r) => {
       acc.present += r.presentDays;
+      acc.wo += r.weekOffDays;
+      acc.late += r.lateDays;
+      acc.lateMinutesTotal += r.totalLateMinutes;
       acc.offs += r.totalOffs;
       acc.el += r.approvedEL;
       acc.sl += r.approvedSL;
+      acc.co += r.approvedCO;
       acc.cut += r.salaryCutDays;
       acc.expHours += r.presentExpectedHours;
       acc.workedHours += r.actualWorkedHours;
@@ -1458,12 +1974,15 @@ function renderSalaryCutReportSection(allowExport) {
       acc.net += r.netPayable;
       return acc;
     },
-    { present: 0, offs: 0, el: 0, sl: 0, cut: 0, expHours: 0, workedHours: 0, gross: 0, deduction: 0, net: 0 }
+    { present: 0, wo: 0, late: 0, lateMinutesTotal: 0, offs: 0, el: 0, sl: 0, co: 0, cut: 0, expHours: 0, workedHours: 0, gross: 0, deduction: 0, net: 0 }
   );
   const totalDiffHours = Math.round((totals.workedHours - totals.expHours + Number.EPSILON) * 100) / 100;
 
+  const secId = 'monthly-report';
+  const navCls = getSectionNavClass('reports');
+
   return `
-    <section class="card printable-report-card">
+    <section class="card printable-report-card ${navCls}" data-nav-group="reports" data-section-id="${secId}">
       <div class="print-only-header">
         <h2 style="margin:0">${escapeHtml(tr('salaryCutReportTitle', { ym: periodLabel, days: periodTotalDays }))}</h2>
         <p style="margin:4px 0 0;font-size:11px">
@@ -1476,6 +1995,7 @@ function renderSalaryCutReportSection(allowExport) {
           <h2 class="card-title">${escapeHtml(tr('salaryCutReportTitle', { ym: periodLabel, days: periodTotalDays }))}</h2>
           <p class="card-subtitle">${escapeHtml(tr('salaryCutReportSub', { days: periodTotalDays }))}</p>
         </div>
+        <div class="card-header-actions">
         <div class="punch-actions no-print">
           <label class="lang-select-wrap inline" for="report-month-select">
             <span>Month:</span>
@@ -1500,9 +2020,12 @@ function renderSalaryCutReportSection(allowExport) {
           </label>
           <button id="btn-export-csv" type="button" class="btn btn-primary btn-sm">${escapeHtml(tr('exportCsvBtn'))}</button>
           <button id="btn-print-report" type="button" class="btn btn-outline btn-sm">${escapeHtml(tr('printReportBtn'))}</button>
+          ${renderCollapseToggleBtn(secId)}
+        </div>
         </div>
       </div>
 
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
       <div class="table-wrap">
         <table>
           <thead>
@@ -1511,6 +2034,7 @@ function renderSalaryCutReportSection(allowExport) {
               <th>${escapeHtml(tr('colEmployee'))}</th>
               <th>${escapeHtml(tr('colRole'))}</th>
               <th>${escapeHtml(tr('colPresent'))}</th>
+              <th>${escapeHtml(tr('colLateMarks'))}</th>
               <th>${escapeHtml(tr('colTotalOffs'))}</th>
               <th>${escapeHtml(tr('colApprovedEl'))}</th>
               <th>${escapeHtml(tr('colApprovedSl'))}</th>
@@ -1527,6 +2051,7 @@ function renderSalaryCutReportSection(allowExport) {
               `
                   : ''
               }
+              <th class="no-print">${escapeHtml(tr('salarySlipBtn'))}</th>
             </tr>
           </thead>
           <tbody>
@@ -1537,11 +2062,24 @@ function renderSalaryCutReportSection(allowExport) {
                 <td class="mono">${escapeHtml(r.empId)}</td>
                 <td><strong>${escapeHtml(r.name)}</strong><br><small style="color:var(--text-muted)">${escapeHtml(r.department)}</small></td>
                 <td>${escapeHtml(r.role)}</td>
-                <td>${r.presentDays}</td>
+                <td>
+                  ${r.presentDays}
+                  <br><small style="color:var(--text-muted)">WO: ${r.weekOffDays}${r.halfDays ? ` • HD: ${r.halfDays}` : ''}</small>
+                </td>
+                <td>
+                  ${r.lateDays > 0 ? `<span class="late-pill">${r.lateDays} (${r.totalLateMinutes}m)</span>` : '<span style="color:var(--text-muted)">0</span>'}
+                  <br><small style="color:var(--text-muted)">Grace ${r.gracePeriodMinutes}m</small>
+                </td>
                 <td>${r.totalOffs}</td>
-                <td>${r.approvedEL}</td>
-                <td>${r.approvedSL}</td>
-                <td><strong style="color:${r.salaryCutDays > 0 ? 'var(--danger)' : 'var(--success)'}">${r.salaryCutDays}</strong></td>
+                <td>
+                  ${r.approvedEL}
+                  ${r.advanceELConsumed > 0 ? `<br><small class="badge badge-warning">Adv ${r.advanceELConsumed}</small>` : ''}
+                </td>
+                <td>${r.approvedSL}${r.approvedCO ? `<br><small class="compoff-pill">+${r.approvedCO} CO</small>` : ''}</td>
+                <td>
+                  <strong style="color:${r.salaryCutDays > 0 ? 'var(--danger)' : 'var(--success)'}">${r.salaryCutDays}</strong>
+                  ${r.halfDayOffUnits > 0 ? `<br><small style="color:var(--text-muted)">HD: ${r.halfDayOffUnits}d</small>` : ''}
+                </td>
                 <td>${r.presentExpectedHours}h</td>
                 <td>${r.actualWorkedHours}h</td>
                 <td>${formatHoursDiffHtml(r.diffHours)}</td>
@@ -1556,11 +2094,15 @@ function renderSalaryCutReportSection(allowExport) {
                         : `${escapeHtml(tr('colPerDayRate'))}: ₹${r.perDaySalary.toLocaleString('en-IN')}`
                     }</small>
                   </td>
-                  <td class="text-right">₹${r.deductionAmount.toLocaleString('en-IN')}</td>
+                  <td class="text-right">
+                    ₹${r.deductionAmount.toLocaleString('en-IN')}
+                    ${r.halfDayDeductionAmount > 0 ? `<br><small style="color:var(--text-muted)">HD: ₹${r.halfDayDeductionAmount.toLocaleString('en-IN')}</small>` : ''}
+                  </td>
                   <td class="text-right"><strong>₹${r.netPayable.toLocaleString('en-IN')}</strong></td>
                 `
                     : ''
                 }
+                <td class="no-print"><button type="button" class="btn btn-outline btn-sm" data-open-slip="${escapeHtml(r.rawId)}">${escapeHtml(tr('salarySlipBtn'))}</button></td>
               </tr>
             `
               )
@@ -1569,10 +2111,11 @@ function renderSalaryCutReportSection(allowExport) {
           <tfoot>
             <tr style="background:var(--surface-muted);font-weight:700">
               <td colspan="3">${escapeHtml(tr('totalsLabel', { n: rows.length }))}</td>
-              <td>${Math.round(totals.present * 100) / 100}</td>
+              <td>${Math.round(totals.present * 100) / 100}<br><small>WO: ${totals.wo}</small></td>
+              <td>${totals.late} (${totals.lateMinutesTotal}m)</td>
               <td>${Math.round(totals.offs * 100) / 100}</td>
               <td>${Math.round(totals.el * 100) / 100}</td>
-              <td>${Math.round(totals.sl * 100) / 100}</td>
+              <td>${Math.round(totals.sl * 100) / 100}${totals.co ? `<br><small>+${totals.co} CO</small>` : ''}</td>
               <td style="color:var(--danger)">${Math.round(totals.cut * 100) / 100}</td>
               <td>${Math.round(totals.expHours * 100) / 100}h</td>
               <td>${Math.round(totals.workedHours * 100) / 100}h</td>
@@ -1586,9 +2129,11 @@ function renderSalaryCutReportSection(allowExport) {
               `
                   : ''
               }
+              <td class="no-print"></td>
             </tr>
           </tfoot>
         </table>
+      </div>
       </div>
     </section>
   `;
@@ -1602,15 +2147,21 @@ function renderLeaveApprovalSection(allowApprove) {
     if (a.status !== 'PENDING' && b.status === 'PENDING') return 1;
     return String(b.createdAt).localeCompare(String(a.createdAt));
   });
+  const secId = 'leave-approval-queue';
+  const navCls = getSectionNavClass('queue');
 
   return `
-    <section class="card no-print">
+    <section class="card no-print ${navCls}" data-nav-group="queue" data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('leaveApprovalTitle'))}</h2>
           <p class="card-subtitle">${escapeHtml(tr('leaveApprovalSub'))}</p>
         </div>
+        <div class="card-header-actions">
+          ${renderCollapseToggleBtn(secId)}
+        </div>
       </div>
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
       <div class="table-wrap">
         <table>
           <thead>
@@ -1633,6 +2184,11 @@ function renderLeaveApprovalSection(allowApprove) {
                 const reviewCheck = emp
                   ? canActorReviewLeave(sessionUser, emp, lv)
                   : { allowed: false, reason: 'Employee not found.' };
+                const leaveSummary = buildLeaveShareSummary(
+                  lv,
+                  emp,
+                  appState.geofence?.officeName || 'Derma Redefined'
+                );
                 return `
                 <tr>
                   <td><strong>${escapeHtml(emp?.name || lv.empId)}</strong> <span class="mono">(${escapeHtml(emp?.displayId || lv.empId)})</span><br><small style="color:var(--text-muted)">${escapeHtml(emp?.role || '')}</small></td>
@@ -1669,6 +2225,7 @@ function renderLeaveApprovalSection(allowApprove) {
                           : `<span class="badge badge-locked">${escapeHtml(isSelfLeave ? tr('selfApprovalBlocked') : tr('upperRoleRequired', { role: emp?.role || '' }))}</span>`
                         : `<span style="color:var(--text-muted)">By ${escapeHtml(lv.reviewedBy || '-')}</span>`
                     }
+                    <div style="margin-top:6px">${renderShareActionsHtml(leaveSummary, emp?.email || '')}</div>
                   </td>
                 </tr>
               `;
@@ -1704,6 +2261,11 @@ function renderLeaveApprovalSection(allowApprove) {
                       const reviewCheck = emp
                         ? canActorReviewLeave(sessionUser, emp)
                         : { allowed: false, reason: 'Employee not found.' };
+                      const reqSummary = buildAttendanceRequestShareSummary(
+                        rq,
+                        emp,
+                        appState.geofence?.officeName || 'Derma Redefined'
+                      );
                       return `
                       <tr>
                         <td><strong>${escapeHtml(emp?.name || rq.empId)}</strong> <span class="mono">(${escapeHtml(emp?.displayId || rq.empId)})</span></td>
@@ -1736,6 +2298,7 @@ function renderLeaveApprovalSection(allowApprove) {
                                 : `<span class="badge badge-locked">${escapeHtml(isSelfReq ? tr('selfApprovalBlocked') : tr('upperRoleRequired', { role: emp?.role || '' }))}</span>`
                               : `<span style="color:var(--text-muted)">By ${escapeHtml(rq.reviewedBy || '-')}</span>`
                           }
+                          <div style="margin-top:6px">${renderShareActionsHtml(reqSummary, emp?.email || '')}</div>
                         </td>
                       </tr>
                     `;
@@ -1745,6 +2308,7 @@ function renderLeaveApprovalSection(allowApprove) {
             }
           </tbody>
         </table>
+      </div>
       </div>
     </section>
   `;
@@ -1780,15 +2344,22 @@ function renderUserManagementSection(allowManage) {
     ? appState.employees.find((e) => String(e.id).toLowerCase() === String(editingUserId).toLowerCase())
     : null;
 
+  const secId = 'user-mgmt';
+  const navCls = getSectionNavClass('queue');
+
   return `
-    <section class="card no-print">
+    <section class="card no-print ${navCls}" data-nav-group="queue" data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('userMgmtTitle'))}</h2>
           <p class="card-subtitle">${escapeHtml(tr('userMgmtSub'))}</p>
         </div>
+        <div class="card-header-actions">
+          ${renderCollapseToggleBtn(secId)}
+        </div>
       </div>
 
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
       <form id="user-mgmt-form" class="form-grid" style="margin-bottom:18px">
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-id">${escapeHtml(tr('userIdLabel'))}</label>
@@ -1874,6 +2445,7 @@ function renderUserManagementSection(allowManage) {
               <th>${escapeHtml(tr('colShift'))}</th>
               <th>EL</th>
               <th>SL</th>
+              <th>CO</th>
               ${showSalaryCols ? `<th>${escapeHtml(tr('colMonthlySalary'))}</th>` : ''}
               <th>Action</th>
             </tr>
@@ -1882,7 +2454,15 @@ function renderUserManagementSection(allowManage) {
             ${appState.employees
               .map((emp) => {
                 const isAttendanceTracked = ATTENDANCE_TRACKED_ROLES.includes(emp.role);
-                const bal = isAttendanceTracked ? calculateLeaveBalances(emp, appState.leaves, refDate) : null;
+                const bal = isAttendanceTracked
+                  ? calculateLeaveBalances(
+                      emp,
+                      appState.leaves,
+                      refDate,
+                      appState.attendance,
+                      appState.geofence?.holidays || []
+                    )
+                  : null;
                 const empLower = String(emp.id).toLowerCase();
                 const isSelf = empLower === String(sessionUser.id).toLowerCase();
                 const canTouch = creatableRoles.includes(emp.role);
@@ -1903,6 +2483,7 @@ function renderUserManagementSection(allowManage) {
                   <td class="mono">${escapeHtml(emp.shiftStart || '09:30')}–${escapeHtml(emp.shiftEnd || '18:30')}</td>
                   <td>${bal ? `${bal.remainingEL} / ${bal.accruedEL}` : '—'}</td>
                   <td>${bal ? `${bal.remainingSL} / ${bal.slQuota}` : '—'}</td>
+                  <td>${bal ? `${bal.remainingCompOff ?? 0}` : '—'}</td>
                   ${
                     showSalaryCols
                       ? `
@@ -1959,6 +2540,7 @@ function renderUserManagementSection(allowManage) {
           </tbody>
         </table>
       </div>
+      </div>
     </section>
   `;
 }
@@ -1979,15 +2561,22 @@ function renderVisibilityControlsSection(isSuperAdmin) {
     ...(isSuperAdmin ? [{ key: 'owner', title: 'Owner', badge: 'Owner' }] : []),
   ];
 
+  const secId = 'visibility-controls';
+  const navCls = isSuperAdmin ? '' : getSectionNavClass('controls');
+
   return `
-    <section class="card no-print">
+    <section class="card no-print ${navCls}" ${isSuperAdmin ? '' : 'data-nav-group="controls"'} data-section-id="${secId}">
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('visibilityTitle'))}</h2>
           <p class="card-subtitle">${escapeHtml(isSuperAdmin ? tr('visibilitySub') : tr('ownerVisibilitySub'))}</p>
         </div>
+        <div class="card-header-actions">
+          ${renderCollapseToggleBtn(secId)}
+        </div>
       </div>
 
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
       <div class="grid-3">
         ${groups
           .map((grp) => {
@@ -2060,6 +2649,7 @@ function renderVisibilityControlsSection(isSuperAdmin) {
           })
           .join('')}
       </div>
+      </div>
     </section>
   `;
 }
@@ -2068,6 +2658,7 @@ function renderGeofenceEditorSection(canEditZone, isSuperAdmin) {
   if (!canEditZone && !isSuperAdmin) return '';
   const g = appState.geofence;
   const polyText = (g.polygonPoints || []).map((pt) => `${pt[0]}, ${pt[1]}`).join('\n');
+  const holidaysText = parseHolidayDates(g.holidays).join(', ');
 
   return `
     <div class="grid-2 no-print">
@@ -2108,6 +2699,14 @@ function renderGeofenceEditorSection(canEditZone, isSuperAdmin) {
               <label for="cfg-max-speed">${escapeHtml(tr('maxSpeedLabel'))}</label>
               <input id="cfg-max-speed" type="number" min="20" value="${g.maxTravelSpeedKmh}" required />
             </div>
+            <div class="form-group">
+              <label for="cfg-grace-period">${escapeHtml(tr('gracePeriodLabel'))}</label>
+              <input id="cfg-grace-period" type="number" min="0" max="180" value="${Number(g.gracePeriodMinutes ?? 15)}" required />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="cfg-holidays">${escapeHtml(tr('holidaysLabel'))}</label>
+            <input id="cfg-holidays" type="text" placeholder="2026-01-26, 2026-08-15, 2026-10-02" value="${escapeHtml(holidaysText)}" />
           </div>
           <div class="form-group">
             <label for="cfg-polygon-points">${escapeHtml(tr('polygonPointsLabel'))}</label>
@@ -2477,6 +3076,8 @@ function bindSharedManagementEvents() {
       allowedRadiusMeters: document.getElementById('cfg-radius').value,
       maxAccuracyMeters: document.getElementById('cfg-max-acc').value,
       maxTravelSpeedKmh: document.getElementById('cfg-max-speed').value,
+      gracePeriodMinutes: document.getElementById('cfg-grace-period')?.value ?? 15,
+      holidays: document.getElementById('cfg-holidays')?.value ?? '',
       polygonPoints,
     };
     const res = updateGeofenceConfig(appState, sessionUser, settingsPayload);
@@ -2519,7 +3120,16 @@ function renderManagementDashboard(role) {
     (e) => String(e.id).toLowerCase() === String(sessionUser.id).toLowerCase()
   );
   const refDate = getReferenceDateForActiveMonth();
-  const myBalances = isTracked && emp ? calculateLeaveBalances(emp, appState.leaves, refDate) : null;
+  const myBalances =
+    isTracked && emp
+      ? calculateLeaveBalances(
+          emp,
+          appState.leaves,
+          refDate,
+          appState.attendance,
+          appState.geofence?.holidays || []
+        )
+      : null;
   const myLeaves = isTracked && emp
     ? appState.leaves.filter((l) => String(l.empId).toLowerCase() === String(emp.id).toLowerCase())
     : [];
@@ -2534,8 +3144,11 @@ function renderManagementDashboard(role) {
 
   const noneEnabled =
     !allowExport && !allowManage && !allowApprove && !allowStatusLog && !allowAntiSpoof && !allowOwnerVis;
+  const navTabs = getMobileNavTabs(role, allowOwnerVis);
 
   return `
+    ${renderMobileNavBar(navTabs)}
+
     ${isTracked ? renderAttendancePunchSection() : ''}
     ${isTracked ? renderAttendanceRequestSection() : ''}
 
@@ -2557,6 +3170,7 @@ function renderManagementDashboard(role) {
 }
 
 function bindManagementEvents() {
+  bindDashboardCommonEvents();
   bindAttendancePunchEvents();
   bindAttendanceRequestEvents();
   bindSelfLeaveFormEvent();
@@ -2624,6 +3238,7 @@ function bindSuperAdminEvents() {
     });
   });
 
+  bindDashboardCommonEvents();
   bindAttendancePunchEvents();
   bindSharedManagementEvents();
 
@@ -2832,6 +3447,17 @@ function initApp() {
   document.getElementById('app-install-btn')?.addEventListener('click', handleInstallAppClick);
   document.getElementById('install-modal-close-btn')?.addEventListener('click', () => {
     document.getElementById('install-modal')?.classList.add('hidden');
+  });
+  document.getElementById('salary-slip-close-btn')?.addEventListener('click', () => {
+    document.body.classList.remove('printing-salary-slip');
+    document.getElementById('salary-slip-modal')?.classList.add('hidden');
+  });
+  document.getElementById('btn-print-salary-slip')?.addEventListener('click', () => {
+    document.body.classList.add('printing-salary-slip');
+    const cleanup = () => document.body.classList.remove('printing-salary-slip');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+    setTimeout(cleanup, 1500);
   });
 
   document.getElementById('app-change-pw-btn')?.addEventListener('click', () => {

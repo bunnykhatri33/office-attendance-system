@@ -20,10 +20,19 @@ import {
   resolveAttendanceStatusCategory,
   formatCompactAmPm,
   evaluateShiftAttendanceStatus,
+  evaluateShiftLateInfo,
+  isScheduledWeekOffDate,
+  isHolidayDate,
+  calculateCompOffSummary,
   normalizeDateToYmd,
   isPointInPolygon,
   evaluateGeofenceAndAntiSpoof,
   generateSalaryCutCsv,
+  buildLeaveShareSummary,
+  buildAttendanceRequestShareSummary,
+  buildWhatsAppShareUrl,
+  buildMailtoShareUrl,
+  buildGmailComposeUrl,
 } from '../js/leave-engine.js';
 import {
   loginStandard,
@@ -38,6 +47,8 @@ import {
   updateVisibilityToggle,
   updateVisibilityLock,
   applyLeave,
+  findDuplicateOrConflictingLeave,
+  findDuplicateOrConflictingAttendanceRequest,
   canActorReviewLeave,
   reviewLeave,
   submitAttendanceRequest,
@@ -605,7 +616,249 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v11'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v12'));
+  assert.ok(swJs.includes('isBypassRequest'));
+  assert.ok(swJs.includes("req.mode === 'navigate'"));
+
+  // 8. Phase 1 Features Verification
+  // 8a. Duplicate Pending Request Guard (Frontend + Code.gs)
+  let p1State = buildDemoSeedState(new Date(2026, 11, 4));
+  const p1Emp = p1State.employees.find((e) => e.id === 'emp102');
+  // emp102 already has LV-102-PENDING on 2026-12-24
+  const dupPendingLeave = applyLeave(
+    p1State,
+    p1Emp,
+    { type: 'EL', startDate: '2026-12-23', endDate: '2026-12-25', days: 3, reason: 'Overlap test' },
+    new Date('2026-12-04')
+  );
+  assert.equal(dupPendingLeave.ok, false);
+  assert.ok(dupPendingLeave.error.includes('PENDING'));
+  // Approved leave conflict (emp102 has LV-102-EL on 2026-12-19..20)
+  const dupApprovedLeave = applyLeave(
+    p1State,
+    p1Emp,
+    { type: 'EL', startDate: '2026-12-19', endDate: '2026-12-19', days: 1, reason: 'Conflict test' },
+    new Date('2026-12-04')
+  );
+  assert.equal(dupApprovedLeave.ok, false);
+  assert.ok(dupApprovedLeave.error.includes('APPROVED'));
+  // Duplicate pending attendance request guard on same date
+  const req1 = submitAttendanceRequest(p1State, p1Emp, {
+    reqType: 'MISSED_CHECK_IN',
+    date: '2026-12-27',
+    checkIn: '09:35',
+    reason: 'Forgot punch',
+  });
+  assert.equal(req1.ok, true);
+  p1State = req1.state;
+  const dupReqSameDate = submitAttendanceRequest(p1State, p1Emp, {
+    reqType: 'TIMING_ADJUSTMENT',
+    date: '2026-12-27',
+    checkIn: '10:00',
+    reason: 'Duplicate date request',
+  });
+  assert.equal(dupReqSameDate.ok, false);
+  assert.ok(dupReqSameDate.error.includes('PENDING'));
+  // Conflicting leave blocks attendance request on same date
+  const reqOnPendingLeave = submitAttendanceRequest(p1State, p1Emp, {
+    reqType: 'MISSED_CHECK_IN',
+    date: '2026-12-24',
+    checkIn: '09:35',
+    reason: 'Conflict with pending leave',
+  });
+  assert.equal(reqOnPendingLeave.ok, false);
+  assert.ok(reqOnPendingLeave.error.includes('leave'));
+  // Conflicting existing punch blocks duplicate MISSED_CHECK_IN
+  const reqOnPresentDay = submitAttendanceRequest(p1State, p1Emp, {
+    reqType: 'MISSED_CHECK_IN',
+    date: '2026-12-05',
+    checkIn: '09:30',
+    reason: 'Already checked in',
+  });
+  assert.equal(reqOnPresentDay.ok, false);
+  assert.ok(typeof findDuplicateOrConflictingLeave === 'function');
+  assert.ok(typeof findDuplicateOrConflictingAttendanceRequest === 'function');
+  assert.ok(codeGs.includes('findDuplicateOrConflictingLeave_') && codeGs.includes('findDuplicateOrConflictingAttendanceRequest_'));
+
+  // 8b. Auto Week-Off (WO), Shift-Wise Late Mark & Configurable Grace Period Rule
+  const p1Sadm = loginSuperAdmin(p1State, 'Jatinkhatri119@gmail.com', 'Komal@1201').user;
+  const p1Mgr = p1State.employees.find((e) => e.id === 'mgr301');
+  const woStaffRes = addUser(p1State, p1Mgr, {
+    id: 'EMP_CO1',
+    name: 'CompOff Staff',
+    role: 'Staff',
+    department: 'Clinic',
+    shiftStart: '10:00',
+    shiftEnd: '19:00',
+    weekOffDay: 'Sunday',
+    joinDate: '2026-01-01',
+    monthlySalary: 31000,
+    password: 'Co@123',
+  });
+  assert.equal(woStaffRes.ok, true);
+  p1State = woStaffRes.state;
+  const coEmp = p1State.employees.find((e) => e.id === 'emp_co1');
+  // 2026-12-06 is Sunday -> Auto Week-Off true
+  assert.equal(isScheduledWeekOffDate(coEmp, '2026-12-06'), true);
+  assert.equal(isScheduledWeekOffDate(coEmp, '2026-12-07'), false);
+  // Grace period 15m default: 10:15 NOT late, 10:16 IS late (16m)
+  assert.equal(evaluateShiftLateInfo(coEmp, { status: 'PRESENT', checkIn: '10:15' }, 15).isLate, false);
+  const late16 = evaluateShiftLateInfo(coEmp, { status: 'PRESENT', checkIn: '10:16' }, 15);
+  assert.equal(late16.isLate, true);
+  assert.equal(late16.lateMinutes, 16);
+  // Configurable grace period 20m: 10:16 NOT late, 10:21 IS late (21m)
+  p1State = updateGeofenceConfig(p1State, p1Sadm, {
+    ...p1State.geofence,
+    gracePeriodMinutes: 20,
+    holidays: '2026-12-25',
+  }).state;
+  assert.equal(p1State.geofence.gracePeriodMinutes, 20);
+  assert.equal(isHolidayDate('2026-12-25', p1State.geofence.holidays), true);
+  assert.equal(evaluateShiftLateInfo(coEmp, { status: 'PRESENT', checkIn: '10:16' }, p1State.geofence.gracePeriodMinutes).isLate, false);
+  assert.equal(evaluateShiftLateInfo(coEmp, { status: 'PRESENT', checkIn: '10:21' }, p1State.geofence.gracePeriodMinutes).isLate, true);
+
+  // 8c. Week-Off & Holiday Work -> Comp-Off Balance Accrual & Usage
+  // Punch in on Sunday 2026-12-06 (Week-Off) at 10:25 (> 20m grace -> Late 25m + Comp-Off +1)
+  const sunPunchMs = new Date(2026, 11, 6, 10, 25).getTime();
+  const sunPunch = punchAttendance(
+    p1State,
+    coEmp,
+    {
+      lat: p1State.geofence.officeLat + 0.00005,
+      lng: p1State.geofence.officeLng + 0.00005,
+      accuracy: 12,
+      timestamp: sunPunchMs,
+      nowMs: sunPunchMs,
+    },
+    'CHECK_IN'
+  );
+  assert.equal(sunPunch.ok, true);
+  assert.equal(sunPunch.workedOnWeekOff, true);
+  assert.equal(sunPunch.lateInfo.isLate, true);
+  assert.equal(sunPunch.lateInfo.lateMinutes, 25);
+  p1State = sunPunch.state;
+  // Punch in on Holiday 2026-12-25 -> +1 Comp-Off (total 2 earned)
+  const holPunchMs = new Date(2026, 11, 25, 10, 0).getTime();
+  const holPunch = punchAttendance(
+    p1State,
+    coEmp,
+    {
+      lat: p1State.geofence.officeLat + 0.00005,
+      lng: p1State.geofence.officeLng + 0.00005,
+      accuracy: 12,
+      timestamp: holPunchMs,
+      nowMs: holPunchMs,
+    },
+    'CHECK_IN'
+  );
+  assert.equal(holPunch.ok, true);
+  assert.equal(holPunch.workedOnWeekOff, true);
+  p1State = holPunch.state;
+
+  const coSummary = calculateCompOffSummary(coEmp, p1State.attendance, p1State.leaves, new Date(2026, 11, 15), p1State.geofence.holidays);
+  assert.equal(coSummary.earnedCompOff, 2);
+  assert.equal(coSummary.remainingCompOff, 2);
+  const coBal = calculateLeaveBalances(coEmp, p1State.leaves, new Date(2026, 11, 15), p1State.attendance, p1State.geofence.holidays);
+  assert.equal(coBal.remainingCompOff, 2);
+
+  // Apply and approve 1 day Comp-Off (CO) leave -> remainingCompOff becomes 1 and offsets 1 LEAVE_OFF day
+  p1State.attendance.push({
+    id: 'ATT-CO-OFF',
+    empId: 'emp_co1',
+    date: '2026-12-29',
+    status: 'LEAVE_OFF',
+    offUnits: 1,
+  });
+  const applyCoRes = applyLeave(
+    p1State,
+    coEmp,
+    { type: 'CO', durationMode: 'FULL', startDate: '2026-12-29', endDate: '2026-12-29', days: 1, reason: 'Using Sunday Comp-Off' },
+    new Date(2026, 11, 29)
+  );
+  assert.equal(applyCoRes.ok, true);
+  p1State = reviewLeave(applyCoRes.state, p1Mgr, applyCoRes.leave.id, 'APPROVED').state;
+  const coBalAfter = calculateLeaveBalances(coEmp, p1State.leaves, new Date(2026, 11, 29), p1State.attendance, p1State.geofence.holidays);
+  assert.equal(coBalAfter.usedCompOff, 1);
+  assert.equal(coBalAfter.remainingCompOff, 1);
+  const coCut = calculateMonthlySalaryCut(coEmp, p1State.attendance, p1State.leaves, 2026, 12);
+  assert.equal(coCut.approvedCO, 1);
+  assert.equal(coCut.salaryCutDays, 0);
+  assert.ok(codeGs.includes('calcCompOffBalance_') && codeGs.includes('gracePeriodMinutes'));
+
+  // 8d. Mobile Navigation, Collapsible Sections & Comp-Off UI markers
+  assert.ok(appJs.includes('mobile-nav-bar') && appJs.includes('data-mobile-tab'));
+  assert.ok(appJs.includes('section-collapse-btn') && appJs.includes('data-collapse-toggle'));
+  assert.ok(appJs.includes('att-log-mobile-cards') && appJs.includes('code-co'));
+  assert.ok(appJs.includes('cfg-grace-period') && appJs.includes('cfg-holidays'));
+
+  // 9. Phase 2 Features Verification
+  // 9a. One-Click WhatsApp & Email Share
+  const lvSummary = buildLeaveShareSummary(applyCoRes.leave, coEmp, 'Derma Redefined');
+  assert.ok(lvSummary.subject.includes('CompOff Staff'));
+  assert.ok(lvSummary.body.includes('Comp-Off (CO)') && lvSummary.body.includes('2026-12-29'));
+  const waUrl = buildWhatsAppShareUrl(lvSummary.body);
+  assert.ok(waUrl.startsWith('https://wa.me/?text=') && waUrl.includes(encodeURIComponent('CompOff Staff')));
+  const mailUrl = buildMailtoShareUrl(lvSummary.subject, lvSummary.body, 'mgr@clinic.com');
+  assert.ok(mailUrl.startsWith('mailto:mgr%40clinic.com?subject=') && mailUrl.includes('&body='));
+  const gmailUrl = buildGmailComposeUrl(lvSummary.subject, lvSummary.body, 'mgr@clinic.com');
+  assert.ok(gmailUrl.startsWith('https://mail.google.com/mail/?view=cm&fs=1&to='));
+
+  const reqSummary = buildAttendanceRequestShareSummary(req1.request, p1Emp, 'Derma Redefined');
+  assert.ok(reqSummary.body.includes('MISSED_CHECK_IN') && reqSummary.body.includes('2026-12-27'));
+  assert.ok(appJs.includes('renderShareActionsHtml') && appJs.includes('buildLeaveShareSummary') && appJs.includes('buildAttendanceRequestShareSummary'));
+  assert.ok(codeGs.includes('handleSendNotificationEmail_') && codeGs.includes("case 'sendNotificationEmail':"));
+
+  // 9b. Payroll & Salary-Cut Improvements + Individual Salary Slip
+  const payrollEmp = {
+    id: 'emp_pay',
+    displayId: 'EMPPAY',
+    name: 'Pay Breakdown User',
+    role: ROLES.STAFF,
+    department: 'Clinic',
+    shiftStart: '09:30',
+    shiftEnd: '18:30',
+    weekOffDay: 'Sunday',
+    joinDate: '2026-01-01',
+    monthlySalary: 31000,
+  };
+  const payrollAtt = [
+    { empId: 'emp_pay', date: '2026-12-01', checkIn: '09:50', checkOut: '18:30', status: 'PRESENT', offUnits: 0 }, // 20m late (>15m)
+    { empId: 'emp_pay', date: '2026-12-02', checkIn: '09:30', checkOut: '14:00', status: 'HALF_DAY', offUnits: 0.5 }, // half day
+    { empId: 'emp_pay', date: '2026-12-03', status: 'LEAVE_OFF', offUnits: 1 }, // 1 unpaid off
+    { empId: 'emp_pay', date: '2026-12-06', checkIn: '09:30', checkOut: '18:30', status: 'PRESENT', offUnits: 0 }, // Sunday WO worked (+1 CO)
+  ];
+  const payrollLeaves = [
+    { id: 'LV-PAY-ADV', empId: 'emp_pay', type: 'EL', requestKind: 'SPECIAL_ADVANCE', days: 1, startDate: '2026-12-04', endDate: '2026-12-04', year: 2026, month: 12, status: 'APPROVED' },
+  ];
+  const payCut = calculateMonthlySalaryCut(payrollEmp, payrollAtt, payrollLeaves, 2026, 12, { gracePeriodMinutes: 15, holidays: ['2026-12-25'] });
+  assert.equal(payCut.fullPresentDays, 2);
+  assert.equal(payCut.halfDays, 1);
+  assert.equal(payCut.halfDayOffUnits, 0.5);
+  assert.equal(payCut.lateDays, 1);
+  assert.equal(payCut.totalLateMinutes, 20);
+  assert.equal(payCut.compOffEarnedInMonth, 1);
+  assert.equal(payCut.advanceELConsumed, 1);
+  assert.equal(payCut.weekOffDays, 4); // 3 remaining Sundays (13,20,27) + 1 holiday (25)
+  assert.equal(payCut.totalOffs, 2.5); // 0.5 HD + 1 LEAVE_OFF + 1 uncovered EL
+  assert.equal(payCut.salaryCutDays, 1.5); // 2.5 - 1 EL
+  assert.equal(payCut.halfDayDeductionAmount, 500);
+  assert.equal(payCut.unpaidLeaveDeductionAmount, 1000);
+  assert.equal(payCut.deductionAmount, 1500);
+  assert.equal(payCut.netPayable, 29500);
+
+  const payPeriod = calculatePeriodSalaryReport(payrollEmp, payrollAtt, payrollLeaves, 2026, 12, '1m', { gracePeriodMinutes: 15, holidays: ['2026-12-25'] });
+  assert.equal(payPeriod.lateDays, 1);
+  assert.equal(payPeriod.halfDays, 1);
+  assert.equal(payPeriod.weekOffDays, 4);
+  assert.equal(payPeriod.deductionAmount, 1500);
+  assert.ok(appJs.includes('openSalarySlipModal') && appJs.includes('data-open-slip'));
+
+  // 9c. One-Command Backend Deploy in push-all.sh
+  const pushAllSh = fs.readFileSync(path.join(rootDir, 'push-all.sh'), 'utf8');
+  assert.ok(pushAllSh.includes('--deploy') && pushAllSh.includes('--deployment-id'));
+  assert.ok(pushAllSh.includes('clasp deploy -i "$DEPLOYMENT_ID"'));
+  assert.ok(pushAllSh.includes('clasp show-authorized-user'));
+  assert.ok(pushAllSh.includes('resolve_deployment_id'));
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));
@@ -614,15 +867,20 @@ function runTests() {
   assert.ok(css.includes('@media (max-width: 767px)'));
   assert.ok(css.includes('@media (min-width: 768px) and (max-width: 1023px)'));
   assert.ok(css.includes('@media (min-width: 1024px)'));
+  assert.ok(css.includes('.mobile-nav-bar') && css.includes('.section-collapse-btn'));
+  assert.ok(css.includes('.card-body.is-collapsed') && css.includes('.code-co'));
+  assert.ok(css.includes('printing-salary-slip') && css.includes('.salary-slip-sheet'));
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal((html.match(/class="login-tab\b/g) || []).length, 2);
   assert.equal(html.includes('Komal@1201'), false);
   assert.equal(html.includes('Jatinkhatri119'), false);
   assert.ok(html.includes('rel="manifest" href="manifest.json"'));
+  assert.ok(html.includes('mobile-web-app-capable'));
   assert.ok(html.includes('apple-mobile-web-app-capable'));
   assert.ok(html.includes('id="login-install-btn"') && html.includes('id="app-install-btn"'));
   assert.ok(html.includes('id="install-modal"'));
+  assert.ok(html.includes('id="salary-slip-modal"') && html.includes('id="btn-print-salary-slip"'));
   assert.ok(html.includes('data-toggle-pw="normal-password"'));
   assert.ok(html.includes('data-toggle-pw="admin-password"'));
   assert.ok(html.includes('>Reset</button>'));

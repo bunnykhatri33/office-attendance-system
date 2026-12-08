@@ -17,7 +17,11 @@ import {
   calculateLeaveBalances,
   evaluateGeofenceAndAntiSpoof,
   evaluateShiftAttendanceStatus,
+  evaluateShiftLateInfo,
+  isHolidayDate,
+  isScheduledWeekOffDate,
   normalizeDateToYmd,
+  parseHolidayDates,
 } from './leave-engine.js';
 
 const memoryStorage = new Map();
@@ -380,15 +384,24 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
     }
     existingRec.checkOut = timeStr;
     const empObj = (next.employees || []).find((e) => String(e.id).toLowerCase() === empIdLower);
+    const graceMinutes = Number(next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15);
     const evalStatus = evaluateShiftAttendanceStatus(empObj, { ...existingRec, status: 'PRESENT' }, null, dateStr);
+    const lateInfo = evaluateShiftLateInfo(empObj, { ...existingRec, status: evalStatus }, graceMinutes);
+    const workedOnWeekOff =
+      isScheduledWeekOffDate(empObj, dateStr) || isHolidayDate(dateStr, next.geofence?.holidays);
+    const compOffEarned = workedOnWeekOff ? (evalStatus === 'HALF_DAY' ? 0.5 : 1) : 0;
     existingRec.status = evalStatus;
     existingRec.offUnits = evalStatus === 'HALF_DAY' ? 0.5 : evalStatus === 'LEAVE_OFF' ? 1 : 0;
     existingRec.durationUnits = evalStatus === 'HALF_DAY' ? 0.5 : evalStatus === 'PRESENT' ? 1 : 0;
+    existingRec.isLate = lateInfo.isLate;
+    existingRec.lateMinutes = lateInfo.lateMinutes;
+    existingRec.workedOnWeekOff = workedOnWeekOff;
+    existingRec.compOffEarned = compOffEarned;
     existingRec.antiSpoofStatus = 'VERIFIED';
-    existingRec.antiSpoofNotes = `Check-in & Check-out verified inside marked zone (${check.distanceMeters}m)`;
+    existingRec.antiSpoofNotes = `Check-in & Check-out verified inside marked zone (${check.distanceMeters}m)${workedOnWeekOff ? ` • WO/Holiday +${compOffEarned} Comp-Off` : ''}`;
     existingRec.timestamp = nowMs;
     saveState(next);
-    return { ok: true, state: next, check, record: existingRec };
+    return { ok: true, state: next, check, record: existingRec, lateInfo, workedOnWeekOff };
   }
 
   // CHECK_IN
@@ -402,6 +415,7 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
   }
 
   const empObj = (next.employees || []).find((e) => String(e.id).toLowerCase() === empIdLower);
+  const graceMinutes = Number(next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15);
   const draftEntry = {
     id: existingRec ? existingRec.id : `ATT-${empIdLower}-${nowMs}`,
     empId: empIdLower,
@@ -421,9 +435,23 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
     timestamp: nowMs,
   };
   const inEvalStatus = evaluateShiftAttendanceStatus(empObj, draftEntry, null, dateStr);
+  const lateInfo = evaluateShiftLateInfo(empObj, { ...draftEntry, status: inEvalStatus }, graceMinutes);
+  const workedOnWeekOff =
+    isScheduledWeekOffDate(empObj, dateStr) || isHolidayDate(dateStr, next.geofence?.holidays);
+  const compOffEarned = workedOnWeekOff ? (inEvalStatus === 'HALF_DAY' ? 0.5 : 1) : 0;
   draftEntry.status = inEvalStatus;
   draftEntry.offUnits = inEvalStatus === 'HALF_DAY' ? 0.5 : 0;
   draftEntry.durationUnits = inEvalStatus === 'HALF_DAY' ? 0.5 : 1;
+  draftEntry.isLate = lateInfo.isLate;
+  draftEntry.lateMinutes = lateInfo.lateMinutes;
+  draftEntry.workedOnWeekOff = workedOnWeekOff;
+  draftEntry.compOffEarned = compOffEarned;
+  if (workedOnWeekOff) {
+    draftEntry.antiSpoofNotes += ` • WO/Holiday +${compOffEarned} Comp-Off`;
+  }
+  if (lateInfo.isLate) {
+    draftEntry.antiSpoofNotes += ` • Late (${lateInfo.lateMinutes}m after ${lateInfo.shiftStart})`;
+  }
   const presentEntry = draftEntry;
 
   if (existingIdx >= 0) {
@@ -434,7 +462,96 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
   }
 
   saveState(next);
-  return { ok: true, state: next, check, record: presentEntry };
+  return { ok: true, state: next, check, record: presentEntry, lateInfo, workedOnWeekOff };
+}
+
+function datesOverlap(aStart, aEnd, bStart, bEnd) {
+  return Boolean(aStart && aEnd && bStart && bEnd && aStart <= bEnd && aEnd >= bStart);
+}
+
+export function findDuplicateOrConflictingLeave(state, empIdLower, startDate, endDate, durationMode = 'FULL') {
+  const existingLeaves = (state.leaves || []).filter(
+    (lv) =>
+      String(lv.empId).toLowerCase() === empIdLower &&
+      (lv.status === 'PENDING' || lv.status === 'APPROVED')
+  );
+  for (const lv of existingLeaves) {
+    const lvStart = normalizeDateToYmd(lv.startDate);
+    const lvEnd = normalizeDateToYmd(lv.endDate || lv.startDate);
+    if (datesOverlap(startDate, endDate, lvStart, lvEnd)) {
+      if (lv.status === 'PENDING') {
+        return `Duplicate blocked: You already have a PENDING ${lv.type} leave request for overlapping date(s) (${lvStart} to ${lvEnd}).`;
+      }
+      return `Conflict blocked: You already have an APPROVED ${lv.type} leave for overlapping date(s) (${lvStart} to ${lvEnd}).`;
+    }
+  }
+
+  const pendingReq = (state.attendanceRequests || []).find((r) => {
+    if (String(r.empId).toLowerCase() !== empIdLower || r.status !== 'PENDING') return false;
+    const rDate = normalizeDateToYmd(r.date);
+    return rDate >= startDate && rDate <= endDate;
+  });
+  if (pendingReq) {
+    return `Conflict blocked: You already have a PENDING ${pendingReq.reqType} request on ${normalizeDateToYmd(pendingReq.date)}.`;
+  }
+
+  const conflictingPunch = (state.attendance || []).find((a) => {
+    if (String(a.empId).toLowerCase() !== empIdLower) return false;
+    const aDate = normalizeDateToYmd(a.date);
+    if (aDate < startDate || aDate > endDate) return false;
+    if (a.status === 'PRESENT') return true;
+    if (a.status === 'HALF_DAY' && durationMode === 'FULL') return true;
+    return false;
+  });
+  if (conflictingPunch) {
+    return `Conflict blocked: Attendance is already marked ${conflictingPunch.status} on ${normalizeDateToYmd(conflictingPunch.date)}.`;
+  }
+
+  return null;
+}
+
+export function findDuplicateOrConflictingAttendanceRequest(state, empIdLower, date, reqType) {
+  const pendingReq = (state.attendanceRequests || []).find(
+    (r) =>
+      String(r.empId).toLowerCase() === empIdLower &&
+      r.status === 'PENDING' &&
+      normalizeDateToYmd(r.date) === date
+  );
+  if (pendingReq) {
+    return `Duplicate blocked: A PENDING ${pendingReq.reqType} request already exists for ${date}. Please wait for review.`;
+  }
+
+  const conflictingLeave = (state.leaves || []).find((lv) => {
+    if (String(lv.empId).toLowerCase() !== empIdLower) return false;
+    if (lv.status !== 'PENDING' && lv.status !== 'APPROVED') return false;
+    const lvStart = normalizeDateToYmd(lv.startDate);
+    const lvEnd = normalizeDateToYmd(lv.endDate || lv.startDate);
+    return datesOverlap(date, date, lvStart, lvEnd);
+  });
+  if (conflictingLeave) {
+    return `Conflict blocked: You already have a ${conflictingLeave.status} ${conflictingLeave.type} leave covering ${date}.`;
+  }
+
+  const existingRec = (state.attendance || []).find(
+    (a) => String(a.empId).toLowerCase() === empIdLower && normalizeDateToYmd(a.date) === date
+  );
+  if (existingRec) {
+    if (
+      reqType === 'MISSED_CHECK_IN' &&
+      (existingRec.status === 'PRESENT' || existingRec.status === 'HALF_DAY') &&
+      existingRec.checkIn
+    ) {
+      return `Conflict blocked: Check-In is already recorded for ${date} at ${existingRec.checkIn}.`;
+    }
+    if (reqType === 'MISSED_CHECK_OUT' && existingRec.checkOut) {
+      return `Conflict blocked: Check-Out is already recorded for ${date} at ${existingRec.checkOut}.`;
+    }
+    if (reqType === 'WEEK_OFF' && existingRec.status === 'WEEK_OFF') {
+      return `Duplicate blocked: Week Off (WO) is already marked for ${date}.`;
+    }
+  }
+
+  return null;
 }
 
 export function applyLeave(state, sessionUser, leaveInput, currentDate = new Date()) {
@@ -450,7 +567,7 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
   }
 
   const requestKind = leaveInput.requestKind === 'SPECIAL_ADVANCE' ? 'SPECIAL_ADVANCE' : 'REGULAR';
-  const type = leaveInput.type === 'SL' ? 'SL' : 'EL';
+  const type = ['EL', 'SL', 'CO'].includes(leaveInput.type) ? leaveInput.type : 'EL';
   const durationMode = leaveInput.durationMode === 'HALF' ? 'HALF' : 'FULL';
   if (type === 'SL' && durationMode === 'HALF') {
     return {
@@ -490,7 +607,27 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
   const employee = state.employees.find((e) => String(e.id).toLowerCase() === empIdLower);
   if (!employee) return { ok: false, error: 'User record not found.' };
 
-  if (requestKind === 'REGULAR') {
+  const duplicateErr = findDuplicateOrConflictingLeave(state, empIdLower, startDate, endDate, durationMode);
+  if (duplicateErr) {
+    return { ok: false, error: duplicateErr };
+  }
+
+  const holidays = state.geofence?.holidays || [];
+  if (type === 'CO') {
+    const coBalances = calculateLeaveBalances(employee, state.leaves, startObj, state.attendance, holidays);
+    if (coBalances.remainingCompOff <= 0) {
+      return {
+        ok: false,
+        error: 'Comp-Off balance is 0. Work on a Week-Off or Holiday to accrue Comp-Off.',
+      };
+    }
+    if (days > coBalances.remainingCompOff) {
+      return {
+        ok: false,
+        error: `Insufficient Comp-Off balance. Available: ${coBalances.remainingCompOff} days.`,
+      };
+    }
+  } else if (requestKind === 'REGULAR') {
     const isFutureMonth =
       startObj.getFullYear() > currentDate.getFullYear() ||
       (startObj.getFullYear() === currentDate.getFullYear() &&
@@ -509,7 +646,7 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
           error: 'Future months EL cannot be used in Regular Leave. Use "Special / Advance Leave".',
         };
       }
-      const accruedUpToRef = calculateLeaveBalances(employee, state.leaves, startObj);
+      const accruedUpToRef = calculateLeaveBalances(employee, state.leaves, startObj, state.attendance, holidays);
       if (accruedUpToRef.remainingEL <= 0) {
         return {
           ok: false,
@@ -523,7 +660,7 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
         };
       }
     } else {
-      const balances = calculateLeaveBalances(employee, state.leaves, startObj);
+      const balances = calculateLeaveBalances(employee, state.leaves, startObj, state.attendance, holidays);
       if (balances.remainingSL <= 0) {
         return {
           ok: false,
@@ -539,7 +676,7 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
     }
   } else {
     // SPECIAL_ADVANCE: allows > 6 EL and future months' EL up to annual Jan-Dec ceiling
-    const balances = calculateLeaveBalances(employee, state.leaves, startObj);
+    const balances = calculateLeaveBalances(employee, state.leaves, startObj, state.attendance, holidays);
     if (type === 'EL' && balances.annualRemainingEL <= 0) {
       return {
         ok: false,
@@ -638,9 +775,22 @@ export function reviewLeave(state, sessionUser, leaveId, decision) {
   }
 
   if (decision === 'APPROVED') {
-    const balances = calculateLeaveBalances(emp, next.leaves, new Date(`${lv.startDate}T00:00:00`));
+    const balances = calculateLeaveBalances(
+      emp,
+      next.leaves,
+      new Date(`${lv.startDate}T00:00:00`),
+      next.attendance,
+      next.geofence?.holidays || []
+    );
     const isSpecial = lv.requestKind === 'SPECIAL_ADVANCE';
-    if (lv.type === 'EL') {
+    if (lv.type === 'CO') {
+      if (lv.days > balances.remainingCompOff) {
+        return {
+          ok: false,
+          error: `Cannot approve: employee only has ${balances.remainingCompOff} Comp-Off remaining.`,
+        };
+      }
+    } else if (lv.type === 'EL') {
       if (isSpecial) {
         if (lv.days > balances.annualRemainingEL) {
           return {
@@ -886,6 +1036,9 @@ export function updateGeofenceConfig(state, sessionUser, geofenceInput) {
     ? geofenceInput.polygonPoints
     : next.geofence.polygonPoints;
 
+  const graceRaw = geofenceInput.gracePeriodMinutes ?? next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes;
+  const holidaysRaw = geofenceInput.holidays !== undefined ? geofenceInput.holidays : next.geofence?.holidays;
+
   next.geofence = {
     officeName: String(geofenceInput.officeName || next.geofence.officeName),
     officeAddress: String(geofenceInput.officeAddress || next.geofence.officeAddress),
@@ -895,6 +1048,8 @@ export function updateGeofenceConfig(state, sessionUser, geofenceInput) {
     maxAccuracyMeters: Math.max(10, Number(geofenceInput.maxAccuracyMeters || 100)),
     maxTravelSpeedKmh: Math.max(20, Number(geofenceInput.maxTravelSpeedKmh || 120)),
     maxTimestampAgeMs: Math.max(10000, Number(geofenceInput.maxTimestampAgeMs || 120000)),
+    gracePeriodMinutes: Math.max(0, Math.min(180, Number.isFinite(Number(graceRaw)) ? Number(graceRaw) : 15)),
+    holidays: parseHolidayDates(holidaysRaw),
     polygonPoints,
   };
   saveState(next);
@@ -1018,7 +1173,12 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
     next.visibilityLocks = mergeMatrixDefaults(DEFAULT_VISIBILITY_LOCKS, snapshot.visibilityLocks);
   }
   if (snapshot.geofence) {
-    next.geofence = { ...DEFAULT_GEOFENCE_CONFIG, ...snapshot.geofence };
+    next.geofence = {
+      ...DEFAULT_GEOFENCE_CONFIG,
+      ...snapshot.geofence,
+      gracePeriodMinutes: Number(snapshot.geofence.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15),
+      holidays: parseHolidayDates(snapshot.geofence.holidays),
+    };
   }
   if (Array.isArray(snapshot.employees)) {
     next.employees = snapshot.employees.map((e) => ({
@@ -1076,6 +1236,12 @@ export function submitAttendanceRequest(state, sessionUser, reqInput) {
   const next = clone(state);
   const empLower = String(sessionUser.id).toLowerCase();
   const emp = (next.employees || []).find((e) => String(e.id).toLowerCase() === empLower);
+
+  const duplicateErr = findDuplicateOrConflictingAttendanceRequest(next, empLower, date, reqType);
+  if (duplicateErr) {
+    return { ok: false, error: duplicateErr };
+  }
+
   if (reqType === 'WEEK_OFF') {
     const weekdayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     const dayName = weekdayNames[new Date(`${date}T00:00:00`).getDay()];
@@ -1189,6 +1355,15 @@ export function reviewAttendanceRequest(state, actor, reqId, decision) {
     if (req.reqType !== 'WEEK_OFF') {
       merged.offUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'LEAVE_OFF' ? 1 : 0;
       merged.durationUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'PRESENT' ? 1 : 0;
+      const graceMinutes = Number(next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15);
+      const lateInfo = evaluateShiftLateInfo(requester, merged, graceMinutes);
+      merged.isLate = lateInfo.isLate;
+      merged.lateMinutes = lateInfo.lateMinutes;
+      const workedOnWeekOff =
+        (merged.status === 'PRESENT' || merged.status === 'HALF_DAY') &&
+        (isScheduledWeekOffDate(requester, req.date) || isHolidayDate(req.date, next.geofence?.holidays));
+      merged.workedOnWeekOff = workedOnWeekOff;
+      merged.compOffEarned = workedOnWeekOff ? (merged.status === 'HALF_DAY' ? 0.5 : 1) : 0;
     }
 
     if (attIdx >= 0) next.attendance[attIdx] = merged;

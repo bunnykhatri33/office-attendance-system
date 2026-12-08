@@ -866,7 +866,7 @@ th {
     flex-wrap: wrap;
   }
   .dashboard-container {
-    padding: 14px 12px 48px;
+    padding: 14px 12px calc(84px + env(safe-area-inset-bottom, 0px));
     gap: 14px;
   }
   .card {
@@ -1080,9 +1080,147 @@ th {
 .code-p { background: #dcfce7; color: #166534; }
 .code-hd { background: #ffedd5; color: #c2410c; }
 .code-wo { background: #e0f2fe; color: #0369a1; }
+.code-co { background: #ede9fe; color: #5b21b6; }
 .code-l { background: #fee2e2; color: #991b1b; }
 .code-el { background: #dbeafe; color: #1e40af; }
 .code-sl { background: #fef3c7; color: #92400e; }
+
+/* Mobile & Tablet Navigation Bar + Collapsible Cards */
+.mobile-nav-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  box-shadow: var(--shadow-sm);
+}
+
+.mobile-nav-btn {
+  flex: 1 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.mobile-nav-btn.active {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.card-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.section-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f8fafc;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.section-collapse-btn:hover {
+  background: #e2e8f0;
+  color: var(--text);
+}
+
+.card-body.is-collapsed {
+  display: none;
+}
+
+.late-pill {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #fee2e2;
+  color: #b91c1c;
+  font-size: 0.65rem;
+  font-weight: 700;
+}
+
+.compoff-pill {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #ede9fe;
+  color: #5b21b6;
+  font-size: 0.65rem;
+  font-weight: 700;
+}
+
+@media (max-width: 767px) {
+  .mobile-nav-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 60;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+    padding: 8px 8px calc(8px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.12);
+    background: rgba(255, 255, 255, 0.97);
+    backdrop-filter: blur(8px);
+  }
+  .mobile-nav-btn {
+    font-size: 0.76rem;
+    padding: 8px 8px;
+    min-height: 40px;
+  }
+  .toast-container {
+    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 1023px) {
+  .mobile-tab-hidden {
+    display: none !important;
+  }
+  .nav-pills {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 4px;
+  }
+  .nav-pill {
+    flex-shrink: 0;
+  }
+}
+
+@media (min-width: 1024px) {
+  .mobile-nav-bar {
+    display: none;
+  }
+}
 
 @media (min-width: 768px) {
   .att-log-mobile-cards {
@@ -1143,6 +1281,125 @@ th {
   gap: 8px;
 }
 
+.share-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-xs {
+  padding: 4px 8px;
+  font-size: 0.72rem;
+  border-radius: 6px;
+  min-height: 28px !important;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.btn-wa {
+  background: #dcfce7;
+  color: #166534;
+  border: 1px solid #86efac;
+  text-decoration: none;
+}
+
+.btn-wa:hover {
+  background: #bbf7d0;
+}
+
+.btn-mail {
+  background: #dbeafe;
+  color: #1e40af;
+  border: 1px solid #93c5fd;
+  text-decoration: none;
+}
+
+.btn-mail:hover {
+  background: #bfdbfe;
+}
+
+.btn-gmail {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+  text-decoration: none;
+}
+
+.btn-gmail:hover {
+  background: #fecaca;
+}
+
+.salary-slip-modal-card {
+  max-width: 780px !important;
+  width: min(96vw, 780px) !important;
+}
+
+.slip-modal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.salary-slip-sheet {
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 18px;
+  background: #ffffff;
+}
+
+.slip-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-bottom: 2px solid #0f172a;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+}
+
+.slip-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px 14px;
+  margin-bottom: 14px;
+  font-size: 0.85rem;
+}
+
+.slip-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 12px;
+  font-size: 0.85rem;
+}
+
+.slip-table th,
+.slip-table td {
+  border: 1px solid #cbd5e1;
+  padding: 7px 10px;
+}
+
+.slip-table th {
+  background: #f8fafc;
+  text-align: left;
+}
+
+.slip-net-row {
+  background: #eff6ff;
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
 @page {
   size: A4 landscape;
   margin: 8mm;
@@ -1162,12 +1419,40 @@ th {
   .no-print,
   .topbar,
   .nav-pills,
+  .mobile-nav-bar,
+  .section-collapse-btn,
   .btn,
   .sim-box,
   .toast-container,
-  .modal-backdrop,
+  body:not(.printing-salary-slip) .modal-backdrop,
   .printable-report-card > .card-header {
     display: none !important;
+  }
+  body.printing-salary-slip .app-shell,
+  body.printing-salary-slip .login-shell,
+  body.printing-salary-slip .modal-backdrop:not(#salary-slip-modal) {
+    display: none !important;
+  }
+  body.printing-salary-slip #salary-slip-modal {
+    position: static !important;
+    display: block !important;
+    background: #fff !important;
+    padding: 0 !important;
+  }
+  body.printing-salary-slip .salary-slip-modal-card {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  body.printing-salary-slip .salary-slip-sheet {
+    border: 1px solid #0f172a !important;
+  }
+  .printable-report-card .card-body.is-collapsed {
+    display: block !important;
   }
   .app-shell,
   .dashboard-container {

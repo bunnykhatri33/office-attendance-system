@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#2563eb" />
+  <meta name="description" content="Geofenced Office Attendance, Leave Ledger &amp; Monthly Report PWA" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="Derma Attendance" />
@@ -11,7 +13,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="css/styles.css?v=11" />
+  <link rel="stylesheet" href="css/styles.css?v=12" />
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -225,6 +227,22 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=11"></script>
+  <!-- Individual Employee Salary Slip Modal (Printable) -->
+  <div id="salary-slip-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="salary-slip-title">
+    <div class="modal-card salary-slip-modal-card">
+      <div class="slip-modal-toolbar no-print">
+        <h3 id="salary-slip-title" style="margin:0">Employee Salary Slip</h3>
+        <div class="punch-actions">
+          <a id="slip-share-wa-btn" class="btn btn-wa btn-sm" href="#" target="_blank" rel="noopener noreferrer">Share on WhatsApp</a>
+          <a id="slip-share-mail-btn" class="btn btn-mail btn-sm" href="#">Send Email</a>
+          <button id="btn-print-salary-slip" type="button" class="btn btn-primary btn-sm">Print / Save PDF</button>
+          <button id="salary-slip-close-btn" type="button" class="btn btn-secondary btn-sm">Close</button>
+        </div>
+      </div>
+      <div id="salary-slip-body" class="salary-slip-sheet"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js?v=12"></script>
 </body>
 </html>
