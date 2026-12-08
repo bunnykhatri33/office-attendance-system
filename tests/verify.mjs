@@ -37,6 +37,11 @@ import {
   generateNextEmpCode,
   ensureEmployeeCodes,
   getEmployeeDisplayCode,
+  formatAsciiInr,
+  formatSlipDateDDMMMYYYY,
+  formatSlipPayPeriod,
+  formatShplEmpId,
+  calculateSalarySlipBreakdown,
 } from '../js/leave-engine.js';
 import {
   loginStandard,
@@ -621,7 +626,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v14'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v15'));
   assert.ok(swJs.includes('isBypassRequest'));
   assert.ok(swJs.includes("req.mode === 'navigate'"));
 
@@ -949,6 +954,7 @@ function runTests() {
 
   const css = fs.readFileSync(path.join(rootDir, 'css', 'styles.css'), 'utf8');
   assert.ok(css.includes('size: A4 landscape'));
+  assert.ok(css.includes('@page salary-slip') && css.includes('size: A4 portrait'));
   assert.ok(css.includes('overflow: visible !important'));
   assert.ok(css.includes('width: 100% !important'));
   assert.ok(css.includes('@media (max-width: 767px)'));
@@ -957,6 +963,74 @@ function runTests() {
   assert.ok(css.includes('.mobile-nav-bar') && css.includes('.section-collapse-btn'));
   assert.ok(css.includes('.card-body.is-collapsed') && css.includes('.code-co'));
   assert.ok(css.includes('printing-salary-slip') && css.includes('.salary-slip-sheet'));
+  assert.ok(css.includes('.slip-screen-edit') && css.includes('.slip-print-val'));
+
+  // 12. Corporate Salary Slip Template (SAMKULL HEALTHCARE PVT. LTD.)
+  assert.equal(formatSlipDateDDMMMYYYY('2024-10-07'), '07-Oct-2024');
+  assert.equal(formatSlipPayPeriod(2026, 12, '1m', 'Dec 2026'), 'Dec-26');
+  assert.equal(formatShplEmpId('EMP001'), 'SHPL-EMP-001');
+  assert.equal(formatShplEmpId('EMP012'), 'SHPL-EMP-012');
+  assert.equal(formatShplEmpId('emp101'), 'SHPL-EMP-101');
+  assert.equal(formatAsciiInr(42500, 0), '₹ 42,500');
+  assert.equal(formatAsciiInr(1370.97, 2), '₹ 1,370.97');
+  assert.match(formatAsciiInr(123456, 0), /^₹ [0-9,]+$/);
+
+  const slipDemoCalc = calculateSalarySlipBreakdown(
+    {
+      daysInMonth: 31,
+      salaryCutDays: 1.5,
+      periodSalary: 42500,
+      perDaySalary: 1370.97,
+      deductionAmount: 2056,
+    },
+    { performanceIncentive: 2500, salaryAdvance: 1000, otherDeductions: 500 }
+  );
+  assert.equal(slipDemoCalc.totalWorkingDays, 31);
+  assert.equal(slipDemoCalc.lopDays, 1.5);
+  assert.equal(slipDemoCalc.paidDays, 29.5);
+  assert.equal(slipDemoCalc.grossEarningsA, 45000);
+  assert.equal(slipDemoCalc.totalDeductionsB, 3556);
+  assert.equal(slipDemoCalc.netPayableSalary, 41444);
+
+  for (const requiredSlipText of [
+    'SAMKULL HEALTHCARE PVT. LTD.',
+    'Unit: Derma Redefined By Dr. Sampurna (Aesthetic Dermatology & Laser Clinic)',
+    'A64, G2, Ramprastha Colony, Ghaziabad, UP – 201011 | +91-9717714914',
+    'SALARY SLIP',
+    'Employee Name',
+    'Employee ID',
+    'Designation',
+    'Pay Period',
+    'Date of Joining',
+    'Payment Mode',
+    'Bank Transfer / UPI',
+    'Total Working Days',
+    'Paid Days',
+    'Loss of Pay (LOP) Days',
+    'Transaction / Ref ID',
+    'EARNINGS',
+    'AMOUNT (₹)',
+    'DEDUCTIONS',
+    'Basic Salary',
+    'Per Day Salary',
+    'Performance Incentive',
+    'Gross Earnings (A)',
+    'Leave Deduction (LOP)',
+    'Salary Advance',
+    'Other Deductions',
+    'Total Deductions (B)',
+    'NET PAYABLE SALARY (A – B)',
+    'This is an official payroll statement issued by Samkull Healthcare Pvt. Ltd. (Unit: Derma Redefined By Dr. Sampurna).',
+    'Employee Signature',
+    'For Samkull Healthcare Pvt. Ltd.',
+    'slip-payment-mode',
+    'slip-txn-ref',
+    'slip-incentive-input',
+    'slip-advance-input',
+    'slip-other-ded-input',
+  ]) {
+    assert.ok(appJs.includes(requiredSlipText), `Missing salary slip template text/id in app.js: ${requiredSlipText}`);
+  }
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal((html.match(/class="login-tab\b/g) || []).length, 2);

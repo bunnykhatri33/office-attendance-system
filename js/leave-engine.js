@@ -1011,3 +1011,112 @@ export function buildGmailComposeUrl(subject, body, toEmail = '') {
   const cleanTo = String(toEmail || '').trim();
   return `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(cleanTo)}&su=${encodeURIComponent(String(subject || ''))}&body=${encodeURIComponent(String(body || ''))}`;
 }
+
+const SLIP_MONTH_SHORT_NAMES = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+const DEVANAGARI_DIGITS_MAP = {
+  '०': '0', '१': '1', '२': '2', '३': '3', '४': '4',
+  '५': '5', '६': '6', '७': '7', '८': '8', '९': '9',
+  '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4',
+  '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9',
+};
+
+export function toAsciiDigits(value) {
+  return String(value ?? '').replace(/[०-९٠-٩]/g, (ch) => DEVANAGARI_DIGITS_MAP[ch] || ch);
+}
+
+export function formatAsciiInr(amount, decimals = 0) {
+  const numeric = Number(amount);
+  const safeVal = Number.isFinite(numeric) ? numeric : 0;
+  const fixedDigits = Math.max(0, Number(decimals) || 0);
+  const formatted = Math.abs(safeVal).toLocaleString('en-IN-u-nu-latn', {
+    minimumFractionDigits: fixedDigits,
+    maximumFractionDigits: fixedDigits,
+  });
+  const asciiNum = toAsciiDigits(formatted);
+  return `${safeVal < 0 ? '-' : ''}₹ ${asciiNum}`;
+}
+
+export function formatSlipDateDDMMMYYYY(dateStr) {
+  const ymd = normalizeDateToYmd(dateStr);
+  if (!ymd) return '-';
+  const [y, m, d] = ymd.split('-').map(Number);
+  const monthName = SLIP_MONTH_SHORT_NAMES[(m || 1) - 1] || 'Jan';
+  return `${String(d).padStart(2, '0')}-${monthName}-${y}`;
+}
+
+export function formatSlipPayPeriod(year, month, periodKey = '1m', periodLabel = '') {
+  if (periodKey && periodKey !== '1m' && periodLabel) {
+    return toAsciiDigits(periodLabel);
+  }
+  const m = Number(month);
+  const y = Number(year);
+  if (!Number.isFinite(m) || !Number.isFinite(y) || m < 1 || m > 12) {
+    return toAsciiDigits(periodLabel || '-');
+  }
+  const monthName = SLIP_MONTH_SHORT_NAMES[m - 1];
+  const yy = String(y).slice(-2);
+  return `${monthName}-${yy}`;
+}
+
+export function formatShplEmpId(codeOrId) {
+  const raw = String(codeOrId || '').trim().toUpperCase();
+  const shplMatch = raw.match(/^SHPL-EMP-(\d+)$/);
+  if (shplMatch) {
+    return `SHPL-EMP-${String(Number(shplMatch[1])).padStart(3, '0')}`;
+  }
+  const empMatch = raw.match(/^EMP0*(\d+)$/);
+  if (empMatch) {
+    return `SHPL-EMP-${String(Number(empMatch[1])).padStart(3, '0')}`;
+  }
+  const trailingDigits = raw.match(/(\d+)$/);
+  if (trailingDigits) {
+    const num = Number(trailingDigits[1]);
+    // Avoid turning arbitrary large phone/year strings like 2026 into employee seq if needed; pad cleanly
+    const padded = num < 1000 ? String(num).padStart(3, '0') : String(num);
+    return `SHPL-EMP-${padded}`;
+  }
+  return raw ? `SHPL-${raw.replace(/[^A-Z0-9-]/g, '')}` : 'SHPL-EMP-001';
+}
+
+export function calculateSalarySlipBreakdown(reportRow, overrides = {}) {
+  const r = reportRow || {};
+  const totalWorkingDays = Math.max(0, Number(r.daysInMonth ?? 0));
+  const lopDays = Math.max(0, Math.round(Number(r.salaryCutDays ?? 0) * 10) / 10);
+  const paidDays = Math.max(0, Math.round((totalWorkingDays - lopDays) * 10) / 10);
+
+  const basicSalary = Math.max(0, Math.round(Number(r.periodSalary ?? r.monthlySalary ?? 0)));
+  const perDaySalary = Number.isFinite(Number(r.perDaySalary))
+    ? Math.round(Number(r.perDaySalary) * 100) / 100
+    : totalWorkingDays > 0
+    ? Math.round((basicSalary / totalWorkingDays) * 100) / 100
+    : 0;
+
+  const performanceIncentive = Math.max(0, Math.round(Number(overrides.performanceIncentive ?? 0) || 0));
+  const grossEarningsA = Math.round(basicSalary + performanceIncentive);
+
+  const leaveDeductionLop = Math.max(0, Math.round(Number(r.deductionAmount ?? 0)));
+  const salaryAdvance = Math.max(0, Math.round(Number(overrides.salaryAdvance ?? 0) || 0));
+  const otherDeductions = Math.max(0, Math.round(Number(overrides.otherDeductions ?? 0) || 0));
+  const totalDeductionsB = Math.round(leaveDeductionLop + salaryAdvance + otherDeductions);
+
+  const netPayableSalary = Math.round(grossEarningsA - totalDeductionsB);
+
+  return {
+    totalWorkingDays,
+    lopDays,
+    paidDays,
+    basicSalary,
+    perDaySalary,
+    performanceIncentive,
+    grossEarningsA,
+    leaveDeductionLop,
+    salaryAdvance,
+    otherDeductions,
+    totalDeductionsB,
+    netPayableSalary,
+  };
+}

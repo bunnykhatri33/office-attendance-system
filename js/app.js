@@ -35,6 +35,11 @@ import {
   buildGmailComposeUrl,
   generateNextEmpCode,
   getEmployeeDisplayCode,
+  formatAsciiInr,
+  formatSlipDateDDMMMYYYY,
+  formatSlipPayPeriod,
+  formatShplEmpId,
+  calculateSalarySlipBreakdown,
 } from './leave-engine.js';
 import {
   loadState,
@@ -258,6 +263,22 @@ function renderShareActionsHtml(summaryObj, toEmail = '') {
   `;
 }
 
+const SLIP_CORP_NAME = 'SAMKULL HEALTHCARE PVT. LTD.';
+const SLIP_CORP_SUBHEADER = 'Unit: Derma Redefined By Dr. Sampurna (Aesthetic Dermatology & Laser Clinic)';
+const SLIP_CORP_ADDRESS = 'A64, G2, Ramprastha Colony, Ghaziabad, UP – 201011 | +91-9717714914';
+
+function renderSlipCorporateLogoSvg() {
+  return `
+    <svg viewBox="0 0 64 64" width="52" height="52" aria-hidden="true">
+      <circle cx="32" cy="32" r="29" fill="none" stroke="#132a4a" stroke-width="1.8" />
+      <path d="M21 26c3-7 9-11 15-10 6 1 10 6 10 13 0 8-5 16-12 18-5 1-10-2-12-7" fill="none" stroke="#132a4a" stroke-width="1.8" stroke-linecap="round" />
+      <path d="M28 24c3-2 7-2 10 0M28 31c1.5 1 3 1 4.5 0M36 31c1.5 1 3 1 4.5 0" fill="none" stroke="#132a4a" stroke-width="1.5" stroke-linecap="round" />
+      <path d="M31 38c2 1.6 4.5 1.6 6.5 0" fill="none" stroke="#b45309" stroke-width="1.6" stroke-linecap="round" />
+      <text x="32" y="54" text-anchor="middle" font-size="6.5" font-weight="700" fill="#132a4a" letter-spacing="1">SHPL</text>
+    </svg>
+  `;
+}
+
 function openSalarySlipModal(empRawId) {
   const emp = appState.employees.find(
     (e) => String(e.id).toLowerCase() === String(empRawId || '').toLowerCase()
@@ -286,89 +307,217 @@ function openSalarySlipModal(empRawId) {
   const showSlipSalary =
     hasPermission(appState, sessionUser?.role, 'showSalaryColumns') ||
     (isOwnSlip && sessionUser?.role === ROLES.STAFF);
-  const clinicName = appState.geofence?.officeName || 'Derma Redefined';
+
+  const shplEmpId = formatShplEmpId(r.empCode || r.empId);
+  const payPeriodText = formatSlipPayPeriod(r.year, r.month, r.periodKey, r.periodLabel);
+  const dojFormatted = formatSlipDateDDMMMYYYY(r.joinDate);
+  const designationText = r.department ? `${r.role} / ${r.department}` : r.role;
+  const initialCalc = calculateSalarySlipBreakdown(r);
+  const defaultPaymentMode = 'Bank Transfer / UPI';
 
   if (titleEl) {
-    titleEl.textContent = `${tr('salarySlipTitle')} — ${r.name} (${r.periodLabel})`;
+    titleEl.textContent = `${tr('salarySlipTitle')} — ${r.name} (${shplEmpId} • ${payPeriodText})`;
   }
 
+  const maskText = 'Restricted';
+  const printValSpan = (id, text) => `<span id="${id}" class="slip-print-val">${escapeHtml(text)}</span>`;
+
   bodyEl.innerHTML = `
-    <div class="slip-header">
-      <div>
-        <h3 style="margin:0;font-size:1.05rem">${escapeHtml(clinicName)}</h3>
-        <div style="font-size:0.78rem;color:var(--text-muted);margin-top:2px">${escapeHtml(appState.geofence?.officeAddress || '')}</div>
-      </div>
-      <div style="text-align:right">
-        <div class="badge badge-role">PAYSLIP / ATTENDANCE SUMMARY</div>
-        <div class="mono" style="font-size:0.8rem;margin-top:4px">${escapeHtml(r.periodLabel)} (${r.daysInMonth} days)</div>
+    <div class="slip-corp-header">
+      <div class="slip-corp-logo">${renderSlipCorporateLogoSvg()}</div>
+      <div class="slip-corp-brand">
+        <h3 class="slip-company-name">${escapeHtml(SLIP_CORP_NAME)}</h3>
+        <div class="slip-company-unit">${escapeHtml(SLIP_CORP_SUBHEADER)}</div>
+        <div class="slip-company-address">${escapeHtml(SLIP_CORP_ADDRESS)}</div>
       </div>
     </div>
 
-    <div class="slip-meta-grid">
-      <div><strong>Employee:</strong> ${escapeHtml(r.name)} (<span class="mono">${escapeHtml(r.empCode || r.empId)}</span>)</div>
-      <div><strong>Role / Dept:</strong> ${escapeHtml(r.role)} • ${escapeHtml(r.department)}</div>
-      <div><strong>Shift &amp; Grace:</strong> ${escapeHtml(r.shiftStart)}–${escapeHtml(r.shiftEnd)} (${r.gracePeriodMinutes}m grace)</div>
-      <div><strong>Week-Off Day:</strong> ${escapeHtml(r.weekOffDay)}</div>
-      <div><strong>Joining Date:</strong> ${escapeHtml(r.joinDate)}</div>
-      <div><strong>Working Hours:</strong> ${r.actualWorkedHours}h / ${r.presentExpectedHours}h exp. (${r.diffHours >= 0 ? `+${r.diffHours}` : r.diffHours}h)</div>
-    </div>
+    <div class="slip-title-banner">SALARY SLIP</div>
+
+    <table class="slip-details-table">
+      <tbody>
+        <tr>
+          <td class="slip-detail-label">Employee Name</td>
+          <td class="slip-detail-value">${escapeHtml(r.name)}</td>
+          <td class="slip-detail-label">Employee ID</td>
+          <td class="slip-detail-value mono">${escapeHtml(shplEmpId)}</td>
+        </tr>
+        <tr>
+          <td class="slip-detail-label">Designation</td>
+          <td class="slip-detail-value">${escapeHtml(designationText)}</td>
+          <td class="slip-detail-label">Pay Period</td>
+          <td class="slip-detail-value">${escapeHtml(payPeriodText)}</td>
+        </tr>
+        <tr>
+          <td class="slip-detail-label">Date of Joining</td>
+          <td class="slip-detail-value">${escapeHtml(dojFormatted)}</td>
+          <td class="slip-detail-label">Payment Mode</td>
+          <td class="slip-detail-value">
+            <input id="slip-payment-mode" class="slip-inline-input slip-screen-edit" type="text" value="${escapeHtml(defaultPaymentMode)}" aria-label="Payment Mode" />
+            ${printValSpan('slip-payment-mode-print', defaultPaymentMode)}
+          </td>
+        </tr>
+        <tr>
+          <td class="slip-detail-label">Total Working Days</td>
+          <td class="slip-detail-value">${escapeHtml(String(initialCalc.totalWorkingDays))}</td>
+          <td class="slip-detail-label">Paid Days</td>
+          <td class="slip-detail-value">${escapeHtml(initialCalc.paidDays.toFixed(1))}</td>
+        </tr>
+        <tr>
+          <td class="slip-detail-label">Loss of Pay (LOP) Days</td>
+          <td class="slip-detail-value">${escapeHtml(initialCalc.lopDays.toFixed(1))}</td>
+          <td class="slip-detail-label">Transaction / Ref ID</td>
+          <td class="slip-detail-value">
+            <input id="slip-txn-ref" class="slip-inline-input slip-screen-edit" type="text" value="" placeholder="Optional Ref No." aria-label="Transaction or Ref ID" />
+            ${printValSpan('slip-txn-ref-print', '')}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="slip-section-divider"></div>
 
     <table class="slip-table">
       <thead>
         <tr>
-          <th>Attendance &amp; Leave Breakdown</th>
-          <th class="text-right">Count / Value</th>
+          <th class="slip-col-item">EARNINGS</th>
+          <th class="slip-col-amt text-right">AMOUNT (₹)</th>
+          <th class="slip-col-item">DEDUCTIONS</th>
+          <th class="slip-col-amt text-right">AMOUNT (₹)</th>
         </tr>
       </thead>
       <tbody>
-        <tr><td>Present Days (Full + Half-Day)</td><td class="text-right">${r.presentDays} days (${r.fullPresentDays} full, ${r.halfDays} half-day)</td></tr>
-        <tr><td>Week-Offs (Auto + Marked WO)</td><td class="text-right">${r.weekOffDays} days (Comp-Off Earned: +${r.compOffEarnedInMonth})</td></tr>
-        <tr><td>Shift Late Marks (&gt; ${r.gracePeriodMinutes}m grace)</td><td class="text-right">${r.lateDays} time(s) • ${r.totalLateMinutes} mins</td></tr>
-        <tr><td>Total Offs Recorded</td><td class="text-right">${r.totalOffs} days</td></tr>
-        <tr><td>Approved Paid Leaves (EL / SL / CO)</td><td class="text-right">EL: ${r.approvedEL} + SL: ${r.approvedSL} + CO: ${r.approvedCO} = ${r.totalApprovedPaidLeaves} days</td></tr>
-        <tr><td>Advance EL (Special / Future Debt)</td><td class="text-right">Used in period: ${r.advanceELConsumed} • Year debt: ${r.advanceDebtEL} days</td></tr>
-        <tr><td>Unpaid Leaves / Salary Cut Days</td><td class="text-right"><strong style="color:${r.salaryCutDays > 0 ? 'var(--danger)' : 'var(--success)'}">${r.salaryCutDays} days</strong> (Half-day cuts: ${r.halfDayOffUnits}, Absent/Unpaid: ${Math.max(0, Math.round((r.salaryCutDays - r.halfDayOffUnits) * 100) / 100)})</td></tr>
+        <tr>
+          <td>Basic Salary</td>
+          <td class="slip-col-amt">${showSlipSalary ? escapeHtml(formatAsciiInr(initialCalc.basicSalary, 0)) : maskText}</td>
+          <td>Leave Deduction (LOP)</td>
+          <td class="slip-col-amt">${showSlipSalary ? escapeHtml(formatAsciiInr(initialCalc.leaveDeductionLop, 0)) : maskText}</td>
+        </tr>
+        <tr>
+          <td>Per Day Salary</td>
+          <td class="slip-col-amt">${showSlipSalary ? escapeHtml(formatAsciiInr(initialCalc.perDaySalary, 2)) : maskText}</td>
+          <td>Salary Advance</td>
+          <td class="slip-col-amt">
+            ${
+              showSlipSalary
+                ? `<span class="slip-money-edit slip-screen-edit"><span class="slip-money-prefix">₹</span><input id="slip-advance-input" class="slip-money-input" type="number" min="0" step="1" value="0" aria-label="Salary Advance" /></span>${printValSpan('slip-advance-print', formatAsciiInr(0, 0))}`
+                : maskText
+            }
+          </td>
+        </tr>
+        <tr>
+          <td>Performance Incentive</td>
+          <td class="slip-col-amt">
+            ${
+              showSlipSalary
+                ? `<span class="slip-money-edit slip-screen-edit"><span class="slip-money-prefix">₹</span><input id="slip-incentive-input" class="slip-money-input" type="number" min="0" step="1" value="0" aria-label="Performance Incentive" /></span>${printValSpan('slip-incentive-print', formatAsciiInr(0, 0))}`
+                : maskText
+            }
+          </td>
+          <td>Other Deductions</td>
+          <td class="slip-col-amt">
+            ${
+              showSlipSalary
+                ? `<span class="slip-money-edit slip-screen-edit"><span class="slip-money-prefix">₹</span><input id="slip-other-ded-input" class="slip-money-input" type="number" min="0" step="1" value="0" aria-label="Other Deductions" /></span>${printValSpan('slip-other-ded-print', formatAsciiInr(0, 0))}`
+                : maskText
+            }
+          </td>
+        </tr>
+        <tr class="slip-total-row">
+          <td>Gross Earnings (A)</td>
+          <td id="slip-gross-earnings" class="slip-col-amt">${showSlipSalary ? escapeHtml(formatAsciiInr(initialCalc.grossEarningsA, 0)) : maskText}</td>
+          <td>Total Deductions (B)</td>
+          <td id="slip-total-deductions" class="slip-col-amt">${showSlipSalary ? escapeHtml(formatAsciiInr(initialCalc.totalDeductionsB, 0)) : maskText}</td>
+        </tr>
+        <tr class="slip-net-row">
+          <td colspan="3" class="slip-net-label">NET PAYABLE SALARY (A – B)</td>
+          <td id="slip-net-payable" class="slip-net-amount">${showSlipSalary ? escapeHtml(formatAsciiInr(initialCalc.netPayableSalary, 0)) : maskText}</td>
+        </tr>
       </tbody>
     </table>
 
-    ${
-      showSlipSalary
-        ? `
-      <table class="slip-table">
-        <thead>
-          <tr>
-            <th>Payroll Earnings &amp; Deductions</th>
-            <th class="text-right">Amount (₹)</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td>Gross Period Salary (Per-Day Rate: ₹${r.perDaySalary.toLocaleString('en-IN')})</td><td class="text-right">₹${r.periodSalary.toLocaleString('en-IN')}</td></tr>
-          <tr><td>Half-Day Deduction</td><td class="text-right">-₹${r.halfDayDeductionAmount.toLocaleString('en-IN')}</td></tr>
-          <tr><td>Unpaid Leave / Absent Deduction</td><td class="text-right">-₹${r.unpaidLeaveDeductionAmount.toLocaleString('en-IN')}</td></tr>
-          <tr><td>Total Salary-Cut Deduction (${r.salaryCutDays} days)</td><td class="text-right" style="color:var(--danger)"><strong>-₹${r.deductionAmount.toLocaleString('en-IN')}</strong></td></tr>
-          <tr class="slip-net-row"><td>Net Payable Salary</td><td class="text-right">₹${r.netPayable.toLocaleString('en-IN')}</td></tr>
-        </tbody>
-      </table>
-    `
-        : `<div class="notice-banner">Salary amount columns are hidden for your role visibility settings.</div>`
-    }
+    <div class="slip-footer-note">
+      This is an official payroll statement issued by Samkull Healthcare Pvt. Ltd. (Unit: Derma Redefined By Dr. Sampurna).
+    </div>
+
+    <div class="slip-signatures">
+      <div class="slip-sig-box">
+        <span class="slip-sig-line"></span><br />
+        <span>Employee Signature</span>
+      </div>
+      <div class="slip-sig-box">
+        <span class="slip-sig-line"></span><br />
+        <span>For Samkull Healthcare Pvt. Ltd.</span>
+      </div>
+    </div>
   `;
 
-  const slipSummaryLines = [
-    `*${clinicName} — Salary Slip (${r.periodLabel})*`,
-    `Employee: ${r.name} (${r.empCode || r.empId}) | ${r.role}`,
-    `Present: ${r.presentDays}d (${r.halfDays} HD) | WO: ${r.weekOffDays}d | Late: ${r.lateDays} (${r.totalLateMinutes}m)`,
-    `Total Offs: ${r.totalOffs}d | Paid (EL/SL/CO): ${r.approvedEL}/${r.approvedSL}/${r.approvedCO} | Cut: ${r.salaryCutDays}d`,
-    ...(showSlipSalary
-      ? [`Gross: ₹${r.periodSalary.toLocaleString('en-IN')} | Deduction: ₹${r.deductionAmount.toLocaleString('en-IN')} | Net Payable: ₹${r.netPayable.toLocaleString('en-IN')}`]
-      : []),
-  ];
-  const slipSubject = `[${clinicName}] Salary Slip (${r.periodLabel}) — ${r.name} (${r.empCode || r.empId})`;
-  const slipText = slipSummaryLines.join('\n');
-  const waBtn = document.getElementById('slip-share-wa-btn');
-  const mailBtn = document.getElementById('slip-share-mail-btn');
-  if (waBtn) waBtn.href = buildWhatsAppShareUrl(slipText);
-  if (mailBtn) mailBtn.href = buildMailtoShareUrl(slipSubject, slipText, emp.email || '');
+  const syncSlipShareAndTotals = () => {
+    const modeInput = document.getElementById('slip-payment-mode');
+    const refInput = document.getElementById('slip-txn-ref');
+    const incInput = document.getElementById('slip-incentive-input');
+    const advInput = document.getElementById('slip-advance-input');
+    const othInput = document.getElementById('slip-other-ded-input');
+
+    const paymentModeVal = String(modeInput?.value || defaultPaymentMode).trim() || defaultPaymentMode;
+    const txnRefVal = String(refInput?.value || '').trim();
+    const incentiveVal = Math.max(0, Number(incInput?.value || 0) || 0);
+    const advanceVal = Math.max(0, Number(advInput?.value || 0) || 0);
+    const otherDedVal = Math.max(0, Number(othInput?.value || 0) || 0);
+
+    const calc = calculateSalarySlipBreakdown(r, {
+      performanceIncentive: incentiveVal,
+      salaryAdvance: advanceVal,
+      otherDeductions: otherDedVal,
+    });
+
+    const modePrintEl = document.getElementById('slip-payment-mode-print');
+    const refPrintEl = document.getElementById('slip-txn-ref-print');
+    if (modePrintEl) modePrintEl.textContent = paymentModeVal;
+    if (refPrintEl) refPrintEl.textContent = txnRefVal;
+
+    if (showSlipSalary) {
+      const incPrintEl = document.getElementById('slip-incentive-print');
+      const advPrintEl = document.getElementById('slip-advance-print');
+      const othPrintEl = document.getElementById('slip-other-ded-print');
+      const grossEl = document.getElementById('slip-gross-earnings');
+      const dedEl = document.getElementById('slip-total-deductions');
+      const netEl = document.getElementById('slip-net-payable');
+
+      if (incPrintEl) incPrintEl.textContent = formatAsciiInr(calc.performanceIncentive, 0);
+      if (advPrintEl) advPrintEl.textContent = formatAsciiInr(calc.salaryAdvance, 0);
+      if (othPrintEl) othPrintEl.textContent = formatAsciiInr(calc.otherDeductions, 0);
+      if (grossEl) grossEl.textContent = formatAsciiInr(calc.grossEarningsA, 0);
+      if (dedEl) dedEl.textContent = formatAsciiInr(calc.totalDeductionsB, 0);
+      if (netEl) netEl.textContent = formatAsciiInr(calc.netPayableSalary, 0);
+    }
+
+    const slipSummaryLines = [
+      `*${SLIP_CORP_NAME} — SALARY SLIP (${payPeriodText})*`,
+      `${SLIP_CORP_SUBHEADER}`,
+      `Employee: ${r.name} (${shplEmpId}) | ${designationText}`,
+      `Working Days: ${calc.totalWorkingDays} | Paid Days: ${calc.paidDays.toFixed(1)} | LOP: ${calc.lopDays.toFixed(1)}`,
+      `Payment Mode: ${paymentModeVal}${txnRefVal ? ` | Ref: ${txnRefVal}` : ''}`,
+      ...(showSlipSalary
+        ? [
+            `Gross Earnings (A): ${formatAsciiInr(calc.grossEarningsA, 0)} | Total Deductions (B): ${formatAsciiInr(calc.totalDeductionsB, 0)} | Net Payable: ${formatAsciiInr(calc.netPayableSalary, 0)}`,
+          ]
+        : []),
+    ];
+    const slipSubject = `[${SLIP_CORP_NAME}] Salary Slip (${payPeriodText}) — ${r.name} (${shplEmpId})`;
+    const slipText = slipSummaryLines.join('\n');
+    const waBtn = document.getElementById('slip-share-wa-btn');
+    const mailBtn = document.getElementById('slip-share-mail-btn');
+    if (waBtn) waBtn.href = buildWhatsAppShareUrl(slipText);
+    if (mailBtn) mailBtn.href = buildMailtoShareUrl(slipSubject, slipText, emp.email || '');
+  };
+
+  ['slip-payment-mode', 'slip-txn-ref', 'slip-incentive-input', 'slip-advance-input', 'slip-other-ded-input'].forEach(
+    (inputId) => {
+      document.getElementById(inputId)?.addEventListener('input', syncSlipShareAndTotals);
+    }
+  );
+  syncSlipShareAndTotals();
 
   modal.classList.remove('hidden');
 }
