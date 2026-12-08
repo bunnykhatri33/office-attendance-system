@@ -149,22 +149,44 @@ body {
   flex-direction: column;
   gap: 6px;
   margin-bottom: 14px;
+  min-width: 0;
 }
 
 .form-group label {
   font-size: 0.84rem;
   font-weight: 600;
+  line-height: 1.35;
   color: var(--text);
+  overflow-wrap: break-word;
+}
+
+.field-hint {
+  display: block;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.holidays-textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84rem;
+  line-height: 1.4;
+  min-height: 62px;
+  resize: vertical;
 }
 
 input,
 select,
 textarea {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
   font-size: 0.94rem;
+  line-height: 1.35;
   background: #fff;
   color: var(--text);
 }
@@ -366,6 +388,7 @@ textarea:focus {
   border-radius: var(--radius);
   padding: 20px;
   box-shadow: var(--shadow);
+  min-width: 0;
 }
 
 .card-header {
@@ -608,6 +631,13 @@ th {
   border: 1px solid var(--border);
   font-size: 0.86rem;
   color: var(--text-muted);
+}
+
+.grid-2 > *,
+.grid-3 > *,
+.grid-4 > *,
+.form-grid > * {
+  min-width: 0;
 }
 
 .form-grid {
@@ -1098,29 +1128,29 @@ th {
 /* Mobile & Tablet Navigation Bar + Collapsible Cards */
 .mobile-nav-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 6px;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
   box-shadow: var(--shadow-sm);
 }
 
 .mobile-nav-btn {
-  flex: 1 0 auto;
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  padding: 8px 12px;
+  padding: 8px 11px;
   border: none;
   border-radius: 9px;
   background: transparent;
   color: var(--text-muted);
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -1202,12 +1232,12 @@ th {
     backdrop-filter: blur(8px);
   }
   .mobile-nav-btn {
-    font-size: 0.76rem;
-    padding: 8px 8px;
-    min-height: 40px;
+    font-size: 0.75rem;
+    padding: 6px 9px;
+    min-height: 36px;
   }
   .toast-container {
-    bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -1216,13 +1246,13 @@ th {
     display: none !important;
   }
   .nav-pills {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    padding-bottom: 4px;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .nav-pill {
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    padding: 7px 12px;
+    font-size: 0.82rem;
   }
 }
 

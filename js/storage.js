@@ -11,8 +11,8 @@ import {
   DEFAULT_APPS_SCRIPT_URL,
   buildEmptyLiveState,
   buildDemoSeedState,
-} from './config.js?v=17';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=17';
+} from './config.js?v=18';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=18';
 import {
   calculateLeaveBalances,
   ensureEmployeeCodes,
@@ -24,7 +24,7 @@ import {
   isScheduledWeekOffDate,
   normalizeDateToYmd,
   parseHolidayDates,
-} from './leave-engine.js?v=17';
+} from './leave-engine.js?v=18';
 
 const memoryStorage = new Map();
 

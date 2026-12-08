@@ -627,7 +627,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v17'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v18'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1039,7 +1039,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=17"));
+  assert.ok(appJs.includes("./leave-engine.js?v=18"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1048,6 +1048,17 @@ function runTests() {
   assert.equal(formatSlipDesignation('Manager', 'Clinic Management'), 'Clinic Management');
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8'));
   assert.ok(Array.isArray(vercelCfg.headers) && vercelCfg.headers.length >= 5);
+
+  // 13. Section Visibility, Scroll/Tab Preservation & Layout Overlap Fixes
+  assert.ok(appJs.includes("let activeMobileTab = 'all';"));
+  assert.ok(appJs.includes('sessionUser.role === ROLES.SUPER_ADMIN || !navGroup || activeMobileTab === \'all\''));
+  assert.ok(appJs.includes("hasPermission(appState, ROLES.OWNER, 'canEditGeofence')"));
+  assert.ok(appJs.includes('scrollToSectionPreservingHeader') && appJs.includes('preserveScroll'));
+  assert.ok(appJs.includes('data-target="${escapeHtml(tb.target)}"'));
+  assert.ok(appJs.includes('data-target="${escapeHtml(tb.target || \'dashboard-content\')}"'));
+  assert.ok(appJs.includes('holidays-textarea') && appJs.includes('field-hint'));
+  assert.ok(css.includes('.holidays-textarea') && css.includes('.field-hint'));
+  assert.ok(css.includes('min-width: 0;'));
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal((html.match(/class="login-tab\b/g) || []).length, 2);

@@ -3,12 +3,12 @@ import {
   NORMAL_LOGIN_ROLES,
   ATTENDANCE_TRACKED_ROLES,
   VISIBILITY_CONTROL_META,
-} from './config.js?v=17';
+} from './config.js?v=18';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=17';
+} from './i18n.js?v=18';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -41,7 +41,7 @@ import {
   formatShplEmpId,
   formatSlipDesignation,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=17';
+} from './leave-engine.js?v=18';
 import {
   loadState,
   saveState,
@@ -74,7 +74,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=17';
+} from './storage.js?v=18';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -98,8 +98,14 @@ async function refreshFromLiveBackend(silent = true) {
     if (res && res.ok) {
       hasShownAuthWarn = false;
       appState = applyLiveDashboardSnapshot(appState, res);
-      if (!silent || (!editingUserId && !editingSalaryUserId)) {
-        renderRoot();
+      const dashboardEl = document.getElementById('dashboard-content');
+      const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+      const isEditingInput =
+        activeEl &&
+        dashboardEl?.contains(activeEl) &&
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName);
+      if (!silent || (!editingUserId && !editingSalaryUserId && !isEditingInput)) {
+        renderRoot({ preserveScroll: true });
       }
       if (!silent) {
         showToast(`Synced ${appState.employees.length} users from Google Sheet.`, 'success');
@@ -152,8 +158,8 @@ let appState = loadState();
 let sessionUser = loadSession();
 let loginMode = 'normal'; // 'normal' | 'admin'
 let currentLang = sessionUser ? getDefaultLanguageForRole(sessionUser.role) : getDefaultLanguageForLoginTab(loginMode);
-let activeTab = 'main';
-let activeMobileTab = 'punch';
+let activeTab = 'visibility';
+let activeMobileTab = 'all';
 let activeMonthStr = getCurrentYearMonth();
 let activeReportPeriod = '1m';
 let activeLeaveTab = 'REGULAR';
@@ -188,6 +194,9 @@ function saveCollapsedSections() {
 }
 
 function isSectionCollapsed(sectionId) {
+  if (sessionUser?.role === ROLES.SUPER_ADMIN && activeTab !== 'all') {
+    return false;
+  }
   return collapsedSections.has(sectionId);
 }
 
@@ -197,40 +206,42 @@ function renderCollapseToggleBtn(sectionId) {
 }
 
 function getSectionNavClass(navGroup) {
-  if (!navGroup || activeMobileTab === 'all') return '';
+  if (!sessionUser || sessionUser.role === ROLES.SUPER_ADMIN || !navGroup || activeMobileTab === 'all') {
+    return '';
+  }
   return activeMobileTab === navGroup ? '' : 'mobile-tab-hidden';
 }
 
-function getMobileNavTabs(role, allowOwnerVis = false) {
+function getMobileNavTabs(role, allowOwnerControls = false) {
   if (role === ROLES.STAFF) {
     return [
-      { id: 'punch', label: tr('navPunch') },
-      { id: 'leaves', label: tr('navLeaves') },
-      { id: 'reports', label: tr('navReports') },
-      { id: 'all', label: tr('navAll') },
+      { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
+      { id: 'punch', label: tr('navPunch'), target: 'punch-card' },
+      { id: 'leaves', label: tr('navLeaves'), target: 'apply-leave-card' },
+      { id: 'reports', label: tr('navReports'), target: 'staff-monthly-summary' },
     ];
   }
   if (role === ROLES.OWNER) {
     return [
-      { id: 'queue', label: tr('navQueue') },
-      { id: 'reports', label: tr('navReports') },
-      ...(allowOwnerVis ? [{ id: 'controls', label: tr('navControls') }] : []),
-      { id: 'all', label: tr('navAll') },
+      { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
+      { id: 'queue', label: tr('navQueue'), target: 'leave-approval-queue' },
+      { id: 'reports', label: tr('navReports'), target: 'monthly-report' },
+      ...(allowOwnerControls ? [{ id: 'controls', label: tr('navControls'), target: 'visibility-controls' }] : []),
     ];
   }
   return [
-    { id: 'punch', label: tr('navPunch') },
-    { id: 'leaves', label: tr('navLeaves') },
-    { id: 'queue', label: tr('navQueue') },
-    { id: 'reports', label: tr('navReports') },
-    { id: 'all', label: tr('navAll') },
+    { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
+    { id: 'punch', label: tr('navPunch'), target: 'punch-card' },
+    { id: 'leaves', label: tr('navLeaves'), target: 'apply-leave-card' },
+    { id: 'queue', label: tr('navQueue'), target: 'leave-approval-queue' },
+    { id: 'reports', label: tr('navReports'), target: 'monthly-report' },
   ];
 }
 
 function renderMobileNavBar(tabs) {
   if (!tabs || !tabs.length) return '';
   if (!tabs.some((tb) => tb.id === activeMobileTab)) {
-    activeMobileTab = tabs[0].id;
+    activeMobileTab = tabs.some((tb) => tb.id === 'all') ? 'all' : tabs[0].id;
   }
   return `
     <nav class="mobile-nav-bar no-print" aria-label="Mobile Navigation">
@@ -241,6 +252,7 @@ function renderMobileNavBar(tabs) {
           type="button"
           class="mobile-nav-btn ${activeMobileTab === tb.id ? 'active' : ''}"
           data-mobile-tab="${escapeHtml(tb.id)}"
+          data-target="${escapeHtml(tb.target || 'dashboard-content')}"
         >
           ${escapeHtml(tb.label)}
         </button>
@@ -518,19 +530,25 @@ function openSalarySlipModal(empRawId) {
 
 function bindDashboardCommonEvents() {
   document.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeMobileTab = btn.getAttribute('data-mobile-tab') || 'punch';
-      renderRoot();
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      activeMobileTab = btn.getAttribute('data-mobile-tab') || 'all';
+      const targetId = btn.getAttribute('data-target') || '';
+      renderRoot({
+        scrollTargetSectionId: activeMobileTab === 'all' ? '' : targetId,
+        preserveScroll: activeMobileTab === 'all',
+      });
     });
   });
   document.querySelectorAll('[data-collapse-toggle]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
       const secId = btn.getAttribute('data-collapse-toggle');
       if (!secId) return;
       if (collapsedSections.has(secId)) collapsedSections.delete(secId);
       else collapsedSections.add(secId);
       saveCollapsedSections();
-      renderRoot();
+      renderRoot({ preserveScroll: true });
     });
   });
   document.querySelectorAll('[data-open-slip]').forEach((btn) => {
@@ -761,7 +779,23 @@ function switchLoginTab(mode, applyDefaultLang = true) {
   applyStaticLoginTranslations();
 }
 
-function renderRoot() {
+function scrollToSectionPreservingHeader(sectionId) {
+  if (!sectionId || typeof window === 'undefined') return;
+  const target =
+    document.querySelector(`[data-section-id="${sectionId}"]`) ||
+    document.getElementById(sectionId);
+  if (!target) return;
+  const topbar = document.querySelector('.topbar');
+  const offset = (topbar ? topbar.getBoundingClientRect().height : 0) + 12;
+  const rect = target.getBoundingClientRect();
+  const top = Math.max(0, Math.round((window.scrollY || window.pageYOffset || 0) + rect.top - offset));
+  window.scrollTo({ top, behavior: 'smooth' });
+}
+
+function renderRoot(renderOpts = {}) {
+  const preserveScroll = renderOpts.preserveScroll !== false;
+  const prevScrollX = typeof window !== 'undefined' ? (window.scrollX || window.pageXOffset || 0) : 0;
+  const prevScrollY = typeof window !== 'undefined' ? (window.scrollY || window.pageYOffset || 0) : 0;
   const loginView = document.getElementById('login-view');
   const appView = document.getElementById('app-view');
 
@@ -826,6 +860,15 @@ function renderRoot() {
   } else {
     container.innerHTML = renderManagementDashboard(sessionUser.role);
     bindManagementEvents(sessionUser.role);
+  }
+
+  if (renderOpts.scrollTargetSectionId) {
+    scrollToSectionPreservingHeader(renderOpts.scrollTargetSectionId);
+  } else if (preserveScroll && typeof window !== 'undefined') {
+    window.scrollTo(prevScrollX, prevScrollY);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => window.scrollTo(prevScrollX, prevScrollY));
+    }
   }
 }
 
@@ -1756,9 +1799,10 @@ function renderApplyLeaveSection(myLeaves) {
 
 function bindSelfLeaveFormEvent() {
   document.querySelectorAll('[data-leave-mode-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
       activeLeaveTab = btn.getAttribute('data-leave-mode-tab') || 'REGULAR';
-      renderRoot();
+      renderRoot({ preserveScroll: true });
     });
   });
 
@@ -2847,16 +2891,20 @@ function renderGeofenceEditorSection(canEditZone, isSuperAdmin) {
   const g = appState.geofence;
   const polyText = (g.polygonPoints || []).map((pt) => `${pt[0]}, ${pt[1]}`).join('\n');
   const holidaysText = parseHolidayDates(g.holidays).join(', ');
+  const secId = 'geofence-settings';
+  const navCls = isSuperAdmin ? '' : getSectionNavClass('controls');
 
   return `
-    <div class="grid-2 no-print">
+    <div class="grid-2 no-print ${navCls}" ${isSuperAdmin ? '' : 'data-nav-group="controls"'} data-section-id="${secId}">
       <section class="card">
         <div class="card-header">
           <div>
             <h2 class="card-title">${escapeHtml(tr('geofenceCfgTitle'))}</h2>
             <p class="card-subtitle">${escapeHtml(tr('geofenceCfgSub'))}</p>
           </div>
+          ${!isSuperAdmin ? `<div class="card-header-actions">${renderCollapseToggleBtn(secId)}</div>` : ''}
         </div>
+        <div class="card-body ${!isSuperAdmin && isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
         <form id="geofence-settings-form">
           <div class="form-group">
             <label for="cfg-office-name">${escapeHtml(tr('officeNameLabel'))}</label>
@@ -2892,9 +2940,10 @@ function renderGeofenceEditorSection(canEditZone, isSuperAdmin) {
               <input id="cfg-grace-period" type="number" min="0" max="180" value="${Number(g.gracePeriodMinutes ?? 15)}" required />
             </div>
           </div>
-          <div class="form-group">
+          <div class="form-group" style="margin-top:12px">
             <label for="cfg-holidays">${escapeHtml(tr('holidaysLabel'))}</label>
-            <input id="cfg-holidays" type="text" placeholder="2026-01-26, 2026-08-15, 2026-10-02" value="${escapeHtml(holidaysText)}" />
+            <textarea id="cfg-holidays" rows="2" class="holidays-textarea" placeholder="2026-01-26, 2026-08-15, 2026-10-02">${escapeHtml(holidaysText)}</textarea>
+            <small class="field-hint">Comma or newline separated (e.g. 2026-01-26, 2026-08-15, 2026-10-02)</small>
           </div>
           <div class="form-group">
             <label for="cfg-polygon-points">${escapeHtml(tr('polygonPointsLabel'))}</label>
@@ -2923,6 +2972,7 @@ function renderGeofenceEditorSection(canEditZone, isSuperAdmin) {
             </div>
           </div>
           <div id="zone-test-output" class="notice-banner hidden" style="margin-top:10px"></div>
+        </div>
         </div>
       </section>
 
@@ -3348,10 +3398,17 @@ function renderManagementDashboard(role) {
   const allowAntiSpoof = hasPermission(appState, role, 'showAntiSpoofAuditLog');
   const allowOwnerVis =
     isOwner && hasPermission(appState, ROLES.OWNER, 'canManageUnlockedVisibility');
+  const allowGeofence = isOwner && hasPermission(appState, ROLES.OWNER, 'canEditGeofence');
 
   const noneEnabled =
-    !allowExport && !allowManage && !allowApprove && !allowStatusLog && !allowAntiSpoof && !allowOwnerVis;
-  const navTabs = getMobileNavTabs(role, allowOwnerVis);
+    !allowExport &&
+    !allowManage &&
+    !allowApprove &&
+    !allowStatusLog &&
+    !allowAntiSpoof &&
+    !allowOwnerVis &&
+    !allowGeofence;
+  const navTabs = getMobileNavTabs(role, allowOwnerVis || allowGeofence);
 
   return `
     ${renderMobileNavBar(navTabs)}
@@ -3366,6 +3423,7 @@ function renderManagementDashboard(role) {
     }
 
     ${allowOwnerVis ? renderVisibilityControlsSection(false) : ''}
+    ${allowGeofence ? renderGeofenceEditorSection(true, false) : ''}
     ${renderLeaveApprovalSection(allowApprove)}
     ${renderSalaryCutReportSection(allowExport)}
     ${renderUserManagementSection(allowManage)}
@@ -3387,13 +3445,14 @@ function bindManagementEvents() {
 /* ==================== SUPER ADMIN DASHBOARD ==================== */
 function renderSuperAdminDashboard() {
   const tabs = [
-    { id: 'visibility', label: tr('tabVisibility') },
-    { id: 'reports', label: tr('tabReports') },
-    { id: 'leaves', label: tr('tabLeaves') },
-    { id: 'users', label: tr('tabUsers') },
-    { id: 'attStatus', label: tr('tabAttStatus') },
-    { id: 'antiSpoof', label: tr('tabAntiSpoof') },
-    { id: 'settings', label: tr('tabSettings') },
+    { id: 'visibility', label: tr('tabVisibility'), target: 'visibility-controls' },
+    { id: 'reports', label: tr('tabReports'), target: 'monthly-report' },
+    { id: 'leaves', label: tr('tabLeaves'), target: 'leave-approval-queue' },
+    { id: 'users', label: tr('tabUsers'), target: 'user-mgmt' },
+    { id: 'attStatus', label: tr('tabAttStatus'), target: 'att-status-log' },
+    { id: 'antiSpoof', label: tr('tabAntiSpoof'), target: 'anti-spoof-log' },
+    { id: 'settings', label: tr('tabSettings'), target: 'geofence-settings' },
+    { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
   ];
 
   if (!tabs.some((tb) => tb.id === activeTab)) {
@@ -3415,6 +3474,16 @@ function renderSuperAdminDashboard() {
     bodyHtml = renderAntiSpoofAuditLogSection(true, false);
   } else if (activeTab === 'settings') {
     bodyHtml = renderGeofenceEditorSection(true, true);
+  } else if (activeTab === 'all') {
+    bodyHtml = `
+      ${renderVisibilityControlsSection(true)}
+      ${renderLeaveApprovalSection(true)}
+      ${renderSalaryCutReportSection(true)}
+      ${renderUserManagementSection(true)}
+      ${renderAttendanceStatusLogSection(true, false)}
+      ${renderAntiSpoofAuditLogSection(true, false)}
+      ${renderGeofenceEditorSection(true, true)}
+    `;
   }
 
   return `
@@ -3426,6 +3495,7 @@ function renderSuperAdminDashboard() {
           type="button"
           class="nav-pill ${activeTab === tb.id ? 'active' : ''}"
           data-admin-tab="${tb.id}"
+          data-target="${escapeHtml(tb.target)}"
         >
           ${escapeHtml(tb.label)}
         </button>
@@ -3439,9 +3509,14 @@ function renderSuperAdminDashboard() {
 
 function bindSuperAdminEvents() {
   document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeTab = btn.getAttribute('data-admin-tab');
-      renderRoot();
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      activeTab = btn.getAttribute('data-admin-tab') || 'visibility';
+      const targetId = btn.getAttribute('data-target') || '';
+      renderRoot({
+        scrollTargetSectionId: activeTab === 'all' ? '' : targetId,
+        preserveScroll: true,
+      });
     });
   });
 
@@ -3546,11 +3621,12 @@ function initApp() {
     errEl.classList.add('hidden');
     hasShownAuthWarn = false;
     sessionUser = res.user;
+    activeMobileTab = 'all';
     saveSession(sessionUser);
     const loginDropdown = document.getElementById('login-lang-select').value;
     currentLang = loginDropdown || getDefaultLanguageForRole(sessionUser.role);
     showToast(tr('welcomeToast', { name: sessionUser.name, role: sessionUser.role }), 'success');
-    renderRoot();
+    renderRoot({ preserveScroll: false });
     await refreshFromLiveBackend(true);
   });
 
@@ -3590,6 +3666,7 @@ function initApp() {
     hasShownAuthWarn = false;
     sessionUser = res.user;
     activeTab = sessionUser.role === ROLES.SUPER_ADMIN ? 'visibility' : 'reports';
+    activeMobileTab = 'all';
     saveSession(sessionUser);
     const adminLoginLang = document.getElementById('login-lang-select').value;
     currentLang =
@@ -3597,7 +3674,7 @@ function initApp() {
         ? 'en'
         : adminLoginLang || getDefaultLanguageForRole(sessionUser.role);
     showToast(tr('adminAuthToast'), 'success');
-    renderRoot();
+    renderRoot({ preserveScroll: false });
     await refreshFromLiveBackend(true);
   });
 
@@ -3605,6 +3682,7 @@ function initApp() {
     sessionUser = null;
     editingUserId = null;
     editingSalaryUserId = null;
+    activeMobileTab = 'all';
     saveSession(null);
     document.getElementById('normal-password').value = '';
     document.getElementById('admin-password').value = '';
