@@ -41,6 +41,7 @@ import {
   formatSlipDateDDMMMYYYY,
   formatSlipPayPeriod,
   formatShplEmpId,
+  formatSlipDesignation,
   calculateSalarySlipBreakdown,
 } from '../js/leave-engine.js';
 import {
@@ -626,7 +627,10 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v16'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v17'));
+  assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
+  assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
+  assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
   assert.ok(swJs.includes('isBypassRequest'));
   assert.ok(swJs.includes("req.mode === 'navigate'"));
 
@@ -1035,15 +1039,22 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=16"));
+  assert.ok(appJs.includes("./leave-engine.js?v=17"));
+  assert.ok(appJs.includes('icons/logo.png?v=17'));
+  assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
+  assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
+  assert.equal(formatSlipDesignation('Staff', 'Staff / Front Desk'), 'Front Desk');
+  assert.equal(formatSlipDesignation('Manager', ''), 'Manager');
+  assert.equal(formatSlipDesignation('Manager', 'Clinic Management'), 'Clinic Management');
   const vercelCfg = JSON.parse(fs.readFileSync(path.join(rootDir, 'vercel.json'), 'utf8'));
-  assert.ok(Array.isArray(vercelCfg.headers) && vercelCfg.headers.length >= 4);
+  assert.ok(Array.isArray(vercelCfg.headers) && vercelCfg.headers.length >= 5);
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal((html.match(/class="login-tab\b/g) || []).length, 2);
   assert.equal(html.includes('Komal@1201'), false);
   assert.equal(html.includes('Jatinkhatri119'), false);
   assert.ok(html.includes('rel="manifest" href="manifest.json"'));
+  assert.ok(html.includes('icons/logo.png?v=17'));
   assert.ok(html.includes('mobile-web-app-capable'));
   assert.ok(html.includes('apple-mobile-web-app-capable'));
   assert.ok(html.includes('id="login-install-btn"') && html.includes('id="app-install-btn"'));

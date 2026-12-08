@@ -1,4 +1,4 @@
-import { LEAVE_POLICY, DEFAULT_SHIFT } from './config.js?v=16';
+import { LEAVE_POLICY, DEFAULT_SHIFT } from './config.js?v=17';
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -1038,6 +1038,16 @@ export function formatAsciiInr(amount, decimals = 0) {
   });
   const asciiNum = toAsciiDigits(formatted);
   return `${safeVal < 0 ? '-' : ''}₹ ${asciiNum}`;
+}
+
+export function formatSlipDesignation(role, department) {
+  const cleanRole = String(role || '').trim();
+  let cleanDept = String(department || '').trim();
+  cleanDept = cleanDept.replace(/^staff\s*[\/\-•:]\s*/i, '').trim();
+  if (cleanDept && cleanDept !== '-' && cleanDept.toLowerCase() !== 'general') {
+    return cleanDept;
+  }
+  return cleanRole || '-';
 }
 
 export function formatSlipDateDDMMMYYYY(dateStr) {

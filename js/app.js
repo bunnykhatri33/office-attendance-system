@@ -3,12 +3,12 @@ import {
   NORMAL_LOGIN_ROLES,
   ATTENDANCE_TRACKED_ROLES,
   VISIBILITY_CONTROL_META,
-} from './config.js?v=16';
+} from './config.js?v=17';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=16';
+} from './i18n.js?v=17';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -39,8 +39,9 @@ import {
   formatSlipDateDDMMMYYYY,
   formatSlipPayPeriod,
   formatShplEmpId,
+  formatSlipDesignation,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=16';
+} from './leave-engine.js?v=17';
 import {
   loadState,
   saveState,
@@ -73,7 +74,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=16';
+} from './storage.js?v=17';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -267,16 +268,8 @@ const SLIP_CORP_NAME = 'SAMKULL HEALTHCARE PVT. LTD.';
 const SLIP_CORP_SUBHEADER = 'Unit: Derma Redefined By Dr. Sampurna (Aesthetic Dermatology & Laser Clinic)';
 const SLIP_CORP_ADDRESS = 'A64, G2, Ramprastha Colony, Ghaziabad, UP – 201011 | +91-9717714914';
 
-function renderSlipCorporateLogoSvg() {
-  return `
-    <svg viewBox="0 0 64 64" width="52" height="52" aria-hidden="true">
-      <circle cx="32" cy="32" r="29" fill="none" stroke="#132a4a" stroke-width="1.8" />
-      <path d="M21 26c3-7 9-11 15-10 6 1 10 6 10 13 0 8-5 16-12 18-5 1-10-2-12-7" fill="none" stroke="#132a4a" stroke-width="1.8" stroke-linecap="round" />
-      <path d="M28 24c3-2 7-2 10 0M28 31c1.5 1 3 1 4.5 0M36 31c1.5 1 3 1 4.5 0" fill="none" stroke="#132a4a" stroke-width="1.5" stroke-linecap="round" />
-      <path d="M31 38c2 1.6 4.5 1.6 6.5 0" fill="none" stroke="#b45309" stroke-width="1.6" stroke-linecap="round" />
-      <text x="32" y="54" text-anchor="middle" font-size="6.5" font-weight="700" fill="#132a4a" letter-spacing="1">SHPL</text>
-    </svg>
-  `;
+function renderSlipCorporateLogo() {
+  return `<img src="icons/logo.png?v=17" alt="Derma Redefined Logo" class="slip-logo-img" />`;
 }
 
 function openSalarySlipModal(empRawId) {
@@ -311,7 +304,7 @@ function openSalarySlipModal(empRawId) {
   const shplEmpId = formatShplEmpId(r.empCode || r.empId);
   const payPeriodText = formatSlipPayPeriod(r.year, r.month, r.periodKey, r.periodLabel);
   const dojFormatted = formatSlipDateDDMMMYYYY(r.joinDate);
-  const designationText = r.department ? `${r.role} / ${r.department}` : r.role;
+  const designationText = formatSlipDesignation(r.role, r.department);
   const initialCalc = calculateSalarySlipBreakdown(r);
   const defaultPaymentMode = 'Bank Transfer / UPI';
 
@@ -324,7 +317,7 @@ function openSalarySlipModal(empRawId) {
 
   bodyEl.innerHTML = `
     <div class="slip-corp-header">
-      <div class="slip-corp-logo">${renderSlipCorporateLogoSvg()}</div>
+      <div class="slip-corp-logo">${renderSlipCorporateLogo()}</div>
       <div class="slip-corp-brand">
         <h3 class="slip-company-name">${escapeHtml(SLIP_CORP_NAME)}</h3>
         <div class="slip-company-unit">${escapeHtml(SLIP_CORP_SUBHEADER)}</div>
@@ -437,7 +430,8 @@ function openSalarySlipModal(empRawId) {
     </table>
 
     <div class="slip-footer-note">
-      This is an official payroll statement issued by Samkull Healthcare Pvt. Ltd. (Unit: Derma Redefined By Dr. Sampurna).
+      <div>This is an official payroll statement issued by Samkull Healthcare Pvt. Ltd. (Unit: Derma Redefined By Dr. Sampurna).</div>
+      <div class="slip-auto-note">Computer-generated statement; physical signature/stamp not required.</div>
     </div>
 
     <div class="slip-signatures">
