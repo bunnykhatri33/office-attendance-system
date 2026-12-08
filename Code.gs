@@ -113,10 +113,22 @@ function doGet(e) {
 }
 
 function doPost(e) {
-  ensureInitialized_();
+  var lock = LockService.getScriptLock();
+  var hasLock = lock.tryLock(15000);
+  if (!hasLock) {
+    return jsonResponse_({ ok: false, error: 'Server busy, please retry.' });
+  }
   try {
+    ensureInitialized_();
     var body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     var action = body.action;
+
+    if (action !== 'login' && action !== 'adminLogin') {
+      var authErr = verifySessionToken_(body);
+      if (authErr) {
+        return jsonResponse_({ ok: false, error: authErr });
+      }
+    }
 
     switch (action) {
       case 'login':
@@ -164,6 +176,10 @@ function doPost(e) {
     }
   } catch (err) {
     return jsonResponse_({ ok: false, error: err && err.message ? err.message : String(err) });
+  } finally {
+    if (hasLock) {
+      lock.releaseLock();
+    }
   }
 }
 
@@ -208,6 +224,54 @@ function ensureSuperAdminProps_() {
       SUPER_ADMIN_HASH: hashPassword_('Komal@1201', salt)
     });
   }
+  if (!props.getProperty('AUTH_TOKEN_SECRET')) {
+    props.setProperty('AUTH_TOKEN_SECRET', Utilities.getUuid() + '_' + Date.now());
+  }
+}
+
+function getAuthTokenSecret_() {
+  var props = PropertiesService.getScriptProperties();
+  var secret = props.getProperty('AUTH_TOKEN_SECRET');
+  if (!secret) {
+    secret = Utilities.getUuid() + '_' + Date.now();
+    props.setProperty('AUTH_TOKEN_SECRET', secret);
+  }
+  return secret;
+}
+
+function issueSessionToken_(userId, role) {
+  var payload = {
+    id: String(userId || '').trim().toLowerCase(),
+    role: String(role || ''),
+    iat: Date.now()
+  };
+  var b64 = Utilities.base64EncodeWebSafe(JSON.stringify(payload));
+  var sig = sha256Hex_(getAuthTokenSecret_() + ':' + b64);
+  return b64 + '.' + sig;
+}
+
+function verifySessionToken_(body) {
+  var token = String((body && body.authToken) || '').trim();
+  if (!token) return 'Unauthorized.';
+  var parts = token.split('.');
+  if (parts.length !== 2) return 'Unauthorized.';
+  var b64 = parts[0];
+  var sig = parts[1];
+  var expectedSig = sha256Hex_(getAuthTokenSecret_() + ':' + b64);
+  if (sig !== expectedSig) return 'Unauthorized.';
+  try {
+    var jsonStr = Utilities.newBlob(Utilities.base64DecodeWebSafe(b64)).getDataAsString();
+    var payload = JSON.parse(jsonStr);
+    var tokenId = String((payload && payload.id) || '').trim().toLowerCase();
+    if (!tokenId) return 'Unauthorized.';
+    var claimedId = String((body && (body.actorId || body.empId)) || '').trim().toLowerCase();
+    if (!claimedId || claimedId !== tokenId) return 'Unauthorized.';
+    var actor = resolveActor_(tokenId);
+    if (!actor) return 'Unauthorized.';
+    return null;
+  } catch (e) {
+    return 'Unauthorized.';
+  }
 }
 
 function ensureInitialized_() {
@@ -236,11 +300,14 @@ function ensureInitialized_() {
     ]);
   }
 
-  if (!ss.getSheetByName('Leaves')) {
+  var lSheet = ss.getSheetByName('Leaves');
+  if (!lSheet) {
     ss.insertSheet('Leaves').appendRow([
       'id', 'empId', 'type', 'days', 'startDate', 'endDate', 'year', 'month',
-      'reason', 'status', 'reviewedBy', 'createdAt'
+      'reason', 'status', 'reviewedBy', 'createdAt', 'requestKind'
     ]);
+  } else {
+    ensureLeavesRequestKindColumn_(lSheet);
   }
 
   if (!ss.getSheetByName('AttendanceRequests')) {
@@ -287,6 +354,14 @@ function ensureUsersShiftColumns_(uSheet) {
   }
   if (headers.indexOf('weekOffDay') === -1) {
     uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('weekOffDay');
+  }
+}
+
+function ensureLeavesRequestKindColumn_(lSheet) {
+  if (!lSheet || lSheet.getLastColumn() < 1) return;
+  var headers = lSheet.getRange(1, 1, 1, lSheet.getLastColumn()).getValues()[0];
+  if (headers.indexOf('requestKind') === -1) {
+    lSheet.getRange(1, lSheet.getLastColumn() + 1).setValue('requestKind');
   }
 }
 
@@ -370,7 +445,14 @@ function handleStandardLogin_(body) {
     return { ok: false, error: 'Invalid ID or password.' };
   }
   var vis = getVisibilityAndLocks_();
-  return { ok: true, user: sanitizeUser_(user), visibility: vis.visibility, visibilityLocks: vis.locks };
+  var safeUser = sanitizeUser_(user);
+  return {
+    ok: true,
+    user: safeUser,
+    authToken: issueSessionToken_(safeUser.id, safeUser.role),
+    visibility: vis.visibility,
+    visibilityLocks: vis.locks
+  };
 }
 
 function handleAdminLogin_(body) {
@@ -390,6 +472,7 @@ function handleAdminLogin_(body) {
         name: props.getProperty('SUPER_ADMIN_NAME'),
         role: 'Super Admin'
       },
+      authToken: issueSessionToken_(storedId, 'Super Admin'),
       visibility: vis.visibility,
       visibilityLocks: vis.locks
     };
@@ -402,7 +485,14 @@ function handleAdminLogin_(body) {
   if (user.role === 'Staff') {
     return { ok: false, error: 'Staff accounts cannot use Admin Login. Please use normal Login.' };
   }
-  return { ok: true, user: sanitizeUser_(user), visibility: vis.visibility, visibilityLocks: vis.locks };
+  var safeUser = sanitizeUser_(user);
+  return {
+    ok: true,
+    user: safeUser,
+    authToken: issueSessionToken_(safeUser.id, safeUser.role),
+    visibility: vis.visibility,
+    visibilityLocks: vis.locks
+  };
 }
 
 function getVisibilityAndLocks_() {
@@ -708,11 +798,13 @@ function handleApplyLeave_(body) {
   }
 
   var id = 'LV-' + String(actor.id).toLowerCase() + '-' + Date.now();
-  getSs_().getSheetByName('Leaves').appendRow([
+  var lSheet = getSs_().getSheetByName('Leaves');
+  ensureLeavesRequestKindColumn_(lSheet);
+  lSheet.appendRow([
     id, String(actor.id).toLowerCase(), type, days, startDate, endDate, year, month,
-    String(body.reason || ''), 'PENDING', '', new Date().toISOString().slice(0, 10)
+    String(body.reason || ''), 'PENDING', '', new Date().toISOString().slice(0, 10), requestKind
   ]);
-  return { ok: true, id: id };
+  return { ok: true, id: id, requestKind: requestKind };
 }
 
 function handleReviewLeave_(body) {

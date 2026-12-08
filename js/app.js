@@ -64,16 +64,13 @@ async function refreshFromLiveBackend(silent = true) {
   try {
     const res = await callAppsScript(appState.appsScriptUrl, 'getDashboardData', {
       actorId: sessionUser.id,
+      authToken: sessionUser.authToken || '',
     });
     if (res && res.ok) {
       appState = applyLiveDashboardSnapshot(appState, res);
       if (!silent || (!editingUserId && !editingSalaryUserId)) {
         renderRoot();
       }
-    } else if (res && !res.fallbackToDemo && res.error === 'Unauthorized.') {
-      sessionUser = null;
-      saveSession(null);
-      renderRoot();
     }
   } finally {
     isLiveSyncInFlight = false;
@@ -82,7 +79,11 @@ async function refreshFromLiveBackend(silent = true) {
 
 function syncLiveAction(action, payload = {}) {
   if (resolveEffectiveMode(appState) !== 'live') return;
-  callAppsScript(appState.appsScriptUrl, action, payload)
+  const authPayload = {
+    ...payload,
+    authToken: payload.authToken || sessionUser?.authToken || '',
+  };
+  callAppsScript(appState.appsScriptUrl, action, authPayload)
     .then((res) => {
       if (res && !res.fallbackToDemo) {
         refreshFromLiveBackend(true);
@@ -2316,8 +2317,8 @@ function bindSharedManagementEvents() {
     if (resolveEffectiveMode(appState) === 'live') {
       const liveAction = isEditing ? 'editUser' : 'addUser';
       const livePayload = isEditing
-        ? { actorId: sessionUser.id, originalId: editingUserId, ...payload }
-        : { actorId: sessionUser.id, ...payload };
+        ? { actorId: sessionUser.id, authToken: sessionUser.authToken || '', originalId: editingUserId, ...payload }
+        : { actorId: sessionUser.id, authToken: sessionUser.authToken || '', ...payload };
       const liveRes = await callAppsScript(appState.appsScriptUrl, liveAction, livePayload);
       if (!liveRes.ok && !liveRes.fallbackToDemo) {
         showToast(liveRes.error || 'Failed to save user on live backend.', 'error');
@@ -2704,8 +2705,9 @@ function initApp() {
       if (liveRes.ok) {
         if (liveRes.visibility) appState.visibility = liveRes.visibility;
         if (liveRes.visibilityLocks) appState.visibilityLocks = liveRes.visibilityLocks;
+        const userWithToken = { ...liveRes.user, authToken: liveRes.authToken || '' };
         upsertLiveUserToLocalCache(liveRes.user);
-        res = { ok: true, user: liveRes.user };
+        res = { ok: true, user: userWithToken };
       } else if (!liveRes.fallbackToDemo) {
         res = liveRes;
       }
@@ -2741,8 +2743,9 @@ function initApp() {
       if (liveRes.ok) {
         if (liveRes.visibility) appState.visibility = liveRes.visibility;
         if (liveRes.visibilityLocks) appState.visibilityLocks = liveRes.visibilityLocks;
+        const adminWithToken = { ...liveRes.user, authToken: liveRes.authToken || '' };
         upsertLiveUserToLocalCache(liveRes.user);
-        res = { ok: true, user: liveRes.user };
+        res = { ok: true, user: adminWithToken };
       } else if (!liveRes.fallbackToDemo) {
         res = liveRes;
       }
@@ -2801,6 +2804,7 @@ function initApp() {
     if (isLive) {
       const liveRes = await callAppsScript(appState.appsScriptUrl, 'resetAllData', {
         actorId: sessionUser.id,
+        authToken: sessionUser.authToken || '',
       });
       if (!liveRes.ok) {
         showToast(liveRes.error || 'Failed to reset live Google Sheet.', 'error');
@@ -2878,6 +2882,7 @@ function initApp() {
     if (resolveEffectiveMode(appState) === 'live') {
       const liveRes = await callAppsScript(appState.appsScriptUrl, 'changePassword', {
         actorId: sessionUser.id,
+        authToken: sessionUser.authToken || '',
         currentPassword: curPw,
         newPassword: newPw,
       });
