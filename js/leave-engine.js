@@ -1,4 +1,4 @@
-import { LEAVE_POLICY, DEFAULT_SHIFT } from './config.js?v=18';
+import { LEAVE_POLICY, DEFAULT_SHIFT } from './config.js?v=19';
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -61,7 +61,7 @@ export function ensureEmployeeCodes(employees = []) {
 
 export function getEmployeeDisplayCode(emp, allEmployees = []) {
   if (!emp) return '';
-  if (emp.role === 'Super Admin') return emp.displayId || emp.id || 'Super Admin';
+  if (emp.role === 'Super Admin') return emp.displayId || emp.id || 'Admin';
   const direct = String(emp.empCode || '').trim().toUpperCase();
   if (direct) return direct;
   if (Array.isArray(allEmployees) && allEmployees.length > 0) {
@@ -967,7 +967,7 @@ export function buildLeaveShareSummary(leave, employee = null, clinicName = 'Der
     `Reason: ${leave?.reason || '-'}`,
   ];
   if (leave?.reviewedBy) {
-    lines.push(`Reviewed By: ${leave.reviewedBy}`);
+    lines.push(`Reviewed By: ${formatReviewedByDisplay(leave.reviewedBy)}`);
   }
   return {
     subject: `[${clinicName}] Leave Request (${leave?.status || 'PENDING'}) — ${empName} (${empCode})`,
@@ -988,7 +988,7 @@ export function buildAttendanceRequestShareSummary(req, employee = null, clinicN
     `Reason: ${req?.reason || '-'}`,
   ];
   if (req?.reviewedBy) {
-    lines.push(`Reviewed By: ${req.reviewedBy}`);
+    lines.push(`Reviewed By: ${formatReviewedByDisplay(req.reviewedBy)}`);
   }
   return {
     subject: `[${clinicName}] Attendance Request (${req?.status || 'PENDING'}) — ${empName} (${empCode})`,
@@ -1090,6 +1090,46 @@ export function formatShplEmpId(codeOrId) {
     return `SHPL-EMP-${padded}`;
   }
   return raw ? `SHPL-${raw.replace(/[^A-Z0-9-]/g, '')}` : 'SHPL-EMP-001';
+}
+
+export function canEditPayrollControls(role) {
+  const r = String(role || '').trim();
+  return r === 'Manager' || r === 'Senior Manager' || r === 'Owner' || r === 'Super Admin';
+}
+
+export function formatUiRoleLabel(role, superAdminFallback = '') {
+  const clean = String(role || '').trim();
+  if (!clean) return '';
+  if (clean.toLowerCase() === 'super admin') {
+    return String(superAdminFallback || '');
+  }
+  return clean;
+}
+
+export function formatUiDisplayName(name, role = '') {
+  const raw = String(name || '').trim();
+  if (String(role || '').trim().toLowerCase() === 'super admin' || /super\s*admin/i.test(raw)) {
+    const cleaned = raw.replace(/\s*\(?\s*super\s*admin\s*\)?/gi, '').trim();
+    return cleaned || 'Administrator';
+  }
+  return raw;
+}
+
+export function formatReviewedByDisplay(reviewedBy, superAdminAuth = null) {
+  const raw = String(reviewedBy || '').trim();
+  if (!raw) return '-';
+  const lower = raw.toLowerCase();
+  const sadmId = String(superAdminAuth?.id || '').trim().toLowerCase();
+  const sadmDisplayId = String(superAdminAuth?.displayId || '').trim().toLowerCase();
+  if (
+    /super[\s_-]*admin/i.test(raw) ||
+    lower === 'jatinkhatri119@gmail.com' ||
+    (sadmId && lower === sadmId) ||
+    (sadmDisplayId && lower === sadmDisplayId)
+  ) {
+    return 'Manager';
+  }
+  return raw;
 }
 
 export function calculateSalarySlipBreakdown(reportRow, overrides = {}) {

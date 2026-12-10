@@ -42,6 +42,10 @@ import {
   formatSlipPayPeriod,
   formatShplEmpId,
   formatSlipDesignation,
+  canEditPayrollControls,
+  formatUiRoleLabel,
+  formatUiDisplayName,
+  formatReviewedByDisplay,
   calculateSalarySlipBreakdown,
 } from '../js/leave-engine.js';
 import {
@@ -627,7 +631,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v18'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v19'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1039,7 +1043,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=18"));
+  assert.ok(appJs.includes("./leave-engine.js?v=19"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1060,7 +1064,60 @@ function runTests() {
   assert.ok(css.includes('.holidays-textarea') && css.includes('.field-hint'));
   assert.ok(css.includes('min-width: 0;'));
 
+  // 14. Manager+ Payroll Editing Guard, Hide "Super Admin" UI Labels & Show "By Manager" Approver
+  assert.equal(canEditPayrollControls(ROLES.STAFF), false);
+  assert.equal(canEditPayrollControls(ROLES.COORDINATOR), false);
+  assert.equal(canEditPayrollControls(ROLES.MANAGER), true);
+  assert.equal(canEditPayrollControls(ROLES.SENIOR_MANAGER), true);
+  assert.equal(canEditPayrollControls(ROLES.OWNER), true);
+  assert.equal(canEditPayrollControls(ROLES.SUPER_ADMIN), true);
+
+  let coordPayState = buildDemoSeedState(new Date(2026, 11, 10));
+  const sadmForCoord = loginAdminEntry(coordPayState, 'jatinkhatri119@gmail.com', 'Komal@1201').user;
+  // Even if Super Admin enables canManageEmployees & showSalaryColumns for Coordinator, salary edit stays blocked for Coordinator
+  coordPayState = updateVisibilityToggle(coordPayState, sadmForCoord, 'coordinator', 'canManageEmployees', true).state;
+  coordPayState = updateVisibilityToggle(coordPayState, sadmForCoord, 'coordinator', 'showSalaryColumns', true).state;
+  const coordActor = loginStandard(coordPayState, 'CRD201', 'Coord@123').user;
+  assert.equal(updateUserSalary(coordPayState, coordActor, 'EMP101', 99000).ok, false);
+  const coordEditAttempt = editUser(coordPayState, coordActor, 'EMP101', { department: 'Desk', monthlySalary: 99000 });
+  assert.equal(coordEditAttempt.ok, true);
+  assert.notEqual(coordEditAttempt.employee.monthlySalary, 99000);
+
+  // "Super Admin" hidden from role badge/display labels & approvals attributed to "Manager"
+  assert.equal(formatUiRoleLabel(ROLES.SUPER_ADMIN, ''), '');
+  assert.equal(formatUiRoleLabel(ROLES.SUPER_ADMIN, 'Owner'), 'Owner');
+  assert.equal(formatUiRoleLabel(ROLES.MANAGER, ''), 'Manager');
+  assert.equal(formatUiDisplayName('Jatin Khatri (Super Admin)', ROLES.SUPER_ADMIN), 'Jatin Khatri');
+  assert.equal(formatReviewedByDisplay('Jatinkhatri119@gmail.com', coordPayState.superAdminAuth), 'Manager');
+  assert.equal(formatReviewedByDisplay('Super Admin', coordPayState.superAdminAuth), 'Manager');
+  assert.equal(formatReviewedByDisplay('MGR301', coordPayState.superAdminAuth), 'MGR301');
+
+  const sadmApprovedLeave = reviewLeave(coordPayState, sadmForCoord, 'LV-102-PENDING', 'APPROVED');
+  assert.equal(sadmApprovedLeave.ok, true);
+  assert.equal(sadmApprovedLeave.leave.reviewedBy, 'Manager');
+  const sadmAttReq = submitAttendanceRequest(coordPayState, coordActor, {
+    reqType: 'MISSED_CHECK_IN',
+    date: '2026-12-10',
+    checkIn: '09:30',
+    checkOut: '18:30',
+    reason: 'Forgot biometric punch',
+  });
+  assert.equal(sadmAttReq.ok, true);
+  const sadmApprovedAtt = reviewAttendanceRequest(sadmAttReq.state, sadmForCoord, sadmAttReq.request.id, 'APPROVED');
+  assert.equal(sadmApprovedAtt.ok, true);
+  assert.equal(sadmApprovedAtt.request.reviewedBy, 'Manager');
+
+  assert.ok(appJs.includes('canEditPayrollControls('));
+  assert.ok(appJs.includes('formatUiRoleLabel(') && appJs.includes('formatUiDisplayName('));
+  assert.ok(appJs.includes('formatReviewedByDisplay('));
+  assert.ok(codeGs.includes("actor.role === 'Super Admin' ? 'Manager'"));
+  assert.ok(codeGs.includes("(ROLE_RANK[actor.role] || 0) < (ROLE_RANK['Manager'] || 3)"));
+
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.equal(/<[^>]*>[^<]*Super Admin/i.test(html), false);
+  const i18nJs = fs.readFileSync(path.join(rootDir, 'js', 'i18n.js'), 'utf8');
+  assert.equal(i18nJs.replace(/\/\/[^\n]*/g, '').replace("return role === 'Super Admin'", '').includes('Super Admin'), false);
+  assert.equal(i18nJs.includes('सुपर एडमिन'), false);
   assert.equal((html.match(/class="login-tab\b/g) || []).length, 2);
   assert.equal(html.includes('Komal@1201'), false);
   assert.equal(html.includes('Jatinkhatri119'), false);

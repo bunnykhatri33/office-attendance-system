@@ -1099,7 +1099,7 @@ function handleReviewLeave_(body) {
         }
       }
       sheet.getRange(i + 1, 10).setValue(status);
-      sheet.getRange(i + 1, 11).setValue(actor.displayId || actor.id);
+      sheet.getRange(i + 1, 11).setValue(actor.role === 'Super Admin' ? 'Manager' : (actor.displayId || actor.id));
       return { ok: true, status: status };
     }
   }
@@ -1136,6 +1136,8 @@ function handleAddUser_(body) {
   var weekOffDay = String(body.weekOffDay || 'None').trim();
   var joinDate = String(body.joinDate || new Date().toISOString().slice(0, 10));
   var empCode = String(body.empCode || '').trim().toUpperCase() || generateNextEmpCode_(uSheet);
+  var canAssignSalary = (ROLE_RANK[actor.role] || 0) >= (ROLE_RANK['Manager'] || 3);
+  var initialSalary = canAssignSalary ? Number(body.monthlySalary || 0) : 0;
   uSheet.appendRow([
     normId,
     String(body.id).trim(),
@@ -1144,7 +1146,7 @@ function handleAddUser_(body) {
     String(body.name).trim(),
     body.role,
     String(body.department || 'General'),
-    Number(body.monthlySalary || 0),
+    initialSalary,
     joinDate,
     shiftStart,
     shiftEnd,
@@ -1160,7 +1162,7 @@ function handleAddUser_(body) {
       name: String(body.name).trim(),
       role: body.role,
       department: String(body.department || 'General'),
-      monthlySalary: Number(body.monthlySalary || 0),
+      monthlySalary: initialSalary,
       joinDate: joinDate,
       shiftStart: shiftStart,
       shiftEnd: shiftEnd,
@@ -1199,7 +1201,8 @@ function handleEditUser_(body) {
       }
       var finalName = body.name ? String(body.name).trim() : String(values[i][4]);
       var finalDept = body.department ? String(body.department).trim() : String(values[i][6]);
-      var finalSalary = body.monthlySalary !== undefined ? Number(body.monthlySalary || 0) : Number(values[i][7] || 0);
+      var canEditSalary = (ROLE_RANK[actor.role] || 0) >= (ROLE_RANK['Manager'] || 3);
+      var finalSalary = (canEditSalary && body.monthlySalary !== undefined) ? Number(body.monthlySalary || 0) : Number(values[i][7] || 0);
       var finalShiftStart = body.shiftStart ? String(body.shiftStart).trim() : String(formatCellByHeader_('shiftStart', values[i][9]) || '09:30');
       var finalShiftEnd = body.shiftEnd ? String(body.shiftEnd).trim() : String(formatCellByHeader_('shiftEnd', values[i][10]) || '18:30');
       var finalWeekOffDay = body.weekOffDay !== undefined ? String(body.weekOffDay || 'None').trim() : String(values[i][11] || 'None');
@@ -1238,8 +1241,8 @@ function handleEditUser_(body) {
 
 function handleUpdateUserSalary_(body) {
   var actor = resolveActor_(body.actorId);
-  if (!actor || !hasRolePermission_(actor.role, 'canManageEmployees') || !hasRolePermission_(actor.role, 'showSalaryColumns')) {
-    return { ok: false, error: 'Salary update is disabled.' };
+  if (!actor || (ROLE_RANK[actor.role] || 0) < (ROLE_RANK['Manager'] || 3) || !hasRolePermission_(actor.role, 'canManageEmployees') || !hasRolePermission_(actor.role, 'showSalaryColumns')) {
+    return { ok: false, error: 'Salary update is restricted to Manager and above roles.' };
   }
   var parsedSalary = Number(body.monthlySalary);
   if (!isFinite(parsedSalary) || parsedSalary < 0) {
@@ -1466,7 +1469,7 @@ function handleReviewAttendanceRequest_(body) {
       }
       var status = body.decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
       sh.getRange(i + 1, 9).setValue(status);
-      sh.getRange(i + 1, 10).setValue(actor.displayId || actor.id);
+      sh.getRange(i + 1, 10).setValue(actor.role === 'Super Admin' ? 'Manager' : (actor.displayId || actor.id));
 
       if (status === 'APPROVED') {
         var reqType = String(values[i][2] || '');

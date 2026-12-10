@@ -3,12 +3,12 @@ import {
   NORMAL_LOGIN_ROLES,
   ATTENDANCE_TRACKED_ROLES,
   VISIBILITY_CONTROL_META,
-} from './config.js?v=18';
+} from './config.js?v=19';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=18';
+} from './i18n.js?v=19';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -40,8 +40,12 @@ import {
   formatSlipPayPeriod,
   formatShplEmpId,
   formatSlipDesignation,
+  canEditPayrollControls,
+  formatUiRoleLabel,
+  formatUiDisplayName,
+  formatReviewedByDisplay,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=18';
+} from './leave-engine.js?v=19';
 import {
   loadState,
   saveState,
@@ -74,7 +78,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=18';
+} from './storage.js?v=19';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -312,6 +316,7 @@ function openSalarySlipModal(empRawId) {
   const showSlipSalary =
     hasPermission(appState, sessionUser?.role, 'showSalaryColumns') ||
     (isOwnSlip && sessionUser?.role === ROLES.STAFF);
+  const canEditPayroll = canEditPayrollControls(sessionUser?.role);
 
   const shplEmpId = formatShplEmpId(r.empCode || r.empId);
   const payPeriodText = formatSlipPayPeriod(r.year, r.month, r.periodKey, r.periodLabel);
@@ -326,6 +331,13 @@ function openSalarySlipModal(empRawId) {
 
   const maskText = 'Restricted';
   const printValSpan = (id, text) => `<span id="${id}" class="slip-print-val">${escapeHtml(text)}</span>`;
+  const renderReadOnlyOrEditableMoney = (inputId, printId, ariaLabel) => {
+    if (!showSlipSalary) return maskText;
+    if (!canEditPayroll) {
+      return `<span class="mono">${escapeHtml(formatAsciiInr(0, 0))}</span>`;
+    }
+    return `<span class="slip-money-edit slip-screen-edit"><span class="slip-money-prefix">₹</span><input id="${inputId}" class="slip-money-input" type="number" min="0" step="1" value="0" aria-label="${escapeHtml(ariaLabel)}" /></span>${printValSpan(printId, formatAsciiInr(0, 0))}`;
+  };
 
   bodyEl.innerHTML = `
     <div class="slip-corp-header">
@@ -358,8 +370,11 @@ function openSalarySlipModal(empRawId) {
           <td class="slip-detail-value">${escapeHtml(dojFormatted)}</td>
           <td class="slip-detail-label">Payment Mode</td>
           <td class="slip-detail-value">
-            <input id="slip-payment-mode" class="slip-inline-input slip-screen-edit" type="text" value="${escapeHtml(defaultPaymentMode)}" aria-label="Payment Mode" />
-            ${printValSpan('slip-payment-mode-print', defaultPaymentMode)}
+            ${
+              canEditPayroll
+                ? `<input id="slip-payment-mode" class="slip-inline-input slip-screen-edit" type="text" value="${escapeHtml(defaultPaymentMode)}" aria-label="Payment Mode" />${printValSpan('slip-payment-mode-print', defaultPaymentMode)}`
+                : `<span>${escapeHtml(defaultPaymentMode)}</span>`
+            }
           </td>
         </tr>
         <tr>
@@ -373,8 +388,11 @@ function openSalarySlipModal(empRawId) {
           <td class="slip-detail-value">${escapeHtml(initialCalc.lopDays.toFixed(1))}</td>
           <td class="slip-detail-label">Transaction / Ref ID</td>
           <td class="slip-detail-value">
-            <input id="slip-txn-ref" class="slip-inline-input slip-screen-edit" type="text" value="" placeholder="Optional Ref No." aria-label="Transaction or Ref ID" />
-            ${printValSpan('slip-txn-ref-print', '')}
+            ${
+              canEditPayroll
+                ? `<input id="slip-txn-ref" class="slip-inline-input slip-screen-edit" type="text" value="" placeholder="Optional Ref No." aria-label="Transaction or Ref ID" />${printValSpan('slip-txn-ref-print', '')}`
+                : `<span style="color:var(--text-muted)">—</span>`
+            }
           </td>
         </tr>
       </tbody>
@@ -402,31 +420,13 @@ function openSalarySlipModal(empRawId) {
           <td>Per Day Salary</td>
           <td class="slip-col-amt">${showSlipSalary ? escapeHtml(formatAsciiInr(initialCalc.perDaySalary, 2)) : maskText}</td>
           <td>Salary Advance</td>
-          <td class="slip-col-amt">
-            ${
-              showSlipSalary
-                ? `<span class="slip-money-edit slip-screen-edit"><span class="slip-money-prefix">₹</span><input id="slip-advance-input" class="slip-money-input" type="number" min="0" step="1" value="0" aria-label="Salary Advance" /></span>${printValSpan('slip-advance-print', formatAsciiInr(0, 0))}`
-                : maskText
-            }
-          </td>
+          <td class="slip-col-amt">${renderReadOnlyOrEditableMoney('slip-advance-input', 'slip-advance-print', 'Salary Advance')}</td>
         </tr>
         <tr>
           <td>Performance Incentive</td>
-          <td class="slip-col-amt">
-            ${
-              showSlipSalary
-                ? `<span class="slip-money-edit slip-screen-edit"><span class="slip-money-prefix">₹</span><input id="slip-incentive-input" class="slip-money-input" type="number" min="0" step="1" value="0" aria-label="Performance Incentive" /></span>${printValSpan('slip-incentive-print', formatAsciiInr(0, 0))}`
-                : maskText
-            }
-          </td>
+          <td class="slip-col-amt">${renderReadOnlyOrEditableMoney('slip-incentive-input', 'slip-incentive-print', 'Performance Incentive')}</td>
           <td>Other Deductions</td>
-          <td class="slip-col-amt">
-            ${
-              showSlipSalary
-                ? `<span class="slip-money-edit slip-screen-edit"><span class="slip-money-prefix">₹</span><input id="slip-other-ded-input" class="slip-money-input" type="number" min="0" step="1" value="0" aria-label="Other Deductions" /></span>${printValSpan('slip-other-ded-print', formatAsciiInr(0, 0))}`
-                : maskText
-            }
-          </td>
+          <td class="slip-col-amt">${renderReadOnlyOrEditableMoney('slip-other-ded-input', 'slip-other-ded-print', 'Other Deductions')}</td>
         </tr>
         <tr class="slip-total-row">
           <td>Gross Earnings (A)</td>
@@ -836,9 +836,14 @@ function renderRoot(renderOpts = {}) {
   document.getElementById('logout-btn').textContent = tr('logout');
   syncInstallUI();
 
-  document.getElementById('header-user-name').textContent = sessionUser.name;
+  document.getElementById('header-user-name').textContent = formatUiDisplayName(sessionUser.name, sessionUser.role);
   document.getElementById('header-user-id').textContent = getEmployeeDisplayCode(sessionUser, appState.employees);
-  document.getElementById('header-role-badge').textContent = sessionUser.role;
+  const roleBadgeEl = document.getElementById('header-role-badge');
+  if (roleBadgeEl) {
+    const visibleRole = formatUiRoleLabel(sessionUser.role, '');
+    roleBadgeEl.textContent = visibleRole;
+    roleBadgeEl.classList.toggle('hidden', !visibleRole);
+  }
 
   const modeBadge = document.getElementById('header-mode-badge');
   modeBadge.textContent = appState.mode === 'live' ? tr('liveModeBadge') : tr('demoModeBadge');
@@ -1291,10 +1296,14 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                 <div class="att-mobile-card">
                   <div class="att-mobile-card-top">
                     <div>
-                      <strong>${escapeHtml(sessionUser.name)}</strong>
+                      <strong>${escapeHtml(formatUiDisplayName(sessionUser.name, sessionUser.role))}</strong>
                       <span class="mono" style="font-size:0.75rem;color:var(--text-muted)">(${escapeHtml(currentUserCode)})</span>
                     </div>
-                    <span class="badge badge-role">${escapeHtml(sessionUser.role)}</span>
+                    ${
+                      formatUiRoleLabel(sessionUser.role, '')
+                        ? `<span class="badge badge-role">${escapeHtml(formatUiRoleLabel(sessionUser.role, ''))}</span>`
+                        : ''
+                    }
                   </div>
                   <div style="font-size:0.8rem;color:var(--text-muted)">${escapeHtml(tr('ownerMonitoringNotice'))}</div>
                 </div>
@@ -2449,7 +2458,7 @@ function renderLeaveApprovalSection(allowApprove) {
                         </div>
                       `
                           : `<span class="badge badge-locked">${escapeHtml(isSelfLeave ? tr('selfApprovalBlocked') : tr('upperRoleRequired', { role: emp?.role || '' }))}</span>`
-                        : `<span style="color:var(--text-muted)">By ${escapeHtml(lv.reviewedBy || '-')}</span>`
+                        : `<span style="color:var(--text-muted)">By ${escapeHtml(formatReviewedByDisplay(lv.reviewedBy, appState.superAdminAuth))}</span>`
                     }
                     <div style="margin-top:6px">${renderShareActionsHtml(leaveSummary, emp?.email || '')}</div>
                   </td>
@@ -2522,7 +2531,7 @@ function renderLeaveApprovalSection(allowApprove) {
                               </div>
                             `
                                 : `<span class="badge badge-locked">${escapeHtml(isSelfReq ? tr('selfApprovalBlocked') : tr('upperRoleRequired', { role: emp?.role || '' }))}</span>`
-                              : `<span style="color:var(--text-muted)">By ${escapeHtml(rq.reviewedBy || '-')}</span>`
+                              : `<span style="color:var(--text-muted)">By ${escapeHtml(formatReviewedByDisplay(rq.reviewedBy, appState.superAdminAuth))}</span>`
                           }
                           <div style="margin-top:6px">${renderShareActionsHtml(reqSummary, emp?.email || '')}</div>
                         </td>
@@ -2565,6 +2574,7 @@ function renderUserManagementSection(allowManage) {
   const { year, month } = parseActiveYearMonth();
   const daysInMonth = getDaysInMonth(year, month);
   const showSalaryCols = hasPermission(appState, sessionUser.role, 'showSalaryColumns');
+  const canEditSalary = showSalaryCols && canEditPayrollControls(sessionUser.role);
   const creatableRoles = getAllowedCreatableRolesForActor(sessionUser.role);
   const editingTarget = editingUserId
     ? appState.employees.find((e) => String(e.id).toLowerCase() === String(editingUserId).toLowerCase())
@@ -2634,7 +2644,7 @@ function renderUserManagementSection(allowManage) {
           </select>
         </div>
         ${
-          showSalaryCols
+          canEditSalary
             ? `
           <div class="form-group" style="margin-bottom:0">
             <label for="new-emp-salary">${escapeHtml(tr('salaryLabel'))}</label>
@@ -2699,7 +2709,7 @@ function renderUserManagementSection(allowManage) {
                 const isSelf = empLower === String(sessionUser.id).toLowerCase();
                 const canTouch = creatableRoles.includes(emp.role);
                 const isEditingSalary =
-                  showSalaryCols &&
+                  canEditSalary &&
                   isAttendanceTracked &&
                   editingSalaryUserId &&
                   String(editingSalaryUserId).toLowerCase() === empLower;
@@ -2710,7 +2720,7 @@ function renderUserManagementSection(allowManage) {
                 <tr>
                   <td class="mono"><strong>${escapeHtml(getEmployeeDisplayCode(emp, appState.employees))}</strong></td>
                   <td><strong>${escapeHtml(emp.name)}</strong></td>
-                  <td><span class="badge badge-role">${escapeHtml(emp.role)}</span></td>
+                  <td><span class="badge badge-role">${escapeHtml(formatUiRoleLabel(emp.role, 'Owner') || emp.role)}</span></td>
                   <td>${escapeHtml(emp.department)}</td>
                   <td class="mono">${escapeHtml(emp.shiftStart || '09:30')}–${escapeHtml(emp.shiftEnd || '18:30')}</td>
                   <td>${bal ? `${bal.remainingEL} / ${bal.accruedEL}` : '—'}</td>
@@ -2754,7 +2764,7 @@ function renderUserManagementSection(allowManage) {
                         ? `
                         <div class="punch-actions">
                           ${
-                            showSalaryCols && isAttendanceTracked && !isEditingSalary
+                            canEditSalary && isAttendanceTracked && !isEditingSalary
                               ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-salary="${escapeHtml(emp.id)}">${escapeHtml(tr('editSalaryBtn'))}</button>`
                               : ''
                           }
@@ -3625,7 +3635,13 @@ function initApp() {
     saveSession(sessionUser);
     const loginDropdown = document.getElementById('login-lang-select').value;
     currentLang = loginDropdown || getDefaultLanguageForRole(sessionUser.role);
-    showToast(tr('welcomeToast', { name: sessionUser.name, role: sessionUser.role }), 'success');
+    showToast(
+      tr('welcomeToast', {
+        name: formatUiDisplayName(sessionUser.name, sessionUser.role),
+        role: formatUiRoleLabel(sessionUser.role, 'Owner') || sessionUser.role,
+      }),
+      'success'
+    );
     renderRoot({ preserveScroll: false });
     await refreshFromLiveBackend(true);
   });

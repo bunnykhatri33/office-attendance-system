@@ -11,8 +11,8 @@ import {
   DEFAULT_APPS_SCRIPT_URL,
   buildEmptyLiveState,
   buildDemoSeedState,
-} from './config.js?v=18';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=18';
+} from './config.js?v=19';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=19';
 import {
   calculateLeaveBalances,
   ensureEmployeeCodes,
@@ -24,7 +24,7 @@ import {
   isScheduledWeekOffDate,
   normalizeDateToYmd,
   parseHolidayDates,
-} from './leave-engine.js?v=18';
+} from './leave-engine.js?v=19';
 
 const memoryStorage = new Map();
 
@@ -850,7 +850,10 @@ export function reviewLeave(state, sessionUser, leaveId, decision) {
   }
 
   lv.status = decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
-  lv.reviewedBy = sessionUser.displayId || sessionUser.id;
+  lv.reviewedBy =
+    sessionUser.role === ROLES.SUPER_ADMIN
+      ? 'Manager'
+      : sessionUser.displayId || sessionUser.id;
   saveState(next);
   return { ok: true, state: next, leave: lv };
 }
@@ -886,7 +889,8 @@ export function addUser(state, sessionUser, userInput) {
   const name = String(userInput.name || '').trim();
   const role = userInput.role || ROLES.STAFF;
   const department = String(userInput.department || 'General').trim();
-  const monthlySalary = Math.max(0, Number(userInput.monthlySalary || 0));
+  const canAssignSalary = ROLE_RANK[sessionUser.role] >= ROLE_RANK[ROLES.MANAGER];
+  const monthlySalary = canAssignSalary ? Math.max(0, Number(userInput.monthlySalary || 0)) : 0;
   const shiftStart = String(userInput.shiftStart || DEFAULT_SHIFT.shiftStart).trim() || DEFAULT_SHIFT.shiftStart;
   const shiftEnd = String(userInput.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim() || DEFAULT_SHIFT.shiftEnd;
   const weekOffDay = String(userInput.weekOffDay || 'None').trim() || 'None';
@@ -989,7 +993,7 @@ export function editUser(state, sessionUser, originalId, updates) {
   if (updates.weekOffDay !== undefined) {
     existing.weekOffDay = String(updates.weekOffDay || 'None').trim() || 'None';
   }
-  if (updates.monthlySalary !== undefined) {
+  if (updates.monthlySalary !== undefined && ROLE_RANK[sessionUser.role] >= ROLE_RANK[ROLES.MANAGER]) {
     existing.monthlySalary = Math.max(0, Number(updates.monthlySalary || 0));
   }
   if (updates.shiftStart) {
@@ -1010,8 +1014,8 @@ export function editUser(state, sessionUser, originalId, updates) {
 
 export function updateUserSalary(state, sessionUser, targetId, newSalary) {
   if (!sessionUser) return { ok: false, error: 'Not authenticated.' };
-  if (ROLE_RANK[sessionUser.role] < ROLE_RANK[ROLES.COORDINATOR]) {
-    return { ok: false, error: 'Unauthorized role.' };
+  if (ROLE_RANK[sessionUser.role] < ROLE_RANK[ROLES.MANAGER]) {
+    return { ok: false, error: 'Payroll and salary editing is restricted to Manager and above roles.' };
   }
   if (
     !hasPermission(state, sessionUser.role, 'canManageEmployees') ||
@@ -1366,7 +1370,10 @@ export function reviewAttendanceRequest(state, actor, reqId, decision) {
 
   const finalDecision = decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
   req.status = finalDecision;
-  req.reviewedBy = actor.displayId || actor.id;
+  req.reviewedBy =
+    actor.role === ROLES.SUPER_ADMIN
+      ? 'Manager'
+      : actor.displayId || actor.id;
 
   if (finalDecision === 'APPROVED') {
     const empLower = String(req.empId).toLowerCase();

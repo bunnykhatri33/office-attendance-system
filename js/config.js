@@ -439,7 +439,7 @@ export const VISIBILITY_CONTROL_META = {
         hi: 'मार्क्ड ज़ोन बाउंड्री संपादन अनुमति',
         hinglish: 'Marked Zone Boundary Edit Dikhana',
       },
-      desc: 'Edit clinic coordinates & polygon (unless locked by Super Admin).',
+      desc: 'Edit clinic coordinates & polygon (unless locked by Admin).',
     },
     {
       key: 'canManageUnlockedVisibility',
