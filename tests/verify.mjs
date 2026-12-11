@@ -59,6 +59,7 @@ import {
   formatUiRoleLabel,
   formatUiDisplayName,
   formatReviewedByDisplay,
+  buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
 } from '../js/leave-engine.js';
 import {
@@ -81,6 +82,7 @@ import {
   reviewLeave,
   submitAttendanceRequest,
   reviewAttendanceRequest,
+  overrideAttendanceStatus,
   addUser,
   editUser,
   updateUserSalary,
@@ -198,7 +200,7 @@ function runTests() {
   );
 
   // Punch from OUTSIDE marked clinic boundary -> REJECTED + auto-marked LEAVE_OFF for today
-  const todayNow = new Date(2026, 11, 28, 10, 0).getTime();
+  const todayNow = new Date(2026, 11, 28, 9, 0).getTime();
   const todayDateStr = '2026-12-28';
   const outsidePunch = punchAttendance(
     state,
@@ -341,13 +343,10 @@ function runTests() {
   const smgrUser = loginStandard(resetFromLive, 'SMG401', 'Smgr@123').user;
   let hierarchyState = resetFromLive;
 
-  // Coordinator cannot approve their own leave, nor Manager/Senior Manager leave
+  // Coordinator can approve Manager / Senior Manager leaves, while self-approval remains blocked for all roles
   assert.equal(reviewLeave(hierarchyState, coordUser, 'LV-201-PENDING', 'APPROVED').ok, false);
-  assert.equal(reviewLeave(hierarchyState, coordUser, 'LV-301-PENDING', 'APPROVED').ok, false);
-  // Manager cannot approve their own leave, nor Senior Manager leave
+  // Manager cannot approve their own leave; Senior Manager cannot approve their own leave
   assert.equal(reviewLeave(hierarchyState, mgrUser, 'LV-301-PENDING', 'APPROVED').ok, false);
-  assert.equal(reviewLeave(hierarchyState, mgrUser, 'LV-401-PENDING', 'APPROVED').ok, false);
-  // Senior Manager cannot approve their own leave
   assert.equal(reviewLeave(hierarchyState, smgrUser, 'LV-401-PENDING', 'APPROVED').ok, false);
 
   // Matching email check blocks even if IDs differ
@@ -358,19 +357,29 @@ function runTests() {
     ).allowed,
     false
   );
+  // Staff cannot approve anyone; Coordinator CAN approve Manager & Senior Manager leaves
+  assert.equal(
+    canActorReviewLeave(
+      { id: 'emp101', role: ROLES.STAFF },
+      { id: 'emp102', role: ROLES.STAFF }
+    ).allowed,
+    false
+  );
+  assert.equal(canActorReviewLeave(coordUser, mgrUser).allowed, true);
+  assert.equal(canActorReviewLeave(coordUser, smgrUser).allowed, true);
 
-  // Upward approvals succeed: Manager -> Coordinator; Senior Manager -> Manager; Owner -> Senior Manager
-  const appCoord = reviewLeave(hierarchyState, mgrUser, 'LV-201-PENDING', 'APPROVED');
-  assert.equal(appCoord.ok, true);
-  hierarchyState = appCoord.state;
+  // Coordinator -> Manager leave; Coordinator -> Senior Manager leave; Manager -> Coordinator leave
+  const appCoordByMgr = reviewLeave(hierarchyState, mgrUser, 'LV-201-PENDING', 'APPROVED');
+  assert.equal(appCoordByMgr.ok, true);
+  hierarchyState = appCoordByMgr.state;
 
-  const appMgr = reviewLeave(hierarchyState, smgrUser, 'LV-301-PENDING', 'APPROVED');
-  assert.equal(appMgr.ok, true);
-  hierarchyState = appMgr.state;
+  const appMgrByCoord = reviewLeave(hierarchyState, coordUser, 'LV-301-PENDING', 'APPROVED');
+  assert.equal(appMgrByCoord.ok, true);
+  hierarchyState = appMgrByCoord.state;
 
-  const appSmgr = reviewLeave(hierarchyState, ownerUser, 'LV-401-PENDING', 'APPROVED');
-  assert.equal(appSmgr.ok, true);
-  hierarchyState = appSmgr.state;
+  const appSmgrByCoord = reviewLeave(hierarchyState, coordUser, 'LV-401-PENDING', 'APPROVED');
+  assert.equal(appSmgrByCoord.ok, true);
+  hierarchyState = appSmgrByCoord.state;
 
   // 6e. Self Attendance & Self Leave Excluded for Owner & Super Admin; Enabled for Staff..Senior Manager
   assert.equal(ATTENDANCE_TRACKED_ROLES.includes(ROLES.OWNER), false);
@@ -646,7 +655,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v23'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v24'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -751,8 +760,8 @@ function runTests() {
   assert.equal(evaluateShiftLateInfo(coEmp, { status: 'PRESENT', checkIn: '10:21' }, p1State.geofence.gracePeriodMinutes).isLate, true);
 
   // 8c. Week-Off & Holiday Work -> Comp-Off Balance Accrual & Usage
-  // Punch in on Sunday 2026-12-06 (Week-Off) at 10:25 (> 20m grace -> Late 25m + Comp-Off +1)
-  const sunPunchMs = new Date(2026, 11, 6, 10, 25).getTime();
+  // Punch in on Sunday 2026-12-06 (Week-Off) at 10:15 (within 20m grace -> PRESENT + Comp-Off +1)
+  const sunPunchMs = new Date(2026, 11, 6, 10, 15).getTime();
   const sunPunch = punchAttendance(
     p1State,
     coEmp,
@@ -767,8 +776,8 @@ function runTests() {
   );
   assert.equal(sunPunch.ok, true);
   assert.equal(sunPunch.workedOnWeekOff, true);
-  assert.equal(sunPunch.lateInfo.isLate, true);
-  assert.equal(sunPunch.lateInfo.lateMinutes, 25);
+  assert.equal(sunPunch.record.status, 'PRESENT');
+  assert.equal(sunPunch.lateInfo.graced, true);
   p1State = sunPunch.state;
   // Punch in on Holiday 2026-12-25 -> +1 Comp-Off (total 2 earned)
   const holPunchMs = new Date(2026, 11, 25, 10, 0).getTime();
@@ -864,26 +873,27 @@ function runTests() {
     { id: 'LV-PAY-ADV', empId: 'emp_pay', type: 'EL', requestKind: 'SPECIAL_ADVANCE', days: 1, startDate: '2026-12-04', endDate: '2026-12-04', year: 2026, month: 12, status: 'APPROVED' },
   ];
   const payCut = calculateMonthlySalaryCut(payrollEmp, payrollAtt, payrollLeaves, 2026, 12, { gracePeriodMinutes: 15, holidays: ['2026-12-25'] });
-  assert.equal(payCut.fullPresentDays, 2);
-  assert.equal(payCut.halfDays, 1);
-  assert.equal(payCut.halfDayOffUnits, 0.5);
+  // 2026-12-01 (09:50 = 20m late > 15m) is directly HALF_DAY (0.5 cut), 12-02 is explicit HALF_DAY (0.5 cut), 12-03 is LEAVE_OFF (1 cut)
+  assert.equal(payCut.fullPresentDays, 1);
+  assert.equal(payCut.halfDays, 2);
+  assert.equal(payCut.halfDayOffUnits, 1);
   assert.equal(payCut.lateDays, 1);
   assert.equal(payCut.totalLateMinutes, 20);
   assert.equal(payCut.compOffEarnedInMonth, 1);
   assert.equal(payCut.advanceELConsumed, 1);
   assert.equal(payCut.weekOffDays, 4); // 3 remaining Sundays (13,20,27) + 1 holiday (25)
-  assert.equal(payCut.totalOffs, 2.5); // 0.5 HD + 1 LEAVE_OFF + 1 uncovered EL
-  assert.equal(payCut.salaryCutDays, 1.5); // 2.5 - 1 EL
-  assert.equal(payCut.halfDayDeductionAmount, 500);
+  assert.equal(payCut.totalOffs, 3); // 0.5 HD (12-01) + 0.5 HD (12-02) + 1 LEAVE_OFF + 1 uncovered EL
+  assert.equal(payCut.salaryCutDays, 2); // 3 - 1 EL
+  assert.equal(payCut.halfDayDeductionAmount, 1000);
   assert.equal(payCut.unpaidLeaveDeductionAmount, 1000);
-  assert.equal(payCut.deductionAmount, 1500);
-  assert.equal(payCut.netPayable, 29500);
+  assert.equal(payCut.deductionAmount, 2000);
+  assert.equal(payCut.netPayable, 29000);
 
   const payPeriod = calculatePeriodSalaryReport(payrollEmp, payrollAtt, payrollLeaves, 2026, 12, '1m', { gracePeriodMinutes: 15, holidays: ['2026-12-25'] });
   assert.equal(payPeriod.lateDays, 1);
-  assert.equal(payPeriod.halfDays, 1);
+  assert.equal(payPeriod.halfDays, 2);
   assert.equal(payPeriod.weekOffDays, 4);
-  assert.equal(payPeriod.deductionAmount, 1500);
+  assert.equal(payPeriod.deductionAmount, 2000);
   assert.ok(appJs.includes('openSalarySlipModal') && appJs.includes('data-open-slip'));
 
   // 9c. One-Command Backend Deploy in push-all.sh
@@ -1058,7 +1068,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=23"));
+  assert.ok(appJs.includes("./leave-engine.js?v=24"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1295,16 +1305,80 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLOP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v23'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v24'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
-  assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary'));
+  assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LOP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('isBirthdayOnDate(') && appJs.includes('resolveLeaveDisplayCategory('));
-  assert.ok(appJs.includes('./sw.js?v=23') && appJs.includes('./leave-engine.js?v=23'));
+  assert.ok(appJs.includes('./sw.js?v=24') && appJs.includes('./leave-engine.js?v=24'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
+
+  // 16. Coordinator Approval of Higher Roles, Manual Override Audit, DOJ Sync & 15m/3-Grace Rule
+  // 16a. 15-Minute Grace + 3 Monthly Chances -> 4th time HD + >15m direct HD (not consuming grace)
+  const graceEmp = {
+    id: 'emp_grace1',
+    name: 'Grace Rule Staff',
+    role: ROLES.STAFF,
+    department: 'Clinic',
+    shiftStart: '09:30',
+    shiftEnd: '18:30',
+    weekOffDay: 'None',
+    joinDate: '2026-01-01',
+    monthlySalary: 31000,
+  };
+  const graceAtt = [
+    { id: 'G1', empId: 'emp_grace1', date: '2026-12-01', checkIn: '09:40', checkOut: '18:30', status: 'PRESENT', offUnits: 0 }, // Grace #1 (10m)
+    { id: 'G2', empId: 'emp_grace1', date: '2026-12-02', checkIn: '09:45', checkOut: '18:30', status: 'PRESENT', offUnits: 0 }, // Grace #2 (15m)
+    { id: 'G3', empId: 'emp_grace1', date: '2026-12-03', checkIn: '09:46', checkOut: '18:30', status: 'PRESENT', offUnits: 0 }, // 16m (>15m) -> Direct HD (does NOT consume grace #3!)
+    { id: 'G4', empId: 'emp_grace1', date: '2026-12-04', checkIn: '09:35', checkOut: '18:30', status: 'PRESENT', offUnits: 0 }, // Grace #3 (5m) -> Still PRESENT!
+    { id: 'G5', empId: 'emp_grace1', date: '2026-12-05', checkIn: '09:35', checkOut: '18:30', status: 'PRESENT', offUnits: 0 }, // 4th within-grace (5m) -> HD!
+  ];
+  const gMap = buildMonthlyGraceMap(graceEmp, graceAtt, 15);
+  assert.equal(gMap.usedByMonth['2026-12'], 3);
+  assert.equal(evaluateShiftAttendanceStatus(graceEmp, graceAtt[0], null, '2026-12-10', { graceMinutes: 15, graceEntry: gMap.byDate.get('2026-12-01') }), 'PRESENT');
+  assert.equal(evaluateShiftAttendanceStatus(graceEmp, graceAtt[1], null, '2026-12-10', { graceMinutes: 15, graceEntry: gMap.byDate.get('2026-12-02') }), 'PRESENT');
+  assert.equal(evaluateShiftAttendanceStatus(graceEmp, graceAtt[2], null, '2026-12-10', { graceMinutes: 15, graceEntry: gMap.byDate.get('2026-12-03') }), 'HALF_DAY');
+  assert.equal(evaluateShiftAttendanceStatus(graceEmp, graceAtt[3], null, '2026-12-10', { graceMinutes: 15, graceEntry: gMap.byDate.get('2026-12-04') }), 'PRESENT');
+  assert.equal(evaluateShiftAttendanceStatus(graceEmp, graceAtt[4], null, '2026-12-10', { graceMinutes: 15, graceEntry: gMap.byDate.get('2026-12-05') }), 'HALF_DAY');
+
+  const gracePay = calculateMonthlySalaryCut(graceEmp, graceAtt, [], 2026, 12, { gracePeriodMinutes: 15 });
+  assert.equal(gracePay.graceUsedInMonth, 3);
+  assert.equal(gracePay.fullPresentDays, 3);
+  assert.equal(gracePay.halfDays, 2);
+  assert.equal(gracePay.salaryCutDays, 1); // Two half-days (G3 + G5) = 1.0 day cut
+
+  // 16b. Manual Status Override by Coordinator (blocked for Staff) + Audit Log + DOJ Edit/Sync
+  let ovrState = buildDemoSeedState(new Date(2026, 11, 10));
+  const ovrCoord = loginStandard(ovrState, 'CRD201', 'Coord@123').user;
+  const ovrStaff = loginStandard(ovrState, 'EMP101', 'Staff@123').user;
+  const ovrMgr = loginStandard(ovrState, 'MGR301', 'Mgr@123').user;
+
+  assert.equal(
+    overrideAttendanceStatus(ovrState, ovrStaff, { empId: 'emp101', date: '2026-12-08', status: 'HD', reason: 'Self try' }).ok,
+    false
+  );
+  const ovrRes = overrideAttendanceStatus(ovrState, ovrCoord, {
+    empId: 'emp101',
+    date: '2026-12-08',
+    status: 'HD',
+    reason: 'Coordinator marked Half Day',
+  });
+  assert.equal(ovrRes.ok, true);
+  assert.equal(ovrRes.record.manualOverrideStatus, 'HALF_DAY');
+  assert.equal(ovrRes.auditEntry.actionType, 'MANUAL_OVERRIDE');
+  ovrState = ovrRes.state;
+  const ovrAudit = ovrState.auditLogs.find((a) => a.actionType === 'MANUAL_OVERRIDE' && a.date === '2026-12-08');
+  assert.ok(ovrAudit && String(ovrAudit.reasons).includes('Coordinator marked Half Day'));
+
+  // DOJ add & edit + live snapshot sync
+  const editDojRes = editUser(ovrState, ovrMgr, 'emp101', { joinDate: '2025-06-15' });
+  assert.equal(editDojRes.ok, true);
+  assert.equal(editDojRes.employee.joinDate, '2025-06-15');
+  assert.ok(appJs.includes('manual-att-form') && appJs.includes('overrideAttendanceStatus'));
+  assert.ok(codeGs.includes('handleOverrideAttendanceStatus_') && codeGs.includes('buildMonthlyGraceMap_'));
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal(/<[^>]*>[^<]*Super Admin/i.test(html), false);

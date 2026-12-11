@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=23';
+} from './config.js?v=24';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=23';
+} from './i18n.js?v=24';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -50,8 +50,9 @@ import {
   formatUiRoleLabel,
   formatUiDisplayName,
   formatReviewedByDisplay,
+  buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=23';
+} from './leave-engine.js?v=24';
 import {
   loadState,
   saveState,
@@ -72,6 +73,7 @@ import {
   reviewLeave,
   submitAttendanceRequest,
   reviewAttendanceRequest,
+  overrideAttendanceStatus,
   addUser,
   editUser,
   updateUserSalary,
@@ -86,7 +88,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=23';
+} from './storage.js?v=24';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -897,9 +899,15 @@ function renderAttendancePunchSection() {
   const graceMinutes = Number(g.gracePeriodMinutes ?? 15);
   const isWoToday = empObj && isScheduledWeekOffDate(empObj, todayStr);
   const isHolidayToday = isHolidayDate(todayStr, g.holidays);
+  const todayMonthPrefix = todayStr.slice(0, 7);
+  const todayMonthAtt = appState.attendance.filter(
+    (a) => String(a.empId).toLowerCase() === empLower && normalizeDateToYmd(a.date).startsWith(todayMonthPrefix)
+  );
+  const todayGraceMap = empObj ? buildMonthlyGraceMap(empObj, todayMonthAtt, graceMinutes) : null;
+  const graceUsedThisMonth = Math.min(3, todayGraceMap?.usedByMonth?.[todayMonthPrefix] || 0);
   const lateInfo =
     todayRec && (todayRec.status === 'PRESENT' || todayRec.status === 'HALF_DAY')
-      ? evaluateShiftLateInfo(empObj, todayRec, graceMinutes)
+      ? evaluateShiftLateInfo(empObj, todayRec, graceMinutes, { graceMap: todayGraceMap })
       : null;
 
   let statusBadgeHtml = `<span class="badge badge-warning">${escapeHtml(tr('notCheckedIn'))}</span>`;
@@ -931,7 +939,7 @@ function renderAttendancePunchSection() {
             <span class="mono">(${Number(g.officeLat).toFixed(4)}, ${Number(g.officeLng).toFixed(4)})</span>
             • <strong>${escapeHtml(tr('polygonLabel'))}:</strong> ${escapeHtml(tr('verticesCount', { n: (g.polygonPoints || []).length }))}
             • <strong>${escapeHtml(tr('radiusLabel'))}:</strong> ${g.allowedRadiusMeters}m
-            • <strong>Grace:</strong> ${graceMinutes}m
+            • <strong>Grace:</strong> ${graceMinutes}m (Max 3/mo • Used: ${graceUsedThisMonth}/3)
           </p>
           ${
             isWoToday
@@ -1147,6 +1155,8 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
         }
       }
     });
+    const empMonthGraceMap = buildMonthlyGraceMap(emp, Array.from(empAttMap.values()), graceMinutes);
+    const graceUsedInMonth = Math.min(3, empMonthGraceMap.usedByMonth[activeMonthStr] || 0);
 
     let countP = 0;
     let countHD = 0;
@@ -1219,8 +1229,12 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
         return { dateStr, empty: true };
       }
 
+      const graceEntry = empMonthGraceMap.byDate.get(dateStr) || null;
       const rawCategory = rec
-        ? evaluateShiftAttendanceStatus(emp, rec, approvedLeave, todayStr)
+        ? evaluateShiftAttendanceStatus(emp, rec, approvedLeave, todayStr, {
+            graceMinutes,
+            graceEntry,
+          })
         : resolveLeaveDisplayCategory(approvedLeave);
       const category =
         rawCategory === 'LEAVE_OFF' && !isHoliday && !scheduledWo
@@ -1251,7 +1265,8 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       const lateInfo = evaluateShiftLateInfo(
         emp,
         { ...(rec || {}), status: category, checkIn: inTime },
-        graceMinutes
+        graceMinutes,
+        { graceEntry }
       );
       if (lateInfo.isLate) {
         countLate += 1;
@@ -1289,9 +1304,28 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       countAL,
       countLate,
       totalLateMinutes,
+      graceUsedInMonth,
       dayCells,
     };
   });
+
+  const canManualOverride =
+    [ROLES.COORDINATOR, ROLES.MANAGER, ROLES.SENIOR_MANAGER, ROLES.OWNER, ROLES.SUPER_ADMIN].includes(
+      sessionUser?.role
+    ) &&
+    (sessionUser.role === ROLES.SUPER_ADMIN ||
+      sessionUser.role === ROLES.OWNER ||
+      hasPermission(appState, sessionUser.role, 'canApproveLeaves') ||
+      hasPermission(appState, sessionUser.role, 'canManageEmployees'));
+  const overrideTargets = appState.employees.filter((e) => ATTENDANCE_TRACKED_ROLES.includes(e.role));
+  const todayDefaultYmd = new Date().toISOString().slice(0, 10);
+  const overrideDefaultDate = todayDefaultYmd.startsWith(activeMonthStr)
+    ? todayDefaultYmd
+    : `${activeMonthStr}-01`;
+  const recentOverrides = (appState.auditLogs || [])
+    .filter((l) => l.actionType === 'MANUAL_OVERRIDE')
+    .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
+    .slice(0, 8);
 
   const weekdayShort = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
   const dayHeaders = dayNumbers.map((d) => {
@@ -1443,6 +1477,66 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
             </tbody>
           </table>
         </div>
+        ${
+          canManualOverride && overrideTargets.length
+            ? `
+          <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
+            <h3 style="margin:0 0 8px;font-size:0.95rem">Manual Attendance / Leave Status Update (Coordinator &amp; Above)</h3>
+            <p style="margin:0 0 10px;font-size:0.82rem;color:var(--text-muted)">Override kisi employee ki date ka status (<strong>P</strong> = Present, <strong>HD</strong> = Half Day, <strong>L</strong> = Leave/Absent, <strong>WO</strong> = Week Off) reason ke saath (audit log automatically save hoga).</p>
+            <form id="manual-att-form" class="form-grid" style="margin-bottom:10px">
+              <div class="form-group" style="margin-bottom:0">
+                <label for="manual-att-emp">${escapeHtml(tr('colEmployee'))}</label>
+                <select id="manual-att-emp" required>
+                  ${overrideTargets
+                    .map(
+                      (e) =>
+                        `<option value="${escapeHtml(e.id)}">${escapeHtml(e.name)} (${escapeHtml(getEmployeeDisplayCode(e, appState.employees))}) — ${escapeHtml(e.role)}</option>`
+                    )
+                    .join('')}
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label for="manual-att-date">${escapeHtml(tr('colDate'))}</label>
+                <input id="manual-att-date" type="date" value="${escapeHtml(overrideDefaultDate)}" required />
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label for="manual-att-status">New Status</label>
+                <select id="manual-att-status" required>
+                  <option value="PRESENT">Present (P)</option>
+                  <option value="HALF_DAY">Half Day (HD — 0.5d Cut)</option>
+                  <option value="LEAVE_OFF">Leave / Absent (L — 1d Cut)</option>
+                  <option value="WEEK_OFF">Week Off (WO — Paid)</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:0">
+                <label for="manual-att-reason">Reason (Audit Note)</label>
+                <input id="manual-att-reason" type="text" placeholder="e.g. Approved half day / correction" required />
+              </div>
+              <div class="punch-actions">
+                <button id="manual-att-submit" type="submit" class="btn btn-primary">Update Status</button>
+              </div>
+            </form>
+            ${
+              recentOverrides.length
+                ? `<div style="font-size:0.78rem;color:var(--text-muted)">
+                    <strong>Recent Manual Overrides:</strong>
+                    ${recentOverrides
+                      .map((ov) => {
+                        const tEmp = appState.employees.find(
+                          (e) => String(e.id).toLowerCase() === String(ov.empId || '').toLowerCase()
+                        );
+                        const lbl = tEmp ? `${tEmp.name} (${getEmployeeDisplayCode(tEmp, appState.employees)})` : ov.empId;
+                        const detail = Array.isArray(ov.reasons) ? ov.reasons.join('; ') : String(ov.reasons || '');
+                        return `<div style="margin-top:3px">• <span class="mono">${escapeHtml(ov.date)}</span> — <strong>${escapeHtml(lbl)}</strong>: ${escapeHtml(detail)}</div>`;
+                      })
+                      .join('')}
+                  </div>`
+                : ''
+            }
+          </div>
+        `
+            : ''
+        }
       </div>
     </section>
   `;
@@ -2543,7 +2637,7 @@ function renderLeaveApprovalSection(allowApprove) {
                           <button type="button" class="btn btn-danger btn-sm" data-reject-leave="${escapeHtml(lv.id)}">${escapeHtml(tr('rejectBtn'))}</button>
                         </div>
                       `
-                          : `<span class="badge badge-locked">${escapeHtml(isSelfLeave ? tr('selfApprovalBlocked') : tr('upperRoleRequired', { role: emp?.role || '' }))}</span>`
+                          : `<span class="badge badge-locked">${escapeHtml(isSelfLeave ? tr('selfApprovalBlocked') : (reviewCheck.reason || tr('selfApprovalBlocked')))}</span>`
                         : `<span style="color:var(--text-muted)">By ${escapeHtml(formatReviewedByDisplay(lv.reviewedBy, appState.superAdminAuth))}</span>`
                     }
                     <div style="margin-top:6px">${renderShareActionsHtml(leaveSummary, emp?.email || '')}</div>
@@ -2616,7 +2710,7 @@ function renderLeaveApprovalSection(allowApprove) {
                                 <button type="button" class="btn btn-danger btn-sm" data-reject-att-req="${escapeHtml(rq.id)}">${escapeHtml(tr('rejectBtn'))}</button>
                               </div>
                             `
-                                : `<span class="badge badge-locked">${escapeHtml(isSelfReq ? tr('selfApprovalBlocked') : tr('upperRoleRequired', { role: emp?.role || '' }))}</span>`
+                                : `<span class="badge badge-locked">${escapeHtml(isSelfReq ? tr('selfApprovalBlocked') : (reviewCheck.reason || tr('selfApprovalBlocked')))}</span>`
                               : `<span style="color:var(--text-muted)">By ${escapeHtml(formatReviewedByDisplay(rq.reviewedBy, appState.superAdminAuth))}</span>`
                           }
                           <div style="margin-top:6px">${renderShareActionsHtml(reqSummary, emp?.email || '')}</div>
@@ -2730,6 +2824,10 @@ function renderUserManagementSection(allowManage) {
           </select>
         </div>
         <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-doj">Date of Joining (DOJ)</label>
+          <input id="new-emp-doj" type="date" value="${escapeHtml(editingTarget?.joinDate || new Date().toISOString().slice(0, 10))}" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-dob">DOB (Birthday Leave)</label>
           <input id="new-emp-dob" type="date" value="${escapeHtml(editingTarget?.dob || '')}" />
         </div>
@@ -2816,7 +2914,7 @@ function renderUserManagementSection(allowManage) {
                   <td><strong>${escapeHtml(emp.name)}</strong></td>
                   <td><span class="badge badge-role">${escapeHtml(formatUiRoleLabel(emp.role, 'Owner') || emp.role)}</span></td>
                   <td>${escapeHtml(emp.department)}</td>
-                  <td class="mono">${escapeHtml(emp.shiftStart || '09:30')}–${escapeHtml(emp.shiftEnd || '18:30')}${emp.dob || emp.anniversaryDate ? `<br><small style="color:var(--text-muted)">${emp.dob ? `DOB: ${escapeHtml(emp.dob.slice(5, 10))}` : ''}${emp.dob && emp.anniversaryDate ? ' • ' : ''}${emp.anniversaryDate ? `Anniv: ${escapeHtml(emp.anniversaryDate.slice(5, 10))}` : ''}</small>` : ''}</td>
+                  <td class="mono">${escapeHtml(emp.shiftStart || '09:30')}–${escapeHtml(emp.shiftEnd || '18:30')}${emp.joinDate || emp.dob || emp.anniversaryDate ? `<br><small style="color:var(--text-muted)">${emp.joinDate ? `DOJ: ${escapeHtml(emp.joinDate)}` : ''}${emp.joinDate && (emp.dob || emp.anniversaryDate) ? ' • ' : ''}${emp.dob ? `DOB: ${escapeHtml(emp.dob.slice(5, 10))}` : ''}${emp.dob && emp.anniversaryDate ? ' • ' : ''}${emp.anniversaryDate ? `Anniv: ${escapeHtml(emp.anniversaryDate.slice(5, 10))}` : ''}</small>` : ''}</td>
                   <td>${bal ? `${bal.remainingEL} / ${bal.accruedEL}` : '—'}</td>
                   <td>${bal ? `${bal.remainingSL} / ${bal.slQuota}` : '—'}</td>
                   <td>${bal ? `${bal.remainingCompOff ?? 0}` : '—'}</td>
@@ -3301,6 +3399,29 @@ function bindSharedManagementEvents() {
     });
   });
 
+  document.getElementById('manual-att-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const empId = document.getElementById('manual-att-emp')?.value || '';
+    const date = document.getElementById('manual-att-date')?.value || '';
+    const status = document.getElementById('manual-att-status')?.value || '';
+    const reason = document.getElementById('manual-att-reason')?.value.trim() || '';
+    const res = overrideAttendanceStatus(appState, sessionUser, { empId, date, status, reason });
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    syncLiveAction('overrideAttendanceStatus', {
+      actorId: sessionUser.id,
+      empId,
+      date,
+      status,
+      reason,
+    });
+    showToast(`Status updated to ${res.record?.status || status} for ${date}.`, 'success');
+    renderRoot();
+  });
+
   document.getElementById('btn-sync-users')?.addEventListener('click', () => {
     refreshFromLiveBackend(false);
   });
@@ -3316,6 +3437,7 @@ function bindSharedManagementEvents() {
       shiftStart: document.getElementById('new-emp-shift-start').value,
       shiftEnd: document.getElementById('new-emp-shift-end').value,
       weekOffDay: document.getElementById('new-emp-weekoff')?.value || 'None',
+      joinDate: document.getElementById('new-emp-doj')?.value || '',
       dob: document.getElementById('new-emp-dob')?.value || '',
       anniversaryDate: document.getElementById('new-emp-anniversary')?.value || '',
       monthlySalary: document.getElementById('new-emp-salary').value,
@@ -4110,7 +4232,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=23', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=24', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

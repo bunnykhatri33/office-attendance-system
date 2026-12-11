@@ -74,6 +74,7 @@ export const DEFAULT_SHIFT = {
   shiftStart: '09:30',
   shiftEnd: '18:30',
   gracePeriodMinutes: 15,
+  MAX_MONTHLY_GRACE_CHANCES: 3,
 };
 
 export const DEFAULT_GEOFENCE_CONFIG = {
@@ -631,8 +632,8 @@ export function buildDemoSeedState(referenceDate = new Date()) {
       id: `ATT-101-P-${idx + 1}`,
       empId: 'emp101',
       date: `${ym}-${pad2(idx + 1)}`,
-      checkIn: '09:45',
-      checkOut: '17:45',
+      checkIn: idx < 2 ? '09:40' : '09:30',
+      checkOut: '18:30',
       status: 'PRESENT',
       offUnits: 0,
       lat: DEFAULT_GEOFENCE_CONFIG.officeLat + 0.0001,

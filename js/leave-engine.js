@@ -1,4 +1,4 @@
-import { LEAVE_POLICY, DEFAULT_SHIFT, DEFAULT_NATIONAL_HOLIDAY_SPECS } from './config.js?v=23';
+import { LEAVE_POLICY, DEFAULT_SHIFT, DEFAULT_NATIONAL_HOLIDAY_SPECS } from './config.js?v=24';
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -252,21 +252,148 @@ export function isScheduledWeekOffDate(emp, dateStr) {
   return WEEKDAY_NAMES[d.getDay()] === weekOffDay;
 }
 
-export function evaluateShiftLateInfo(emp, rec, graceMinutes = DEFAULT_SHIFT.gracePeriodMinutes) {
+export function buildMonthlyGraceMap(
+  emp,
+  attendance = [],
+  graceMinutes = DEFAULT_SHIFT.gracePeriodMinutes
+) {
+  const byDate = new Map();
+  const usedByMonth = {};
+  if (!emp) return { byDate, usedByMonth };
+
+  const empLower = String(emp.id || '').trim().toLowerCase();
+  const shiftStart = String(emp.shiftStart || DEFAULT_SHIFT.shiftStart).trim() || DEFAULT_SHIFT.shiftStart;
+  const shiftStartMin = parseTimeToMinutes(shiftStart);
+  const grace = Math.max(0, Number(graceMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15));
+  const maxChances = Math.max(0, Number(DEFAULT_SHIFT.MAX_MONTHLY_GRACE_CHANCES ?? 3));
+
+  const records = (attendance || [])
+    .filter((r) => String(r?.empId || '').trim().toLowerCase() === empLower)
+    .map((r) => ({ rec: r, ymd: normalizeDateToYmd(r.date) }))
+    .filter((item) => /^\d{4}-\d{2}-\d{2}$/.test(item.ymd))
+    .sort((a, b) => a.ymd.localeCompare(b.ymd));
+
+  for (const { rec, ymd } of records) {
+    if (
+      rec.manualOverrideStatus ||
+      rec.approvedTimingAdjustment ||
+      rec.status === 'LEAVE_OFF' ||
+      rec.status === 'WEEK_OFF'
+    ) {
+      continue;
+    }
+    const inMin = parseTimeToMinutes(rec.checkIn);
+    if (inMin === null || shiftStartMin === null) continue;
+    const rawLate = Math.max(0, inMin - shiftStartMin);
+    if (rawLate <= 0) continue;
+
+    const ym = ymd.slice(0, 7);
+    const usedBefore = usedByMonth[ym] || 0;
+    if (rawLate > grace) {
+      // >15m late (16+ min): directly Half Day (HD), not counted in monthly 3 grace chances
+      byDate.set(ymd, {
+        withinGrace: false,
+        graced: false,
+        graceExhausted: false,
+        exceedGrace: true,
+        graceNumber: 0,
+        usedBefore,
+        triggersHalfDay: true,
+        rawLateMinutes: rawLate,
+      });
+    } else if (usedBefore < maxChances) {
+      const nextCount = usedBefore + 1;
+      usedByMonth[ym] = nextCount;
+      byDate.set(ymd, {
+        withinGrace: true,
+        graced: true,
+        graceExhausted: false,
+        exceedGrace: false,
+        graceNumber: nextCount,
+        usedBefore,
+        triggersHalfDay: false,
+        rawLateMinutes: rawLate,
+      });
+    } else {
+      byDate.set(ymd, {
+        withinGrace: true,
+        graced: false,
+        graceExhausted: true,
+        exceedGrace: false,
+        graceNumber: usedBefore + 1,
+        usedBefore,
+        triggersHalfDay: true,
+        rawLateMinutes: rawLate,
+      });
+    }
+  }
+
+  return { byDate, usedByMonth };
+}
+
+export function evaluateShiftLateInfo(
+  emp,
+  rec,
+  graceMinutes = DEFAULT_SHIFT.gracePeriodMinutes,
+  options = {}
+) {
   const shiftStart = String(emp?.shiftStart || DEFAULT_SHIFT.shiftStart).trim() || DEFAULT_SHIFT.shiftStart;
   const grace = Math.max(0, Number(graceMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15));
+  const maxChances = Math.max(0, Number(DEFAULT_SHIFT.MAX_MONTHLY_GRACE_CHANCES ?? 3));
   const shiftStartMin = parseTimeToMinutes(shiftStart);
   const inMin = parseTimeToMinutes(rec?.checkIn);
   const rawLateMinutes =
     inMin !== null && shiftStartMin !== null ? Math.max(0, inMin - shiftStartMin) : 0;
   const isWorkStatus = rec?.status === 'PRESENT' || rec?.status === 'HALF_DAY';
-  const isLate = Boolean(isWorkStatus && !rec?.approvedTimingAdjustment && rawLateMinutes > grace);
+  const exempt = Boolean(rec?.approvedTimingAdjustment || rec?.manualOverrideStatus);
+
+  const dateYmd = normalizeDateToYmd(rec?.date);
+  const graceEntry =
+    options?.graceEntry ||
+    (options?.graceMap?.byDate && dateYmd ? options.graceMap.byDate.get(dateYmd) : null);
+
+  let graced = false;
+  let graceExhausted = false;
+  let exceedGrace = false;
+  let graceNumber = 0;
+  let triggersHalfDay = false;
+
+  if (isWorkStatus && !exempt && rawLateMinutes > 0) {
+    if (graceEntry) {
+      graced = Boolean(graceEntry.graced);
+      graceExhausted = Boolean(graceEntry.graceExhausted);
+      exceedGrace = Boolean(graceEntry.exceedGrace);
+      graceNumber = Number(graceEntry.graceNumber || 0);
+      triggersHalfDay = Boolean(graceEntry.triggersHalfDay);
+    } else if (rawLateMinutes > grace) {
+      exceedGrace = true;
+      triggersHalfDay = true;
+    } else {
+      const usedBefore = Math.max(0, Number(options?.graceUsedBefore || 0));
+      if (usedBefore < maxChances) {
+        graced = true;
+        graceNumber = usedBefore + 1;
+      } else {
+        graceExhausted = true;
+        graceNumber = usedBefore + 1;
+        triggersHalfDay = true;
+      }
+    }
+  }
+
+  const isLate = Boolean(isWorkStatus && !exempt && (exceedGrace || graceExhausted));
   return {
     isLate,
     lateMinutes: isLate ? rawLateMinutes : 0,
     rawLateMinutes,
     graceMinutes: grace,
     shiftStart,
+    graced,
+    graceUsed: graced,
+    graceNumber,
+    graceExhausted,
+    exceedGrace,
+    triggersHalfDay,
   };
 }
 
@@ -334,7 +461,13 @@ export function resolveLeaveDisplayCategory(lv) {
   return 'SL';
 }
 
-export function evaluateShiftAttendanceStatus(emp, rec, approvedLeave = null, todayStr = '') {
+export function evaluateShiftAttendanceStatus(
+  emp,
+  rec,
+  approvedLeave = null,
+  todayStr = '',
+  options = {}
+) {
   const resolveLeaveCode = (lv) => resolveLeaveDisplayCategory(lv);
   if (!rec) {
     if (approvedLeave) return resolveLeaveCode(approvedLeave);
@@ -357,15 +490,18 @@ export function evaluateShiftAttendanceStatus(emp, rec, approvedLeave = null, to
   if (rec.status === 'HALF_DAY') {
     return 'HALF_DAY';
   }
-  const shiftStartMin = parseTimeToMinutes(emp?.shiftStart || DEFAULT_SHIFT.shiftStart);
   const shiftEndMin = parseTimeToMinutes(emp?.shiftEnd || DEFAULT_SHIFT.shiftEnd);
   const shiftHours = calculateShiftHours(emp?.shiftStart, emp?.shiftEnd);
   const inMin = parseTimeToMinutes(rec.checkIn);
   const outMin = parseTimeToMinutes(rec.checkOut);
+  const graceMinutes = Math.max(
+    0,
+    Number(options?.graceMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15)
+  );
 
-  if (!rec.approvedTimingAdjustment && inMin !== null && shiftStartMin !== null) {
-    const lateMins = inMin - shiftStartMin;
-    if (lateMins > 120) {
+  if (!rec.approvedTimingAdjustment && inMin !== null) {
+    const lateInfo = evaluateShiftLateInfo(emp, rec, graceMinutes, options);
+    if (lateInfo.triggersHalfDay) {
       return 'HALF_DAY';
     }
   }
@@ -510,6 +646,11 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
       typeof rec.date === 'string' &&
       normalizeDateToYmd(rec.date).startsWith(ym)
   );
+  const graceMap = buildMonthlyGraceMap(employee, empAttendance, gracePeriodMinutes);
+  const graceUsedInMonth = Math.min(
+    Number(DEFAULT_SHIFT.MAX_MONTHLY_GRACE_CHANCES ?? 3),
+    graceMap.usedByMonth[ym] || 0
+  );
 
   let presentDays = 0;
   let fullPresentDays = 0;
@@ -527,22 +668,38 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
   for (const rec of empAttendance) {
     const recYmd = normalizeDateToYmd(rec.date);
     attByDate.set(recYmd, rec);
-    if (rec.status === 'PRESENT') {
+    const graceEntry = graceMap.byDate.get(recYmd);
+    let effectiveStatus = rec.status;
+    if (
+      rec.status === 'PRESENT' &&
+      !rec.manualOverrideStatus &&
+      !rec.approvedTimingAdjustment &&
+      graceEntry?.triggersHalfDay
+    ) {
+      effectiveStatus = 'HALF_DAY';
+    }
+
+    if (effectiveStatus === 'PRESENT') {
       fullPresentDays += 1;
       presentDays += 1;
       presentExpectedHours += dailyShiftHours;
       actualWorkedHours += calculateWorkedHours(rec.checkIn, rec.checkOut);
-    } else if (rec.status === 'HALF_DAY') {
+    } else if (effectiveStatus === 'HALF_DAY') {
       halfDays += 1;
       presentDays += 0.5;
       presentExpectedHours += 0.5 * dailyShiftHours;
       actualWorkedHours += calculateWorkedHours(rec.checkIn, rec.checkOut);
-    } else if (rec.status === 'WEEK_OFF') {
+    } else if (effectiveStatus === 'WEEK_OFF') {
       explicitWeekOffDays += 1;
     }
 
-    if (rec.status === 'PRESENT' || rec.status === 'HALF_DAY') {
-      const lateInfo = evaluateShiftLateInfo(employee, rec, gracePeriodMinutes);
+    if (effectiveStatus === 'PRESENT' || effectiveStatus === 'HALF_DAY') {
+      const lateInfo = evaluateShiftLateInfo(
+        employee,
+        { ...rec, status: effectiveStatus },
+        gracePeriodMinutes,
+        { graceEntry }
+      );
       if (lateInfo.isLate) {
         lateDays += 1;
         totalLateMinutes += lateInfo.lateMinutes;
@@ -556,13 +713,17 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
         compOffEarnedInMonth +=
           Number(rec.compOffEarned || 0) > 0
             ? Number(rec.compOffEarned)
-            : rec.status === 'HALF_DAY'
+            : effectiveStatus === 'HALF_DAY'
             ? 0.5
             : 1;
       }
     }
 
-    const units = Number(rec.offUnits || 0);
+    const baseUnits = Number(rec.offUnits || 0);
+    const units =
+      effectiveStatus === 'HALF_DAY' && rec.status === 'PRESENT'
+        ? Math.max(baseUnits, 0.5)
+        : baseUnits;
     if (units > 0) {
       recordedOffs += units;
       offByDate.set(recYmd, (offByDate.get(recYmd) || 0) + units);
@@ -707,6 +868,7 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     weekOffDay: employee.weekOffDay || 'None',
     joinDate: employee.joinDate || '-',
     gracePeriodMinutes,
+    graceUsedInMonth,
     dailyShiftHours,
     year,
     month,

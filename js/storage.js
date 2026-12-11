@@ -12,9 +12,10 @@ import {
   buildEmptyLiveState,
   buildDemoSeedState,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=23';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=23';
+} from './config.js?v=24';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=24';
 import {
+  buildMonthlyGraceMap,
   calculateLeaveBalances,
   ensureEmployeeCodes,
   evaluateGeofenceAndAntiSpoof,
@@ -26,7 +27,7 @@ import {
   normalizeDateToYmd,
   parseHolidayDates,
   validateFixedOccasionLeave,
-} from './leave-engine.js?v=23';
+} from './leave-engine.js?v=24';
 
 const memoryStorage = new Map();
 
@@ -418,8 +419,27 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
     existingRec.checkOut = timeStr;
     const empObj = (next.employees || []).find((e) => String(e.id).toLowerCase() === empIdLower);
     const graceMinutes = Number(next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15);
-    const evalStatus = evaluateShiftAttendanceStatus(empObj, { ...existingRec, status: 'PRESENT' }, null, dateStr);
-    const lateInfo = evaluateShiftLateInfo(empObj, { ...existingRec, status: evalStatus }, graceMinutes);
+    const monthPrefix = dateStr.slice(0, 7);
+    const priorForGrace = (next.attendance || []).filter(
+      (a) =>
+        String(a.empId).toLowerCase() === empIdLower &&
+        normalizeDateToYmd(a.date).startsWith(monthPrefix) &&
+        normalizeDateToYmd(a.date) !== dateStr
+    );
+    const graceUsedBefore = buildMonthlyGraceMap(empObj, priorForGrace, graceMinutes).usedByMonth[monthPrefix] || 0;
+    const evalStatus = evaluateShiftAttendanceStatus(
+      empObj,
+      { ...existingRec, status: 'PRESENT' },
+      null,
+      dateStr,
+      { graceMinutes, graceUsedBefore }
+    );
+    const lateInfo = evaluateShiftLateInfo(
+      empObj,
+      { ...existingRec, status: evalStatus },
+      graceMinutes,
+      { graceUsedBefore }
+    );
     const workedOnWeekOff =
       isScheduledWeekOffDate(empObj, dateStr) || isHolidayDate(dateStr, next.geofence?.holidays);
     const compOffEarned = workedOnWeekOff ? (evalStatus === 'HALF_DAY' ? 0.5 : 1) : 0;
@@ -449,6 +469,14 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
 
   const empObj = (next.employees || []).find((e) => String(e.id).toLowerCase() === empIdLower);
   const graceMinutes = Number(next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15);
+  const monthPrefix = dateStr.slice(0, 7);
+  const priorForGrace = (next.attendance || []).filter(
+    (a) =>
+      String(a.empId).toLowerCase() === empIdLower &&
+      normalizeDateToYmd(a.date).startsWith(monthPrefix) &&
+      normalizeDateToYmd(a.date) !== dateStr
+  );
+  const graceUsedBefore = buildMonthlyGraceMap(empObj, priorForGrace, graceMinutes).usedByMonth[monthPrefix] || 0;
   const draftEntry = {
     id: existingRec ? existingRec.id : `ATT-${empIdLower}-${nowMs}`,
     empId: empIdLower,
@@ -467,8 +495,13 @@ export function punchAttendance(state, sessionUser, sample, actionType = 'CHECK_
     antiSpoofNotes: `Approved inside marked clinic boundary (${check.distanceMeters}m, acc ${Math.round(sample.accuracy)}m)`,
     timestamp: nowMs,
   };
-  const inEvalStatus = evaluateShiftAttendanceStatus(empObj, draftEntry, null, dateStr);
-  const lateInfo = evaluateShiftLateInfo(empObj, { ...draftEntry, status: inEvalStatus }, graceMinutes);
+  const inEvalStatus = evaluateShiftAttendanceStatus(empObj, draftEntry, null, dateStr, {
+    graceMinutes,
+    graceUsedBefore,
+  });
+  const lateInfo = evaluateShiftLateInfo(empObj, { ...draftEntry, status: inEvalStatus }, graceMinutes, {
+    graceUsedBefore,
+  });
   const workedOnWeekOff =
     isScheduledWeekOffDate(empObj, dateStr) || isHolidayDate(dateStr, next.geofence?.holidays);
   const compOffEarned = workedOnWeekOff ? (inEvalStatus === 'HALF_DAY' ? 0.5 : 1) : 0;
@@ -784,11 +817,10 @@ export function canActorReviewLeave(approverUser, requesterUser, leaveRecord = n
   }
 
   const approverRank = ROLE_RANK[approverUser.role] || 0;
-  const requesterRank = ROLE_RANK[requesterUser.role] || 0;
-  if (approverRank <= requesterRank) {
+  if (approverRank < ROLE_RANK[ROLES.COORDINATOR]) {
     return {
       allowed: false,
-      reason: `${requesterUser.role} leave can only be approved by an upper role.`,
+      reason: 'Only Coordinator and above roles can approve or reject requests.',
     };
   }
 
@@ -921,7 +953,8 @@ export function addUser(state, sessionUser, userInput) {
   const shiftStart = String(userInput.shiftStart || DEFAULT_SHIFT.shiftStart).trim() || DEFAULT_SHIFT.shiftStart;
   const shiftEnd = String(userInput.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim() || DEFAULT_SHIFT.shiftEnd;
   const weekOffDay = String(userInput.weekOffDay || 'None').trim() || 'None';
-  const joinDate = String(userInput.joinDate || new Date().toISOString().slice(0, 10));
+  const joinDate =
+    normalizeDateToYmd(userInput.joinDate || '') || new Date().toISOString().slice(0, 10);
   const dob = normalizeDateToYmd(userInput.dob || '');
   const anniversaryDate = normalizeDateToYmd(userInput.anniversaryDate || '');
 
@@ -1023,6 +1056,9 @@ export function editUser(state, sessionUser, originalId, updates) {
   existing.department = String(updates.department || existing.department).trim();
   if (updates.weekOffDay !== undefined) {
     existing.weekOffDay = String(updates.weekOffDay || 'None').trim() || 'None';
+  }
+  if (updates.joinDate !== undefined && String(updates.joinDate).trim()) {
+    existing.joinDate = normalizeDateToYmd(updates.joinDate);
   }
   if (updates.dob !== undefined) {
     existing.dob = normalizeDateToYmd(updates.dob || '');
@@ -1348,6 +1384,9 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
         shiftStart: String(rawEmp.shiftStart || prev?.shiftStart || DEFAULT_SHIFT.shiftStart).trim(),
         shiftEnd: String(rawEmp.shiftEnd || prev?.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim(),
         weekOffDay: String(rawEmp.weekOffDay || prev?.weekOffDay || 'None').trim() || 'None',
+        joinDate: normalizeDateToYmd(
+          rawEmp.joinDate !== undefined ? rawEmp.joinDate : prev?.joinDate || ''
+        ),
         dob: normalizeDateToYmd(rawEmp.dob !== undefined ? rawEmp.dob : prev?.dob || ''),
         anniversaryDate: normalizeDateToYmd(
           rawEmp.anniversaryDate !== undefined ? rawEmp.anniversaryDate : prev?.anniversaryDate || ''
@@ -1518,7 +1557,19 @@ export function reviewAttendanceRequest(state, actor, reqId, decision) {
       merged.antiSpoofNotes = `Approved timing adjustment (${req.reason})`;
     } else {
       merged.status = 'PRESENT';
-      const evalStatus = evaluateShiftAttendanceStatus(requester, merged, null, '');
+      const graceMinutes = Number(next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15);
+      const monthPrefix = req.date.slice(0, 7);
+      const priorForGrace = (next.attendance || []).filter(
+        (a) =>
+          String(a.empId).toLowerCase() === empLower &&
+          normalizeDateToYmd(a.date).startsWith(monthPrefix) &&
+          normalizeDateToYmd(a.date) !== req.date
+      );
+      const graceUsedBefore = buildMonthlyGraceMap(requester, priorForGrace, graceMinutes).usedByMonth[monthPrefix] || 0;
+      const evalStatus = evaluateShiftAttendanceStatus(requester, merged, null, '', {
+        graceMinutes,
+        graceUsedBefore,
+      });
       merged.status = evalStatus;
       merged.antiSpoofNotes = `Approved ${req.reqType} (${req.reason})`;
     }
@@ -1526,7 +1577,15 @@ export function reviewAttendanceRequest(state, actor, reqId, decision) {
       merged.offUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'LEAVE_OFF' ? 1 : 0;
       merged.durationUnits = merged.status === 'HALF_DAY' ? 0.5 : merged.status === 'PRESENT' ? 1 : 0;
       const graceMinutes = Number(next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15);
-      const lateInfo = evaluateShiftLateInfo(requester, merged, graceMinutes);
+      const monthPrefix = req.date.slice(0, 7);
+      const priorForGrace = (next.attendance || []).filter(
+        (a) =>
+          String(a.empId).toLowerCase() === empLower &&
+          normalizeDateToYmd(a.date).startsWith(monthPrefix) &&
+          normalizeDateToYmd(a.date) !== req.date
+      );
+      const graceUsedBefore = buildMonthlyGraceMap(requester, priorForGrace, graceMinutes).usedByMonth[monthPrefix] || 0;
+      const lateInfo = evaluateShiftLateInfo(requester, merged, graceMinutes, { graceUsedBefore });
       merged.isLate = lateInfo.isLate;
       merged.lateMinutes = lateInfo.lateMinutes;
       const workedOnWeekOff =
@@ -1542,6 +1601,136 @@ export function reviewAttendanceRequest(state, actor, reqId, decision) {
 
   saveState(next);
   return { ok: true, state: next, request: req };
+}
+
+export function overrideAttendanceStatus(state, actor, overrideInput) {
+  if (!actor) return { ok: false, error: 'Not authenticated.' };
+  const actorRank = ROLE_RANK[actor.role] || 0;
+  const canOverride =
+    actorRank >= ROLE_RANK[ROLES.COORDINATOR] &&
+    (actor.role === ROLES.SUPER_ADMIN ||
+      actor.role === ROLES.OWNER ||
+      hasPermission(state, actor.role, 'canApproveLeaves') ||
+      hasPermission(state, actor.role, 'canManageEmployees'));
+  if (!canOverride) {
+    return { ok: false, error: 'Manual status update is restricted to Coordinator and above roles.' };
+  }
+
+  const empIdRaw = String(overrideInput?.empId || '').trim();
+  const empLower = empIdRaw.toLowerCase();
+  const dateYmd = normalizeDateToYmd(overrideInput?.date || '');
+  const statusMap = {
+    P: 'PRESENT',
+    PRESENT: 'PRESENT',
+    HD: 'HALF_DAY',
+    HALF_DAY: 'HALF_DAY',
+    L: 'LEAVE_OFF',
+    LEAVE_OFF: 'LEAVE_OFF',
+    WO: 'WEEK_OFF',
+    WEEK_OFF: 'WEEK_OFF',
+  };
+  const nextStatus = statusMap[String(overrideInput?.status || '').trim().toUpperCase()];
+  const reason = String(overrideInput?.reason || '').trim();
+
+  if (!empLower) return { ok: false, error: 'Please select an employee.' };
+  if (!dateYmd || !/^\d{4}-\d{2}-\d{2}$/.test(dateYmd)) {
+    return { ok: false, error: 'Please select a valid date (YYYY-MM-DD).' };
+  }
+  if (!nextStatus) {
+    return { ok: false, error: 'Invalid status selected. Choose P, HD, L, or WO.' };
+  }
+  if (!reason) {
+    return { ok: false, error: 'Please enter a reason for manual status update.' };
+  }
+
+  const next = clone(state);
+  const targetEmp = (next.employees || []).find((e) => String(e.id).toLowerCase() === empLower);
+  if (!targetEmp) return { ok: false, error: 'Employee not found.' };
+
+  if (!Array.isArray(next.attendance)) next.attendance = [];
+  if (!Array.isArray(next.auditLogs)) next.auditLogs = [];
+
+  const attIdx = next.attendance.findIndex(
+    (a) => String(a.empId).toLowerCase() === empLower && normalizeDateToYmd(a.date) === dateYmd
+  );
+  const existing = attIdx >= 0 ? next.attendance[attIdx] : null;
+  const prevStatus = existing ? existing.manualOverrideStatus || existing.status || 'NONE' : 'NONE';
+  const nowMs = Date.now();
+  const actorLabel =
+    actor.role === ROLES.SUPER_ADMIN ? 'Manager' : actor.displayId || actor.name || actor.id;
+  const shortCodeMap = {
+    PRESENT: 'P',
+    HALF_DAY: 'HD',
+    LEAVE_OFF: 'L',
+    WEEK_OFF: 'WO',
+  };
+  const offUnits = nextStatus === 'HALF_DAY' ? 0.5 : nextStatus === 'LEAVE_OFF' ? 1 : 0;
+  const durationUnits = nextStatus === 'HALF_DAY' ? 0.5 : nextStatus === 'PRESENT' ? 1 : 0;
+  const workedOnWeekOff =
+    (nextStatus === 'PRESENT' || nextStatus === 'HALF_DAY') &&
+    (isScheduledWeekOffDate(targetEmp, dateYmd) || isHolidayDate(dateYmd, next.geofence?.holidays));
+
+  const updatedRec = {
+    ...(existing || {
+      id: `ATT-${empLower}-${nowMs}`,
+      empId: empLower,
+      date: dateYmd,
+      checkIn: null,
+      checkOut: null,
+      lat: null,
+      lng: null,
+      accuracy: null,
+      distanceMeters: 0,
+      insidePolygon: true,
+    }),
+    empId: empLower,
+    date: dateYmd,
+    status: nextStatus,
+    manualOverrideStatus: nextStatus,
+    offUnits,
+    durationUnits,
+    isLate: false,
+    lateMinutes: 0,
+    workedOnWeekOff,
+    compOffEarned: workedOnWeekOff ? (nextStatus === 'HALF_DAY' ? 0.5 : 1) : 0,
+    overrideReason: reason,
+    overriddenBy: actorLabel,
+    overriddenAt: nowMs,
+    antiSpoofStatus: 'VERIFIED',
+    antiSpoofNotes: `Manual override (${shortCodeMap[nextStatus]}) by ${actorLabel}: ${reason}`,
+    timestamp: nowMs,
+  };
+
+  if (nextStatus === 'LEAVE_OFF' || nextStatus === 'WEEK_OFF') {
+    updatedRec.checkIn = null;
+    updatedRec.checkOut = null;
+  }
+
+  if (attIdx >= 0) next.attendance[attIdx] = updatedRec;
+  else next.attendance.unshift(updatedRec);
+
+  const auditEntry = {
+    id: `AUD-OVR-${nowMs}-${Math.random().toString(36).slice(2, 6)}`,
+    empId: empLower,
+    date: dateYmd,
+    actionType: 'MANUAL_OVERRIDE',
+    lat: null,
+    lng: null,
+    accuracy: null,
+    distanceMeters: null,
+    insidePolygon: null,
+    antiSpoofStatus: 'MANUAL_OVERRIDE',
+    reasons: [`Status changed ${prevStatus} -> ${nextStatus} (${shortCodeMap[nextStatus]}) by ${actorLabel}: ${reason}`],
+    actorId: actorLabel,
+    previousStatus: prevStatus,
+    newStatus: nextStatus,
+    reason,
+    timestamp: nowMs,
+  };
+  next.auditLogs.unshift(auditEntry);
+
+  saveState(next);
+  return { ok: true, state: next, record: updatedRec, auditEntry };
 }
 
 // Keep backward-compatible aliases for any callers

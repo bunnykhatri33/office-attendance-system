@@ -151,6 +151,8 @@ function doPost(e) {
         return jsonResponse_(handleSubmitAttendanceRequest_(body));
       case 'reviewAttendanceRequest':
         return jsonResponse_(handleReviewAttendanceRequest_(body));
+      case 'overrideAttendanceStatus':
+        return jsonResponse_(handleOverrideAttendanceStatus_(body));
       case 'markWeekOff':
         return jsonResponse_(handleMarkWeekOff_(body));
       case 'addUser':
@@ -291,11 +293,16 @@ function ensureInitialized_() {
     ensureUsersEmpCodes_(uSheet);
   }
 
-  if (!ss.getSheetByName('Attendance')) {
-    ss.insertSheet('Attendance').appendRow([
+  var attShInit = ss.getSheetByName('Attendance');
+  if (!attShInit) {
+    attShInit = ss.insertSheet('Attendance');
+    attShInit.appendRow([
       'id', 'empId', 'date', 'checkIn', 'checkOut', 'status', 'offUnits',
-      'lat', 'lng', 'accuracy', 'distanceMeters', 'insidePolygon', 'antiSpoofStatus', 'antiSpoofNotes', 'timestamp'
+      'lat', 'lng', 'accuracy', 'distanceMeters', 'insidePolygon', 'antiSpoofStatus', 'antiSpoofNotes', 'timestamp',
+      'manualOverrideStatus', 'overrideReason', 'overriddenBy', 'overriddenAt'
     ]);
+  } else {
+    ensureAttendanceOverrideColumns_(attShInit);
   }
 
   if (!ss.getSheetByName('AuditLogs')) {
@@ -371,6 +378,81 @@ function getDefaultHolidayLabelsMap_(year) {
     map[y + '-' + h.mmdd] = h.name;
   });
   return map;
+}
+
+function ensureAttendanceOverrideColumns_(attSheet) {
+  if (!attSheet || attSheet.getLastColumn() < 1) return;
+  var headers = attSheet.getRange(1, 1, 1, attSheet.getLastColumn()).getValues()[0].map(function(h) {
+    return String(h || '').trim();
+  });
+  ['manualOverrideStatus', 'overrideReason', 'overriddenBy', 'overriddenAt'].forEach(function(colName) {
+    if (headers.indexOf(colName) === -1) {
+      attSheet.getRange(1, attSheet.getLastColumn() + 1).setValue(colName);
+      headers.push(colName);
+    }
+  });
+}
+
+function buildMonthlyGraceMap_(emp, attRows, graceMinutes) {
+  var byDate = {};
+  var usedByMonth = {};
+  if (!emp) return { byDate: byDate, usedByMonth: usedByMonth };
+  var empLower = String(emp.id || '').trim().toLowerCase();
+  var sMin = parseTimeMinutes_(emp.shiftStart || '09:30');
+  var grace = Math.max(0, Number(graceMinutes !== undefined ? graceMinutes : 15));
+  var items = (attRows || []).filter(function(a) {
+    return String(a.empId || '').trim().toLowerCase() === empLower;
+  }).map(function(a) {
+    return { rec: a, ymd: normalizeYmd_(a.date) };
+  }).filter(function(x) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(x.ymd);
+  });
+  items.sort(function(a, b) {
+    return a.ymd < b.ymd ? -1 : (a.ymd > b.ymd ? 1 : 0);
+  });
+  items.forEach(function(item) {
+    var rec = item.rec;
+    var ymd = item.ymd;
+    if (rec.manualOverrideStatus || rec.approvedTimingAdjustment || rec.status === 'LEAVE_OFF' || rec.status === 'WEEK_OFF') {
+      return;
+    }
+    var inM = parseTimeMinutes_(rec.checkIn);
+    if (inM === null || sMin === null) return;
+    var rawLate = Math.max(0, inM - sMin);
+    if (rawLate <= 0) return;
+    var ym = ymd.slice(0, 7);
+    var usedBefore = usedByMonth[ym] || 0;
+    if (rawLate > grace) {
+      byDate[ymd] = {
+        graced: false,
+        graceExhausted: false,
+        exceedGrace: true,
+        triggersHalfDay: true,
+        rawLateMinutes: rawLate,
+        graceNumber: 0
+      };
+    } else if (usedBefore < 3) {
+      usedByMonth[ym] = usedBefore + 1;
+      byDate[ymd] = {
+        graced: true,
+        graceExhausted: false,
+        exceedGrace: false,
+        triggersHalfDay: false,
+        rawLateMinutes: rawLate,
+        graceNumber: usedBefore + 1
+      };
+    } else {
+      byDate[ymd] = {
+        graced: false,
+        graceExhausted: true,
+        exceedGrace: false,
+        triggersHalfDay: true,
+        rawLateMinutes: rawLate,
+        graceNumber: usedBefore + 1
+      };
+    }
+  });
+  return { byDate: byDate, usedByMonth: usedByMonth };
 }
 
 function ensureUsersShiftColumns_(uSheet) {
@@ -859,22 +941,40 @@ function handlePunchAttendance_(body) {
   var inMin = parseTimeMinutes_(timeStr);
   var graceMinutes = Number(cfg.gracePeriodMinutes !== undefined ? cfg.gracePeriodMinutes : 15);
   var rawLate = (inMin !== null && shiftStartMin !== null) ? Math.max(0, inMin - shiftStartMin) : 0;
-  var isLate = rawLate > graceMinutes;
+  var monthPrefix = dateStr.slice(0, 7);
+  var priorMonthAtt = sheetToObjects_('Attendance').filter(function(a) {
+    var aDate = normalizeYmd_(a.date);
+    return String(a.empId).toLowerCase() === empIdLower && aDate.indexOf(monthPrefix) === 0 && aDate !== dateStr;
+  });
+  var graceUsedBefore = buildMonthlyGraceMap_(actor, priorMonthAtt, graceMinutes).usedByMonth[monthPrefix] || 0;
+  var exceedGrace = rawLate > graceMinutes;
+  var withinGraceLate = rawLate > 0 && rawLate <= graceMinutes;
+  var graceExhausted = withinGraceLate && graceUsedBefore >= 3;
+  var triggersHalfDay = exceedGrace || graceExhausted;
+  var evalStatus = triggersHalfDay ? 'HALF_DAY' : 'PRESENT';
+  var evalOffUnits = evalStatus === 'HALF_DAY' ? 0.5 : 0;
+  var isLate = exceedGrace || graceExhausted;
   var lateMinutes = isLate ? rawLate : 0;
   var workedOnWeekOff = isScheduledWeekOffDate_(actor, dateStr) || isHolidayDate_(dateStr, cfg.holidays);
-  var compOffEarned = workedOnWeekOff ? 1 : 0;
+  var compOffEarned = workedOnWeekOff ? (evalStatus === 'HALF_DAY' ? 0.5 : 1) : 0;
   var noteParts = ['Approved inside marked clinic boundary'];
-  if (workedOnWeekOff) noteParts.push('WO/Holiday +1 Comp-Off');
-  if (isLate) noteParts.push('Late (' + lateMinutes + 'm after ' + (actor.shiftStart || '09:30') + ')');
+  if (workedOnWeekOff) noteParts.push('WO/Holiday +' + compOffEarned + ' Comp-Off');
+  if (withinGraceLate && !graceExhausted) {
+    noteParts.push('Grace ' + (graceUsedBefore + 1) + '/3 (' + rawLate + 'm)');
+  } else if (exceedGrace) {
+    noteParts.push('Late ' + rawLate + 'm (> ' + graceMinutes + 'm) -> Half Day (HD)');
+  } else if (graceExhausted) {
+    noteParts.push('Grace exhausted (3/3 used, ' + rawLate + 'm late) -> Half Day (HD)');
+  }
 
   if (existingRowIdx !== -1 && existingStatus === 'LEAVE_OFF') {
     attSheet.getRange(existingRowIdx, 4, 1, 12).setValues([[
-      timeStr, '', 'PRESENT', 0, lat, lng, Math.round(accuracy), dist, Boolean(insidePoly), 'VERIFIED',
-      'Upgraded from Leave/Off after valid inside-zone punch' + (workedOnWeekOff ? ' • WO/Holiday +1 Comp-Off' : '') + (isLate ? ' • Late ' + lateMinutes + 'm' : ''), nowMs
+      timeStr, '', evalStatus, evalOffUnits, lat, lng, Math.round(accuracy), dist, Boolean(insidePoly), 'VERIFIED',
+      'Upgraded from Leave/Off after valid inside-zone punch' + (workedOnWeekOff ? ' • WO/Holiday +' + compOffEarned + ' Comp-Off' : '') + (isLate ? ' • Late ' + lateMinutes + 'm' : ''), nowMs
     ]]);
   } else {
     attSheet.appendRow([
-      'ATT-' + empIdLower + '-' + nowMs, empIdLower, dateStr, timeStr, '', 'PRESENT', 0,
+      'ATT-' + empIdLower + '-' + nowMs, empIdLower, dateStr, timeStr, '', evalStatus, evalOffUnits,
       lat, lng, Math.round(accuracy), dist, Boolean(insidePoly), 'VERIFIED', noteParts.join(' • '), nowMs
     ]);
   }
@@ -883,6 +983,7 @@ function handlePunchAttendance_(body) {
     distanceMeters: dist,
     date: dateStr,
     checkIn: timeStr,
+    status: evalStatus,
     isLate: isLate,
     lateMinutes: lateMinutes,
     workedOnWeekOff: workedOnWeekOff,
@@ -1110,7 +1211,7 @@ function handleApplyLeave_(body) {
 
 function handleReviewLeave_(body) {
   var actor = resolveActor_(body.actorId);
-  if (!actor || !hasRolePermission_(actor.role, 'canApproveLeaves')) {
+  if (!actor || (ROLE_RANK[actor.role] || 0) < (ROLE_RANK['Coordinator'] || 2) || !hasRolePermission_(actor.role, 'canApproveLeaves')) {
     return { ok: false, error: 'Leave approval is not permitted for your role.' };
   }
   var sheet = getSs_().getSheetByName('Leaves');
@@ -1126,8 +1227,10 @@ function handleReviewLeave_(body) {
       if (!requester) {
         return { ok: false, error: 'Requester not found.' };
       }
-      if ((ROLE_RANK[actor.role] || 0) <= (ROLE_RANK[requester.role] || 0)) {
-        return { ok: false, error: requester.role + ' leave can only be approved by an upper role.' };
+      var actorEmail = actorIdLower.indexOf('@') !== -1 ? actorIdLower : '';
+      var reqEmail = reqIdLower.indexOf('@') !== -1 ? reqIdLower : '';
+      if (actorEmail && reqEmail && actorEmail === reqEmail) {
+        return { ok: false, error: 'Self-leave approval is strictly blocked (matching email).' };
       }
       var status = body.decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
       var lvTypeStr = String(values[i][2]);
@@ -1190,7 +1293,7 @@ function handleAddUser_(body) {
   var shiftStart = String(body.shiftStart || '09:30').trim();
   var shiftEnd = String(body.shiftEnd || '18:30').trim();
   var weekOffDay = String(body.weekOffDay || 'None').trim();
-  var joinDate = String(body.joinDate || new Date().toISOString().slice(0, 10));
+  var joinDate = normalizeYmd_(body.joinDate || '') || new Date().toISOString().slice(0, 10);
   var empCode = String(body.empCode || '').trim().toUpperCase() || generateNextEmpCode_(uSheet);
   var dob = normalizeYmd_(body.dob || '');
   var anniversaryDate = normalizeYmd_(body.anniversaryDate || '');
@@ -1270,6 +1373,9 @@ function handleEditUser_(body) {
       var finalWeekOffDay = body.weekOffDay !== undefined ? String(body.weekOffDay || 'None').trim() : String(values[i][11] || 'None');
       var existingCode = codeCol !== -1 ? String(values[i][codeCol] || '').trim().toUpperCase() : '';
       var finalEmpCode = (body.empCode && String(body.empCode).trim()) ? String(body.empCode).trim().toUpperCase() : (existingCode || generateNextEmpCode_(sheet));
+      var joinCol = headers.indexOf('joinDate');
+      var existingJoinDate = normalizeYmd_(formatCellByHeader_('joinDate', values[i][joinCol !== -1 ? joinCol : 8]) || '');
+      var finalJoinDate = (body.joinDate !== undefined && String(body.joinDate).trim()) ? normalizeYmd_(body.joinDate) : existingJoinDate;
       var dobCol = headers.indexOf('dob');
       var annivCol = headers.indexOf('anniversaryDate');
       var finalDob = body.dob !== undefined ? normalizeYmd_(body.dob || '') : (dobCol !== -1 ? normalizeYmd_(values[i][dobCol] || '') : '');
@@ -1278,6 +1384,9 @@ function handleEditUser_(body) {
       sheet.getRange(i + 1, 6).setValue(newRole);
       sheet.getRange(i + 1, 7).setValue(finalDept);
       sheet.getRange(i + 1, 8).setValue(finalSalary);
+      if (finalJoinDate) {
+        sheet.getRange(i + 1, joinCol !== -1 ? joinCol + 1 : 9).setValue(finalJoinDate);
+      }
       sheet.getRange(i + 1, 10).setValue(finalShiftStart);
       sheet.getRange(i + 1, 11).setValue(finalShiftEnd);
       sheet.getRange(i + 1, 12).setValue(finalWeekOffDay);
@@ -1300,7 +1409,7 @@ function handleEditUser_(body) {
           role: newRole,
           department: finalDept,
           monthlySalary: finalSalary,
-          joinDate: formatCellByHeader_('joinDate', values[i][8]),
+          joinDate: finalJoinDate,
           shiftStart: finalShiftStart,
           shiftEnd: finalShiftEnd,
           weekOffDay: finalWeekOffDay,
@@ -1606,8 +1715,8 @@ function handleReviewAttendanceRequest_(body) {
       }
       var requester = findUserById_(reqEmpLower);
       if (!requester) return { ok: false, error: 'Requester not found.' };
-      if ((ROLE_RANK[actor.role] || 0) <= (ROLE_RANK[requester.role] || 0)) {
-        return { ok: false, error: requester.role + ' request can only be approved by an upper role.' };
+      if ((ROLE_RANK[actor.role] || 0) < (ROLE_RANK['Coordinator'] || 2)) {
+        return { ok: false, error: 'Only Coordinator and above roles can approve requests.' };
       }
       var status = body.decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
       sh.getRange(i + 1, 9).setValue(status);
@@ -1636,12 +1745,21 @@ function handleReviewAttendanceRequest_(body) {
           finalIn = '';
           finalOut = '';
         } else if (reqType !== 'TIMING_ADJUSTMENT') {
+          var cfgAtt = getSettingsMap_();
+          var gMinAtt = Number(cfgAtt.gracePeriodMinutes !== undefined ? cfgAtt.gracePeriodMinutes : 15);
           var sMin = parseTimeMinutes_(requester.shiftStart || '09:30');
           var eMin = parseTimeMinutes_(requester.shiftEnd || '18:30');
           var shiftH = (sMin !== null && eMin !== null && eMin > sMin) ? (eMin - sMin) / 60 : 9;
           var inM = parseTimeMinutes_(finalIn);
           var outM = parseTimeMinutes_(finalOut);
-          if (inM !== null && sMin !== null && (inM - sMin) > 120) {
+          var rawLateAtt = (inM !== null && sMin !== null) ? Math.max(0, inM - sMin) : 0;
+          var mPre = dateStr.slice(0, 7);
+          var priorAttRows = sheetToObjects_('Attendance').filter(function(x) {
+            var xd = normalizeYmd_(x.date);
+            return String(x.empId).toLowerCase() === reqEmpLower && xd.indexOf(mPre) === 0 && xd !== dateStr;
+          });
+          var usedBeforeAtt = buildMonthlyGraceMap_(requester, priorAttRows, gMinAtt).usedByMonth[mPre] || 0;
+          if (rawLateAtt > gMinAtt || (rawLateAtt > 0 && usedBeforeAtt >= 3)) {
             finalStatus = 'HALF_DAY';
           } else if (inM !== null && outM !== null) {
             var workedH = (outM >= inM ? outM - inM : outM + 1440 - inM) / 60;
@@ -1651,6 +1769,7 @@ function handleReviewAttendanceRequest_(body) {
           }
         }
         var offUnits = finalStatus === 'HALF_DAY' ? 0.5 : 0;
+        ensureAttendanceOverrideColumns_(attSh);
         if (rowIdx !== -1) {
           if (finalIn) attSh.getRange(rowIdx, 4).setValue(finalIn);
           if (finalOut) attSh.getRange(rowIdx, 5).setValue(finalOut);
@@ -1660,7 +1779,8 @@ function handleReviewAttendanceRequest_(body) {
         } else {
           attSh.appendRow([
             'ATT-' + reqEmpLower + '-' + Date.now(), reqEmpLower, dateStr, finalIn, finalOut,
-            finalStatus, offUnits, '', '', '', 0, true, 'VERIFIED', 'Approved ' + reqType, Date.now()
+            finalStatus, offUnits, '', '', '', 0, true, 'VERIFIED', 'Approved ' + reqType, Date.now(),
+            reqType === 'TIMING_ADJUSTMENT' ? finalStatus : '', '', '', ''
           ]);
         }
       }
@@ -1668,6 +1788,101 @@ function handleReviewAttendanceRequest_(body) {
     }
   }
   return { ok: false, error: 'Attendance request not found.' };
+}
+
+function handleOverrideAttendanceStatus_(body) {
+  var actor = resolveActor_(body.actorId);
+  var actorRank = actor ? (ROLE_RANK[actor.role] || 0) : 0;
+  var canOverride = actor && actorRank >= (ROLE_RANK['Coordinator'] || 2) && (
+    actor.role === 'Super Admin' ||
+    actor.role === 'Owner' ||
+    hasRolePermission_(actor.role, 'canApproveLeaves') ||
+    hasRolePermission_(actor.role, 'canManageEmployees')
+  );
+  if (!canOverride) {
+    return { ok: false, error: 'Manual status update is restricted to Coordinator and above roles.' };
+  }
+
+  var targetLower = String(body.empId || '').trim().toLowerCase();
+  var targetEmp = findUserById_(targetLower);
+  if (!targetEmp) return { ok: false, error: 'Employee not found.' };
+
+  var dateStr = normalizeYmd_(body.date || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    return { ok: false, error: 'Invalid date.' };
+  }
+
+  var statusMap = {
+    P: 'PRESENT',
+    PRESENT: 'PRESENT',
+    HD: 'HALF_DAY',
+    HALF_DAY: 'HALF_DAY',
+    L: 'LEAVE_OFF',
+    LEAVE_OFF: 'LEAVE_OFF',
+    WO: 'WEEK_OFF',
+    WEEK_OFF: 'WEEK_OFF'
+  };
+  var nextStatus = statusMap[String(body.status || '').trim().toUpperCase()];
+  var reason = String(body.reason || '').trim();
+  if (!nextStatus || !reason) {
+    return { ok: false, error: 'Status and reason are required.' };
+  }
+
+  var attSh = getSs_().getSheetByName('Attendance');
+  ensureAttendanceOverrideColumns_(attSh);
+  var vals = attSh.getDataRange().getValues();
+  var headers = vals[0].map(function(h) { return String(h || '').trim(); });
+  var ovrCol = headers.indexOf('manualOverrideStatus');
+  var rsnCol = headers.indexOf('overrideReason');
+  var byCol = headers.indexOf('overriddenBy');
+  var atCol = headers.indexOf('overriddenAt');
+
+  var rowIdx = -1;
+  var prevStatus = 'NONE';
+  for (var i = 1; i < vals.length; i++) {
+    if (String(vals[i][1]).trim().toLowerCase() === targetLower && normalizeYmd_(vals[i][2]) === dateStr) {
+      rowIdx = i + 1;
+      prevStatus = String((ovrCol !== -1 ? vals[i][ovrCol] : '') || vals[i][5] || 'NONE');
+      break;
+    }
+  }
+
+  var offUnits = nextStatus === 'HALF_DAY' ? 0.5 : (nextStatus === 'LEAVE_OFF' ? 1 : 0);
+  var actorLabel = actor.role === 'Super Admin' ? 'Manager' : (actor.displayId || actor.name || actor.id);
+  var nowMs = Date.now();
+  var noteText = 'Manual override (' + nextStatus + ') by ' + actorLabel + ': ' + reason;
+
+  if (rowIdx !== -1) {
+    if (nextStatus === 'LEAVE_OFF' || nextStatus === 'WEEK_OFF') {
+      attSh.getRange(rowIdx, 4).setValue('');
+      attSh.getRange(rowIdx, 5).setValue('');
+    }
+    attSh.getRange(rowIdx, 6).setValue(nextStatus);
+    attSh.getRange(rowIdx, 7).setValue(offUnits);
+    attSh.getRange(rowIdx, 13).setValue('VERIFIED');
+    attSh.getRange(rowIdx, 14).setValue(noteText);
+    attSh.getRange(rowIdx, 15).setValue(nowMs);
+    if (ovrCol !== -1) attSh.getRange(rowIdx, ovrCol + 1).setValue(nextStatus);
+    if (rsnCol !== -1) attSh.getRange(rowIdx, rsnCol + 1).setValue(reason);
+    if (byCol !== -1) attSh.getRange(rowIdx, byCol + 1).setValue(actorLabel);
+    if (atCol !== -1) attSh.getRange(rowIdx, atCol + 1).setValue(nowMs);
+  } else {
+    attSh.appendRow([
+      'ATT-' + targetLower + '-' + nowMs, targetLower, dateStr, '', '',
+      nextStatus, offUnits, '', '', '', 0, true, 'VERIFIED', noteText, nowMs,
+      nextStatus, reason, actorLabel, nowMs
+    ]);
+  }
+
+  var auditSh = getSs_().getSheetByName('AuditLogs');
+  auditSh.appendRow([
+    'AUD-OVR-' + nowMs, targetLower, dateStr, 'MANUAL_OVERRIDE',
+    '', '', '', '', '', 'MANUAL_OVERRIDE',
+    'Status changed ' + prevStatus + ' -> ' + nextStatus + ' by ' + actorLabel + ': ' + reason,
+    nowMs
+  ]);
+
+  return { ok: true, status: nextStatus, previousStatus: prevStatus };
 }
 
 function resolveReportPeriodMonths_(year, month, periodKey) {
@@ -1749,22 +1964,29 @@ function handleGetSalaryCutReport_(body) {
       var att = attendance.filter(function(a) {
         return String(a.empId).toLowerCase() === empLower && normalizeYmd_(a.date).indexOf(ymStr) === 0;
       });
+      var mGraceMap = buildMonthlyGraceMap_(emp, att, graceMinutes);
       var mPresent = 0;
       var mExpectedHrs = 0;
       var mWorkedHrs = 0;
       var attByDate = {};
+      var offByDate = {};
       att.forEach(function(a) {
         var aYmd = normalizeYmd_(a.date);
         attByDate[aYmd] = a;
-        var unit = a.status === 'PRESENT' ? 1 : (a.status === 'HALF_DAY' ? 0.5 : 0);
-        if (a.status === 'HALF_DAY') halfDays += 1;
-        if (a.status === 'WEEK_OFF') weekOffDays += 1;
+        var gEntry = mGraceMap.byDate[aYmd];
+        var effStatus = a.status;
+        if (a.status === 'PRESENT' && !a.manualOverrideStatus && !a.approvedTimingAdjustment && gEntry && gEntry.triggersHalfDay) {
+          effStatus = 'HALF_DAY';
+        }
+        var unit = effStatus === 'PRESENT' ? 1 : (effStatus === 'HALF_DAY' ? 0.5 : 0);
+        if (effStatus === 'HALF_DAY') halfDays += 1;
+        if (effStatus === 'WEEK_OFF') weekOffDays += 1;
         if (unit > 0) {
           mPresent += unit;
           mExpectedHrs += dailyShiftHrs * unit;
           var inM = parseTimeMinutes_(a.checkIn);
           var outM = parseTimeMinutes_(a.checkOut);
-          if (inM !== null && sMin !== null && (inM - sMin) > graceMinutes) {
+          if (!a.manualOverrideStatus && !a.approvedTimingAdjustment && inM !== null && sMin !== null && gEntry && (gEntry.exceedGrace || gEntry.graceExhausted)) {
             lateDays += 1;
             totalLateMinutes += (inM - sMin);
           }
@@ -1774,17 +1996,14 @@ function handleGetSalaryCutReport_(body) {
             mWorkedHrs += dailyShiftHrs * unit;
           }
         }
-      });
-
-      var mOffs = att.reduce(function(s, a) { return s + Number(a.offUnits || 0); }, 0);
-      var offByDate = {};
-      att.forEach(function(a) {
-        var u = Number(a.offUnits || 0);
+        var u = effStatus === 'HALF_DAY' && a.status === 'PRESENT' ? Math.max(Number(a.offUnits || 0), 0.5) : Number(a.offUnits || 0);
         if (u > 0) {
-          var ad = normalizeYmd_(a.date);
-          offByDate[ad] = (offByDate[ad] || 0) + u;
+          offByDate[aYmd] = (offByDate[aYmd] || 0) + u;
         }
       });
+
+      var mOffs = 0;
+      Object.keys(offByDate).forEach(function(k) { mOffs += offByDate[k]; });
       var approved = leaves.filter(function(l) {
         return String(l.empId).toLowerCase() === empLower && l.status === 'APPROVED' && Number(l.year) === ymObj.year && Number(l.month) === ymObj.month;
       });
