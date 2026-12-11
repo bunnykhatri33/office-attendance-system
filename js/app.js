@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=21';
+} from './config.js?v=22';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=21';
+} from './i18n.js?v=22';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -50,7 +50,7 @@ import {
   formatUiDisplayName,
   formatReviewedByDisplay,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=21';
+} from './leave-engine.js?v=22';
 import {
   loadState,
   saveState,
@@ -85,7 +85,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=21';
+} from './storage.js?v=22';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -1657,6 +1657,31 @@ function renderLeaveBalanceSection(balances) {
   `;
 }
 
+function buildLeaveTypeOptionsHtml(bal, isSpecial, elAvail, slAvail, coAvail, blAvail, alAvail) {
+  const selectFallbackOccasion = elAvail <= 0 && (isSpecial || (slAvail <= 0 && coAvail <= 0));
+  return `
+    <option value="EL" ${elAvail <= 0 ? 'disabled' : ''}>
+      ${escapeHtml(tr('leaveTypeEL'))} (${elAvail})
+    </option>
+    ${
+      !isSpecial
+        ? `<option value="SL" ${slAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail > 0 ? 'selected' : ''}>
+            ${escapeHtml(tr('leaveTypeSL'))} (${slAvail})
+          </option>
+          <option value="CO" ${coAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail <= 0 && coAvail > 0 ? 'selected' : ''}>
+            ${escapeHtml(tr('leaveTypeCO'))} (${coAvail})
+          </option>`
+        : ''
+    }
+    <option value="BL" ${selectFallbackOccasion ? 'selected' : ''}>
+      Birthday Leave (BL)${bal?.dob ? ` — Fixed DOB (${escapeHtml(bal.dob.slice(5, 10))})` : ' — Fixed DOB'} (${blAvail})
+    </option>
+    <option value="AL">
+      Anniversary Leave (AL)${bal?.anniversaryDate ? ` — Fixed Date (${escapeHtml(bal.anniversaryDate.slice(5, 10))})` : ' — Fixed Date'} (${alAvail})
+    </option>
+  `;
+}
+
 function renderApplyLeaveSection(myLeaves) {
   const isSpecial = activeLeaveTab === 'SPECIAL_ADVANCE';
   const emp = appState.employees.find(
@@ -1723,25 +1748,7 @@ function renderApplyLeaveSection(myLeaves) {
         <div class="form-group" style="margin-bottom:0">
           <label for="leave-type">${escapeHtml(tr('leaveTypeLabel'))}</label>
           <select id="leave-type">
-            <option value="EL" ${elAvail <= 0 ? 'disabled' : ''}>
-              ${escapeHtml(tr('leaveTypeEL'))} (${elAvail})
-            </option>
-            ${
-              !isSpecial
-                ? `<option value="SL" ${slAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail > 0 ? 'selected' : ''}>
-                    ${escapeHtml(tr('leaveTypeSL'))} (${slAvail})
-                  </option>
-                  <option value="CO" ${coAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail <= 0 && coAvail > 0 ? 'selected' : ''}>
-                    ${escapeHtml(tr('leaveTypeCO'))} (${coAvail})
-                  </option>`
-                : ''
-            }
-            <option value="BL">
-              Birthday Leave (BL)${bal.dob ? ` — Fixed DOB (${escapeHtml(bal.dob.slice(5, 10))})` : ' — Fixed DOB'} (${blAvail})
-            </option>
-            <option value="AL">
-              Anniversary Leave (AL)${bal.anniversaryDate ? ` — Fixed Date (${escapeHtml(bal.anniversaryDate.slice(5, 10))})` : ' — Fixed Date'} (${alAvail})
-            </option>
+            ${buildLeaveTypeOptionsHtml(bal, isSpecial, elAvail, slAvail, coAvail, blAvail, alAvail)}
           </select>
         </div>
         <div class="form-group" style="margin-bottom:0">
@@ -4118,7 +4125,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=22', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });
