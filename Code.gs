@@ -1316,6 +1316,10 @@ function canActorIssueOfferLetter_(actorRole) {
   return (ROLE_RANK[String(actorRole || '').trim()] || 0) >= (ROLE_RANK['Coordinator'] || 2);
 }
 
+function canActorIssueLetter_(actorRole) {
+  return canActorIssueOfferLetter_(actorRole);
+}
+
 function handleAddUser_(body) {
   var actor = resolveActor_(body.actorId);
   if (!actor || !hasRolePermission_(actor.role, 'canManageEmployees')) {

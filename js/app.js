@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=31';
+} from './config.js?v=32';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=31';
+} from './i18n.js?v=32';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -51,6 +51,7 @@ import {
   canActorViewTargetSalary,
   canEditPayrollControls,
   canActorIssueOfferLetter,
+  canActorIssueLetter,
   buildOfferLetterData,
   formatIndianNumberWords,
   formatOrdinalLongDate,
@@ -60,7 +61,7 @@ import {
   isExplicitNoCompOffRecord,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=31';
+} from './leave-engine.js?v=32';
 import {
   loadState,
   saveState,
@@ -96,7 +97,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=31';
+} from './storage.js?v=32';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -548,34 +549,34 @@ function openSalarySlipModal(empRawId) {
 
 function renderOfferLetterSheetHtml(offer) {
   return `
-    <div class="offer-watermark-wrap" aria-hidden="true">
-      <img src="icons/logo.png?v=17" alt="" class="offer-watermark-logo" />
+    <div class="offer-watermark-wrap letter-doc-watermark-wrap" aria-hidden="true">
+      <img src="icons/logo.png?v=17" alt="" class="offer-watermark-logo letter-doc-watermark-logo" />
     </div>
-    <div class="offer-letter-content">
-      <h2 class="offer-clinic-title">${escapeHtml(offer.clinicHeaderUpper)}</h2>
-      <div class="offer-clinic-address">${escapeHtml(offer.clinicAddress)}</div>
-      <h3 class="offer-letter-heading">Offer Letter</h3>
+    <div class="offer-letter-content letter-doc-content">
+      <h2 class="offer-clinic-title letter-doc-title">${escapeHtml(offer.clinicHeaderUpper)}</h2>
+      <div class="offer-clinic-address letter-doc-address">${escapeHtml(offer.clinicAddress)}</div>
+      <h3 class="offer-letter-heading letter-doc-heading">Offer Letter</h3>
 
       <p>Dear ${escapeHtml(offer.name)},</p>
 
       <p>We are pleased to extend to you an offer of employment with <strong>${escapeHtml(offer.clinicName)}</strong> for the position of <strong>${escapeHtml(offer.designation)}</strong>. After considering your qualifications, experience, and professional demeanor, we are confident that you will be a valuable addition to our clinical team.</p>
 
-      <p class="offer-section-title">Position Details:</p>
-      <ul class="offer-bullets">
+      <p class="offer-section-title letter-doc-section-title">Position Details:</p>
+      <ul class="offer-bullets letter-doc-bullets">
         <li><strong>Designation:</strong> ${escapeHtml(offer.designation)}</li>
         <li><strong>Reporting To:</strong> ${escapeHtml(offer.reportingTo)}</li>
         <li><strong>Date of Joining:</strong> ${escapeHtml(offer.joinDateFormatted)}</li>
       </ul>
 
-      <p class="offer-section-title">Compensation:</p>
+      <p class="offer-section-title letter-doc-section-title">Compensation:</p>
       <p>You will be offered a <strong>monthly salary of INR ${escapeHtml(offer.salaryFormatted)} (${escapeHtml(offer.salaryWords)})</strong>, along with performance-based incentives as per clinic policy.</p>
 
       <p>${escapeHtml(offer.roleDuties)}</p>
 
       <p>Please note that all policies related to attendance, leave, code of conduct, human resources, and other operational guidelines will be shared with you in detail. You will be required to adhere strictly to these policies as part of your employment.</p>
 
-      <p class="offer-section-title">This offer is subject to:</p>
-      <ul class="offer-bullets">
+      <p class="offer-section-title letter-doc-section-title">This offer is subject to:</p>
+      <ul class="offer-bullets letter-doc-bullets">
         <li>Verification of your credentials and previous employment details.</li>
         <li>Submission of required documentation.</li>
         <li>Your acceptance of the terms and conditions outlined by the clinic.</li>
@@ -585,20 +586,21 @@ function renderOfferLetterSheetHtml(offer) {
 
       <p>We look forward to having you as part of our team and wish you a successful and fulfilling career with <strong>${escapeHtml(offer.clinicName)}</strong>.</p>
 
-      <div class="offer-signoff">
+      <div class="offer-signoff letter-doc-signoff">
         <p style="margin-bottom:8px">Warm regards,</p>
         <div><strong>${escapeHtml(offer.signatoryName)}</strong></div>
         <div>${escapeHtml(offer.signatoryTitle)}</div>
         <div>${escapeHtml(offer.clinicName)}</div>
       </div>
 
-      <hr class="offer-divider" />
-
-      <p class="offer-acceptance-title">Employee Acceptance</p>
-      <p>I, ${escapeHtml(offer.name)}, hereby accept the above offer of employment and agree to the terms and conditions mentioned in this letter.</p>
-      <div class="offer-accept-sign-row">
-        <span>Employee Signature: _________________________</span>
-        <span>Date: _________________________</span>
+      <div class="offer-acceptance-block">
+        <hr class="offer-divider letter-doc-divider" />
+        <p class="offer-acceptance-title">Employee Acceptance</p>
+        <p>I, ${escapeHtml(offer.name)}, hereby accept the above offer of employment and agree to the terms and conditions mentioned in this letter.</p>
+        <div class="offer-accept-sign-row">
+          <span>Employee Signature: _________________________</span>
+          <span>Date: _________________________</span>
+        </div>
       </div>
     </div>
   `;
@@ -3548,8 +3550,9 @@ function bindSharedManagementEvents() {
   });
 
   document.getElementById('btn-print-report')?.addEventListener('click', () => {
-    document.body.classList.remove('printing-salary-slip');
-    document.body.classList.remove('printing-offer-letter');
+    document.body.classList.remove('printing-salary-slip', 'printing-letter-doc', 'printing-offer-letter');
+    document.querySelectorAll('.letter-doc-modal.is-printing-letter').forEach((m) => m.classList.remove('is-printing-letter'));
+    document.getElementById('dynamic-letter-print-page')?.remove();
     window.print();
   });
 
@@ -4374,34 +4377,52 @@ function initApp() {
     if (slipSheet) slipSheet.style.removeProperty('--slip-auto-zoom');
   };
 
-  const prepareOfferLetterPrintFit = () => {
-    const offerModal = document.getElementById('offer-letter-modal');
-    const offerSheet = document.getElementById('offer-letter-body');
-    if (!offerModal || offerModal.classList.contains('hidden') || !offerSheet) return false;
+  const syncLetterPrintPageRule = (active) => {
+    const styleId = 'dynamic-letter-print-page';
+    let styleEl = document.getElementById(styleId);
+    if (active) {
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = styleId;
+        styleEl.textContent = '@page { size: A4 portrait; margin: 12mm 14mm; }';
+        document.head.appendChild(styleEl);
+      }
+    } else if (styleEl) {
+      styleEl.remove();
+    }
+  };
+
+  const prepareLetterDocPrint = (preferredModalId = '') => {
+    const candidates = preferredModalId
+      ? [document.getElementById(preferredModalId)]
+      : Array.from(document.querySelectorAll('.letter-doc-modal'));
+    const targetModal = candidates.find((el) => el && !el.classList.contains('hidden'));
+    if (!targetModal) return false;
     document.body.classList.remove('printing-salary-slip');
-    document.body.classList.add('printing-offer-letter');
-    offerSheet.style.removeProperty('--offer-auto-zoom');
-    const h = offerSheet.scrollHeight || 0;
-    const heightScale = h > 960 ? 960 / h : 1;
-    const autoScale = Math.max(0.78, Math.min(1, heightScale));
-    offerSheet.style.setProperty('--offer-auto-zoom', autoScale.toFixed(3));
+    document.querySelectorAll('.letter-doc-modal.is-printing-letter').forEach((el) => el.classList.remove('is-printing-letter'));
+    targetModal.classList.add('is-printing-letter');
+    document.body.classList.add('printing-letter-doc');
+    if (targetModal.id === 'offer-letter-modal') {
+      document.body.classList.add('printing-offer-letter');
+    }
+    syncLetterPrintPageRule(true);
     return true;
   };
 
-  const cleanupOfferLetterPrint = () => {
-    document.body.classList.remove('printing-offer-letter');
-    const offerSheet = document.getElementById('offer-letter-body');
-    if (offerSheet) offerSheet.style.removeProperty('--offer-auto-zoom');
+  const cleanupLetterDocPrint = () => {
+    document.body.classList.remove('printing-letter-doc', 'printing-offer-letter');
+    document.querySelectorAll('.letter-doc-modal.is-printing-letter').forEach((el) => el.classList.remove('is-printing-letter'));
+    syncLetterPrintPageRule(false);
   };
 
   window.addEventListener('beforeprint', () => {
-    if (!prepareOfferLetterPrintFit()) {
+    if (!prepareLetterDocPrint()) {
       prepareSalarySlipPrintFit();
     }
   });
   window.addEventListener('afterprint', () => {
     cleanupSalarySlipPrint();
-    cleanupOfferLetterPrint();
+    cleanupLetterDocPrint();
   });
 
   document.getElementById('salary-slip-close-btn')?.addEventListener('click', () => {
@@ -4409,15 +4430,16 @@ function initApp() {
     document.getElementById('salary-slip-modal')?.classList.add('hidden');
   });
   document.getElementById('btn-print-salary-slip')?.addEventListener('click', () => {
+    cleanupLetterDocPrint();
     prepareSalarySlipPrintFit();
     window.print();
   });
   document.getElementById('offer-letter-close-btn')?.addEventListener('click', () => {
-    cleanupOfferLetterPrint();
+    cleanupLetterDocPrint();
     document.getElementById('offer-letter-modal')?.classList.add('hidden');
   });
   document.getElementById('btn-print-offer-letter')?.addEventListener('click', () => {
-    if (!canActorIssueOfferLetter(sessionUser?.role)) {
+    if (!canActorIssueLetter(sessionUser?.role)) {
       showToast('Restricted: Offer Letter access is only for Coordinator and above.', 'error');
       return;
     }
@@ -4430,7 +4452,7 @@ function initApp() {
         joinDate: activeOfferMeta.joinDate,
       });
     }
-    prepareOfferLetterPrintFit();
+    prepareLetterDocPrint('offer-letter-modal');
     window.print();
   });
 
@@ -4525,7 +4547,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=31', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=32', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

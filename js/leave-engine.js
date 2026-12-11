@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=31';
+} from './config.js?v=32';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -1741,6 +1741,8 @@ export function canActorIssueOfferLetter(actorOrRole) {
       : String(actorOrRole?.role || '').trim();
   return (SALARY_ROLE_RANK[role] || 0) >= (SALARY_ROLE_RANK[ROLES.COORDINATOR] || 2);
 }
+
+export const canActorIssueLetter = canActorIssueOfferLetter;
 
 const ONES_WORDS = [
   '',

@@ -11,9 +11,9 @@
   <meta name="apple-mobile-web-app-title" content="Derma Attendance" />
   <title>Derma Redefined — Attendance &amp; Leave Portal</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=31" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=31" />
-  <link rel="stylesheet" href="css/styles.css?v=31" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=32" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=32" />
+  <link rel="stylesheet" href="css/styles.css?v=32" />
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -243,9 +243,9 @@
     </div>
   </div>
 
-  <!-- Employee Offer Letter Modal (Coordinator & Above, Printable A4) -->
-  <div id="offer-letter-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="offer-letter-title">
-    <div class="modal-card offer-letter-modal-card">
+  <!-- Employee Offer Letter Modal (Coordinator & Above, Reusable Full-Page A4 Layout) -->
+  <div id="offer-letter-modal" class="modal-backdrop letter-doc-modal hidden" role="dialog" aria-modal="true" aria-labelledby="offer-letter-title">
+    <div class="modal-card letter-doc-modal-card offer-letter-modal-card">
       <div class="slip-modal-toolbar no-print">
         <h3 id="offer-letter-title" style="margin:0">Employee Offer Letter</h3>
         <div class="punch-actions">
@@ -253,11 +253,11 @@
           <button id="offer-letter-close-btn" type="button" class="btn btn-secondary btn-sm">Close</button>
         </div>
       </div>
-      <div id="offer-letter-editor" class="offer-editor-panel no-print"></div>
-      <div id="offer-letter-body" class="offer-letter-sheet"></div>
+      <div id="offer-letter-editor" class="offer-editor-panel letter-doc-editor-panel no-print"></div>
+      <div id="offer-letter-body" class="letter-doc-sheet offer-letter-sheet"></div>
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=31"></script>
+  <script type="module" src="js/app.js?v=32"></script>
 </body>
 </html>

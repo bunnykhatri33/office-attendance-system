@@ -1703,12 +1703,16 @@ th {
   margin-bottom: 5px;
 }
 
-.offer-letter-modal-card {
-  max-width: 840px !important;
-  width: min(96vw, 840px) !important;
+.offer-letter-modal-card,
+.letter-doc-modal-card {
+  max-width: 860px !important;
+  width: min(96vw, 860px) !important;
+  max-height: 92vh;
+  overflow-y: auto;
 }
 
-.offer-editor-panel {
+.offer-editor-panel,
+.letter-doc-editor-panel {
   background: #f8fafc;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -1741,19 +1745,23 @@ th {
   color: #0f172a;
 }
 
-.offer-letter-sheet {
+.offer-letter-sheet,
+.letter-doc-sheet {
   position: relative;
   border: 1.5px solid #132a4a;
   background: #ffffff;
   color: #111827;
-  padding: 28px 34px 24px;
+  padding: 30px 36px 26px;
   font-family: Arial, Helvetica, sans-serif;
-  font-size: 0.88rem;
-  line-height: 1.44;
+  font-size: 0.92rem;
+  line-height: 1.5;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
-.offer-watermark-wrap {
+.offer-watermark-wrap,
+.letter-doc-watermark-wrap {
   position: absolute;
   inset: 0;
   display: flex;
@@ -1763,22 +1771,28 @@ th {
   z-index: 0;
 }
 
-.offer-watermark-logo {
-  width: 320px;
-  max-width: 65%;
+.offer-watermark-logo,
+.letter-doc-watermark-logo {
+  width: 340px;
+  max-width: 68%;
   opacity: 0.12;
   filter: grayscale(100%);
 }
 
-.offer-letter-content {
+.offer-letter-content,
+.letter-doc-content {
   position: relative;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
 }
 
-.offer-clinic-title {
+.offer-clinic-title,
+.letter-doc-title {
   margin: 0;
   text-align: center;
-  font-size: 1.42rem;
+  font-size: 1.44rem;
   font-weight: 800;
   letter-spacing: 0.4px;
   text-decoration: underline;
@@ -1786,48 +1800,61 @@ th {
   color: #0f172a;
 }
 
-.offer-clinic-address {
+.offer-clinic-address,
+.letter-doc-address {
   text-align: center;
-  font-size: 0.84rem;
+  font-size: 0.86rem;
   color: #1f2937;
-  margin: 4px 0 12px;
+  margin: 4px 0 14px;
 }
 
-.offer-letter-heading {
-  margin: 0 0 14px;
+.offer-letter-heading,
+.letter-doc-heading {
+  margin: 0 0 16px;
   text-align: center;
-  font-size: 1.15rem;
+  font-size: 1.18rem;
   font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 3px;
   color: #0f172a;
 }
 
-.offer-letter-sheet p {
-  margin: 0 0 10px;
+.offer-letter-sheet p,
+.letter-doc-sheet p {
+  margin: 0 0 11px;
 }
 
-.offer-section-title {
+.offer-section-title,
+.letter-doc-section-title {
   font-weight: 700;
-  margin: 10px 0 6px !important;
+  margin: 12px 0 6px !important;
   color: #0f172a;
 }
 
-.offer-bullets {
-  margin: 0 0 10px 24px;
+.offer-bullets,
+.letter-doc-bullets {
+  margin: 0 0 11px 26px;
   padding: 0;
 }
 
-.offer-bullets li {
-  margin-bottom: 3px;
+.offer-bullets li,
+.letter-doc-bullets li {
+  margin-bottom: 4px;
 }
 
-.offer-signoff {
-  margin-top: 12px;
-  margin-bottom: 12px;
+.offer-signoff,
+.letter-doc-signoff {
+  margin-top: 14px;
+  margin-bottom: 14px;
 }
 
-.offer-divider {
+.offer-acceptance-block {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.offer-divider,
+.letter-doc-divider {
   border: none;
   border-top: 1.5px solid #9ca3af;
   margin: 12px 0;
@@ -1906,9 +1933,9 @@ th {
   margin: 6mm;
 }
 
-@page offer-letter {
+@page letter-doc {
   size: A4 portrait;
-  margin: 8mm;
+  margin: 12mm 14mm;
 }
 
 @media print {
@@ -1930,39 +1957,55 @@ th {
   .btn,
   .sim-box,
   .toast-container,
-  body:not(.printing-salary-slip):not(.printing-offer-letter) .modal-backdrop,
+  body:not(.printing-salary-slip):not(.printing-letter-doc):not(.printing-offer-letter) .modal-backdrop,
   .printable-report-card > .card-header {
     display: none !important;
   }
   body.printing-salary-slip,
+  body.printing-letter-doc,
   body.printing-offer-letter {
     height: auto !important;
     overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: auto !important;
+    max-width: none !important;
   }
   body.printing-salary-slip .app-shell,
   body.printing-salary-slip .login-shell,
   body.printing-salary-slip .modal-backdrop:not(#salary-slip-modal),
+  body.printing-letter-doc .app-shell,
+  body.printing-letter-doc .login-shell,
+  body.printing-letter-doc .modal-backdrop:not(.is-printing-letter),
   body.printing-offer-letter .app-shell,
   body.printing-offer-letter .login-shell,
   body.printing-offer-letter .modal-backdrop:not(#offer-letter-modal) {
     display: none !important;
   }
+  body.printing-letter-doc .letter-doc-modal.is-printing-letter,
   body.printing-offer-letter #offer-letter-modal {
-    page: offer-letter;
+    page: letter-doc;
     position: static !important;
+    inset: auto !important;
     display: block !important;
     background: #fff !important;
     padding: 0 !important;
     margin: 0 !important;
     width: 100% !important;
+    max-width: none !important;
     height: auto !important;
+    min-height: 0 !important;
     overflow: visible !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
   }
+  body.printing-letter-doc .letter-doc-modal-card,
   body.printing-offer-letter .offer-letter-modal-card {
+    position: static !important;
+    display: block !important;
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
     max-width: 100% !important;
     width: 100% !important;
     max-height: none !important;
@@ -1970,19 +2013,54 @@ th {
     margin: 0 !important;
     overflow: visible !important;
   }
+  body.printing-letter-doc .letter-doc-sheet,
   body.printing-offer-letter .offer-letter-sheet {
-    border: 1px solid #64748b !important;
+    border: 1.5px solid #334155 !important;
     width: 100% !important;
     max-width: 100% !important;
-    margin: 0 auto !important;
-    padding: 20px 26px 18px !important;
-    font-size: 0.84rem !important;
-    line-height: 1.4 !important;
-    zoom: var(--offer-auto-zoom, 1);
+    min-height: 266mm !important;
+    margin: 0 !important;
+    padding: 13mm 14mm 11mm !important;
+    box-sizing: border-box !important;
+    font-family: Arial, Helvetica, sans-serif !important;
+    font-size: 11.2pt !important;
+    line-height: 1.54 !important;
+    zoom: 1 !important;
+    transform: none !important;
+    display: flex !important;
+    flex-direction: column !important;
     page-break-inside: avoid !important;
     break-inside: avoid !important;
     page-break-after: avoid !important;
     break-after: avoid !important;
+  }
+  body.printing-letter-doc .letter-doc-title,
+  body.printing-offer-letter .offer-clinic-title {
+    font-size: 16.5pt !important;
+  }
+  body.printing-letter-doc .letter-doc-address,
+  body.printing-offer-letter .offer-clinic-address {
+    font-size: 10pt !important;
+    margin: 4px 0 14px !important;
+  }
+  body.printing-letter-doc .letter-doc-heading,
+  body.printing-offer-letter .offer-letter-heading {
+    font-size: 13.5pt !important;
+    margin: 0 0 16px !important;
+  }
+  body.printing-letter-doc .letter-doc-sheet p,
+  body.printing-offer-letter .offer-letter-sheet p {
+    margin: 0 0 11px !important;
+  }
+  body.printing-letter-doc .letter-doc-watermark-logo,
+  body.printing-offer-letter .offer-watermark-logo {
+    width: 110mm !important;
+    max-width: 72% !important;
+    opacity: 0.12 !important;
+  }
+  body.printing-letter-doc .offer-acceptance-block {
+    margin-top: auto !important;
+    padding-top: 12px !important;
   }
   body.printing-salary-slip #salary-slip-modal {
     page: salary-slip;
