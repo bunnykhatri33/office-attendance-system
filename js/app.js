@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=36';
+} from './config.js?v=37';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=36';
+} from './i18n.js?v=37';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -64,7 +64,9 @@ import {
   isExplicitNoCompOffRecord,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=36';
+  filterLeavesForMonth,
+  filterAttendanceRequestsForMonth,
+} from './leave-engine.js?v=37';
 import {
   loadState,
   saveState,
@@ -100,7 +102,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=36';
+} from './storage.js?v=37';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -183,7 +185,8 @@ function upsertLiveUserToLocalCache(user) {
 let appState = loadState();
 let sessionUser = loadSession();
 let loginMode = 'normal'; // 'normal' | 'admin'
-let currentLang = sessionUser ? getDefaultLanguageForRole(sessionUser.role) : getDefaultLanguageForLoginTab(loginMode);
+let currentLang = sessionUser ? getDefaultLanguageForRole(sessionUser) : getDefaultLanguageForLoginTab(loginMode);
+let loginLangManuallyChosen = false;
 let activeTab = 'visibility';
 let activeMobileTab = 'all';
 let activeMonthStr = getCurrentYearMonth();
@@ -1177,6 +1180,7 @@ function applyStaticLoginTranslations() {
 function switchLoginTab(mode, applyDefaultLang = true) {
   loginMode = mode === 'admin' ? 'admin' : 'normal';
   if (applyDefaultLang) {
+    loginLangManuallyChosen = false;
     currentLang = getDefaultLanguageForLoginTab(loginMode);
   }
 
@@ -2031,8 +2035,11 @@ function renderStaffDashboard() {
     gracePeriodMinutes: Number(appState.geofence?.gracePeriodMinutes ?? 15),
     holidays: appState.geofence?.holidays || [],
   });
-  const myLeaves = appState.leaves.filter(
-    (l) => String(l.empId).toLowerCase() === String(emp.id).toLowerCase()
+  const myLeaves = filterLeavesForMonth(
+    appState.leaves.filter(
+      (l) => String(l.empId).toLowerCase() === String(emp.id).toLowerCase()
+    ),
+    activeMonthStr
   );
   const navTabs = getMobileNavTabs(ROLES.STAFF);
   const summarySecId = 'staff-monthly-summary';
@@ -2188,6 +2195,7 @@ function buildLeaveTypeOptionsHtml(isSpecial, elAvail, slAvail, coAvail) {
 }
 
 function renderApplyLeaveSection(myLeaves) {
+  const monthLeaves = filterLeavesForMonth(myLeaves, activeMonthStr);
   const isSpecial = activeLeaveTab === 'SPECIAL_ADVANCE';
   const emp = appState.employees.find(
     (e) => String(e.id).toLowerCase() === String(sessionUser.id).toLowerCase()
@@ -2212,7 +2220,7 @@ function renderApplyLeaveSection(myLeaves) {
     <section class="card no-print ${navCls}" data-nav-group="leaves" data-section-id="${secId}">
       <div class="card-header">
         <div>
-          <h2 class="card-title">${escapeHtml(tr('applyLeaveTitle'))}</h2>
+          <h2 class="card-title">${escapeHtml(tr('applyLeaveTitle'))} (${escapeHtml(activeMonthStr)})</h2>
           <p class="card-subtitle">${escapeHtml(isSpecial ? tr('specialLeaveSub') : tr('regularLeaveSub'))}</p>
         </div>
         <div class="card-header-actions">
@@ -2309,8 +2317,8 @@ function renderApplyLeaveSection(myLeaves) {
           </thead>
           <tbody>
             ${
-              myLeaves.length
-                ? myLeaves
+              monthLeaves.length
+                ? monthLeaves
                     .map(
                       (lv) => {
                         const shareSummary = buildLeaveShareSummary(
@@ -2346,7 +2354,7 @@ function renderApplyLeaveSection(myLeaves) {
                       }
                     )
                     .join('')
-                : `<tr><td colspan="6" style="color:var(--text-muted)">${escapeHtml(tr('noLeavesYet'))}</td></tr>`
+                : `<tr><td colspan="6" style="color:var(--text-muted)">${escapeHtml(tr('noLeavesYet'))} (${escapeHtml(activeMonthStr)})</td></tr>`
             }
           </tbody>
         </table>
@@ -2515,10 +2523,14 @@ function bindSelfLeaveFormEvent() {
 
 function renderAttendanceRequestSection() {
   const empLower = String(sessionUser.id).toLowerCase();
-  const myReqs = (appState.attendanceRequests || []).filter(
-    (r) => String(r.empId).toLowerCase() === empLower
+  const myReqs = filterAttendanceRequestsForMonth(
+    (appState.attendanceRequests || []).filter(
+      (r) => String(r.empId).toLowerCase() === empLower
+    ),
+    activeMonthStr
   );
   const todayStr = getLocalTodayYmd();
+  const defaultReqDate = todayStr.startsWith(activeMonthStr) ? todayStr : `${activeMonthStr}-01`;
   const secId = 'att-requests';
   const navCls = getSectionNavClass('punch');
 
@@ -2526,7 +2538,7 @@ function renderAttendanceRequestSection() {
     <section class="card no-print ${navCls}" data-nav-group="punch" data-section-id="${secId}">
       <div class="card-header">
         <div>
-          <h2 class="card-title">Missed Check-In / Check-Out &amp; Late/Early Adjustment</h2>
+          <h2 class="card-title">Missed Check-In / Check-Out &amp; Late/Early Adjustment (${escapeHtml(activeMonthStr)})</h2>
           <p class="card-subtitle">Submit manual punch regularization or approved late arrival / early departure adjustment to Approval Queue.</p>
         </div>
         <div class="card-header-actions">
@@ -2548,7 +2560,7 @@ function renderAttendanceRequestSection() {
         </div>
         <div class="form-group" style="margin-bottom:0">
           <label for="att-req-date">Date</label>
-          <input id="att-req-date" type="date" value="${escapeHtml(todayStr)}" required />
+          <input id="att-req-date" type="date" value="${escapeHtml(defaultReqDate)}" required />
         </div>
         <div class="form-group" style="margin-bottom:0">
           <label for="att-req-checkin">Check-In Time</label>
@@ -2574,35 +2586,33 @@ function renderAttendanceRequestSection() {
         </div>
       </form>
 
-      ${
-        myReqs.length
-          ? `
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Type</th>
-                <th>Date</th>
-                <th>In / Out</th>
-                <th>Reason</th>
-                <th>Status</th>
-                <th class="no-print">Share</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${myReqs
-                .slice(0, 10)
-                .map(
-                  (r) => {
-                    const reqEmp = appState.employees.find(
-                      (e) => String(e.id).toLowerCase() === String(r.empId).toLowerCase()
-                    );
-                    const reqSummary = buildAttendanceRequestShareSummary(
-                      r,
-                      reqEmp || sessionUser,
-                      appState.geofence?.officeName || 'Derma Redefined'
-                    );
-                    return `
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Type</th>
+              <th>Date</th>
+              <th>In / Out</th>
+              <th>Reason</th>
+              <th>Status</th>
+              <th class="no-print">Share</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${
+              myReqs.length
+                ? myReqs
+                    .map(
+                      (r) => {
+                        const reqEmp = appState.employees.find(
+                          (e) => String(e.id).toLowerCase() === String(r.empId).toLowerCase()
+                        );
+                        const reqSummary = buildAttendanceRequestShareSummary(
+                          r,
+                          reqEmp || sessionUser,
+                          appState.geofence?.officeName || 'Derma Redefined'
+                        );
+                        return `
                 <tr>
                   <td><strong>${escapeHtml(r.reqType)}</strong></td>
                   <td class="mono">${escapeHtml(r.date)}</td>
@@ -2620,15 +2630,14 @@ function renderAttendanceRequestSection() {
                   <td class="no-print">${renderShareActionsHtml(reqSummary)}</td>
                 </tr>
               `;
-                  }
-                )
-                .join('')}
-            </tbody>
-          </table>
-        </div>
-      `
-          : ''
-      }
+                      }
+                    )
+                    .join('')
+                : `<tr><td colspan="6" style="color:var(--text-muted)">No missed punch or regularization requests for ${escapeHtml(activeMonthStr)}.</td></tr>`
+            }
+          </tbody>
+        </table>
+      </div>
       </div>
     </section>
   `;
@@ -2961,11 +2970,15 @@ function renderSalaryCutReportSection(allowExport) {
 function renderLeaveApprovalSection(allowApprove) {
   if (!allowApprove) return '';
   const empMap = new Map(appState.employees.map((e) => [String(e.id).toLowerCase(), e]));
-  const sortedLeaves = [...appState.leaves].sort((a, b) => {
+  const sortedLeaves = filterLeavesForMonth(appState.leaves, activeMonthStr).sort((a, b) => {
     if (a.status === 'PENDING' && b.status !== 'PENDING') return -1;
     if (a.status !== 'PENDING' && b.status === 'PENDING') return 1;
     return String(b.createdAt).localeCompare(String(a.createdAt));
   });
+  const monthAttRequests = filterAttendanceRequestsForMonth(
+    appState.attendanceRequests || [],
+    activeMonthStr
+  ).sort((a, b) => (a.status === 'PENDING' && b.status !== 'PENDING' ? -1 : 1));
   const secId = 'leave-approval-queue';
   const navCls = getSectionNavClass('queue');
 
@@ -2973,7 +2986,7 @@ function renderLeaveApprovalSection(allowApprove) {
     <section class="card no-print ${navCls}" data-nav-group="queue" data-section-id="${secId}">
       <div class="card-header">
         <div>
-          <h2 class="card-title">${escapeHtml(tr('leaveApprovalTitle'))}</h2>
+          <h2 class="card-title">${escapeHtml(tr('leaveApprovalTitle'))} (${escapeHtml(activeMonthStr)})</h2>
           <p class="card-subtitle">${escapeHtml(tr('leaveApprovalSub'))}</p>
         </div>
         <div class="card-header-actions">
@@ -2995,8 +3008,10 @@ function renderLeaveApprovalSection(allowApprove) {
             </tr>
           </thead>
           <tbody>
-            ${sortedLeaves
-              .map((lv) => {
+            ${
+              sortedLeaves.length
+                ? sortedLeaves
+                    .map((lv) => {
                 const emp = empMap.get(String(lv.empId).toLowerCase());
                 const isSelfLeave =
                   String(lv.empId).toLowerCase() === String(sessionUser.id).toLowerCase();
@@ -3049,12 +3064,14 @@ function renderLeaveApprovalSection(allowApprove) {
                 </tr>
               `;
               })
-              .join('')}
+              .join('')
+                : `<tr><td colspan="7" style="color:var(--text-muted)">No leave requests for ${escapeHtml(activeMonthStr)}.</td></tr>`
+            }
           </tbody>
         </table>
       </div>
 
-      <h3 style="margin:18px 0 10px;font-size:0.95rem">Missed Check-In / Check-Out &amp; Timing Adjustment Queue</h3>
+      <h3 style="margin:18px 0 10px;font-size:0.95rem">Missed Check-In / Check-Out &amp; Timing Adjustment Queue (${escapeHtml(activeMonthStr)})</h3>
       <div class="table-wrap">
         <table>
           <thead>
@@ -3070,9 +3087,8 @@ function renderLeaveApprovalSection(allowApprove) {
           </thead>
           <tbody>
             ${
-              (appState.attendanceRequests || []).length
-                ? [...appState.attendanceRequests]
-                    .sort((a, b) => (a.status === 'PENDING' && b.status !== 'PENDING' ? -1 : 1))
+              monthAttRequests.length
+                ? monthAttRequests
                     .map((rq) => {
                       const emp = empMap.get(String(rq.empId).toLowerCase());
                       const isSelfReq =
@@ -4277,7 +4293,10 @@ function renderManagementDashboard(role) {
         )
       : null;
   const myLeaves = isTracked && emp
-    ? appState.leaves.filter((l) => String(l.empId).toLowerCase() === String(emp.id).toLowerCase())
+    ? filterLeavesForMonth(
+        appState.leaves.filter((l) => String(l.empId).toLowerCase() === String(emp.id).toLowerCase()),
+        activeMonthStr
+      )
     : [];
 
   const allowExport = hasPermission(appState, role, 'showSalaryCutExport');
@@ -4454,6 +4473,7 @@ function initApp() {
   document.getElementById('tab-admin-login').addEventListener('click', () => switchLoginTab('admin', true));
 
   document.getElementById('login-lang-select').addEventListener('change', (e) => {
+    loginLangManuallyChosen = true;
     currentLang = e.target.value;
     applyStaticLoginTranslations();
   });
@@ -4517,7 +4537,7 @@ function initApp() {
     activeMobileTab = 'all';
     saveSession(sessionUser);
     const loginDropdown = document.getElementById('login-lang-select').value;
-    currentLang = loginDropdown || getDefaultLanguageForRole(sessionUser.role);
+    currentLang = loginLangManuallyChosen ? (loginDropdown || 'en') : getDefaultLanguageForRole(sessionUser);
     showToast(
       tr('welcomeToast', {
         name: formatUiDisplayName(sessionUser.name, sessionUser.role),
@@ -4571,7 +4591,9 @@ function initApp() {
     currentLang =
       sessionUser.role === ROLES.SUPER_ADMIN
         ? 'en'
-        : adminLoginLang || getDefaultLanguageForRole(sessionUser.role);
+        : loginLangManuallyChosen
+        ? (adminLoginLang || 'en')
+        : getDefaultLanguageForRole(sessionUser);
     showToast(tr('adminAuthToast'), 'success');
     renderRoot({ preserveScroll: false });
     await refreshFromLiveBackend(true);
@@ -4860,7 +4882,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=36', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=37', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=36';
+} from './config.js?v=37';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -2096,4 +2096,33 @@ export function buildExperienceLetterData(empOrInput = {}, overrides = {}) {
     clinicName: 'Derma Redefined By Dr. Sampurna',
     clinicAddress: 'A64, G2, Ramprastha Colony, Ghaziabad, Uttar Pradesh – 201011, India',
   };
+}
+
+export function filterLeavesForMonth(leaves = [], activeYm = '') {
+  const ym = String(activeYm || '').trim();
+  const list = Array.isArray(leaves) ? leaves : [];
+  const m = ym.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return list;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const monthStart = `${ym}-01`;
+  const monthEnd = `${ym}-${String(getDaysInMonth(year, month)).padStart(2, '0')}`;
+  return list.filter((lv) => {
+    const startYmd = normalizeDateToYmd(lv?.startDate || '');
+    const endYmd = normalizeDateToYmd(lv?.endDate || lv?.startDate || '');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(startYmd) && /^\d{4}-\d{2}-\d{2}$/.test(endYmd)) {
+      return startYmd <= monthEnd && endYmd >= monthStart;
+    }
+    if (Number.isFinite(Number(lv?.year)) && Number.isFinite(Number(lv?.month))) {
+      return Number(lv.year) === year && Number(lv.month) === month;
+    }
+    return false;
+  });
+}
+
+export function filterAttendanceRequestsForMonth(requests = [], activeYm = '') {
+  const ym = String(activeYm || '').trim();
+  const list = Array.isArray(requests) ? requests : [];
+  if (!/^\d{4}-\d{2}$/.test(ym)) return list;
+  return list.filter((req) => normalizeDateToYmd(req?.date || '').startsWith(ym));
 }

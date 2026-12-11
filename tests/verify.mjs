@@ -67,6 +67,8 @@ import {
   getRoleSpecificLetterDuties,
   buildOfferLetterData,
   buildExperienceLetterData,
+  filterLeavesForMonth,
+  filterAttendanceRequestsForMonth,
   formatIndianNumberWords,
   formatOrdinalLongDate,
   formatUiRoleLabel,
@@ -137,11 +139,19 @@ function runTests() {
     assert.ok(emp.passwordHash.startsWith('sha256$'));
   }
 
-  // 1. Multi-language defaults & switching
+  // 1. Multi-language defaults & switching (English default; Hinglish ONLY for Housekeeping)
   assert.equal(getDefaultLanguageForLoginTab('admin'), 'en');
-  assert.equal(getDefaultLanguageForLoginTab('normal'), 'hinglish');
+  assert.equal(getDefaultLanguageForLoginTab('normal'), 'en');
   assert.equal(getDefaultLanguageForRole(ROLES.SUPER_ADMIN), 'en');
-  assert.equal(getDefaultLanguageForRole(ROLES.STAFF), 'hinglish');
+  assert.equal(getDefaultLanguageForRole(ROLES.OWNER), 'en');
+  assert.equal(getDefaultLanguageForRole(ROLES.SENIOR_MANAGER), 'en');
+  assert.equal(getDefaultLanguageForRole(ROLES.MANAGER), 'en');
+  assert.equal(getDefaultLanguageForRole(ROLES.COORDINATOR), 'en');
+  assert.equal(getDefaultLanguageForRole(ROLES.STAFF), 'en');
+  assert.equal(getDefaultLanguageForRole({ role: ROLES.STAFF, department: 'Front Desk' }), 'en');
+  assert.equal(getDefaultLanguageForRole({ role: ROLES.STAFF, department: 'House Keeping' }), 'hinglish');
+  assert.equal(getDefaultLanguageForRole({ role: ROLES.STAFF, department: 'Housekeeping' }), 'hinglish');
+  assert.equal(getDefaultLanguageForRole(ROLES.STAFF, 'Housekeeping'), 'hinglish');
   assert.notEqual(t('hi', 'loginBtn'), t('en', 'loginBtn'));
   assert.notEqual(t('hinglish', 'loginBtn'), t('hi', 'loginBtn'));
 
@@ -677,7 +687,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v36'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v37'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1094,7 +1104,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=36"));
+  assert.ok(appJs.includes("./leave-engine.js?v=37"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1333,14 +1343,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v36'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v37'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=36') && appJs.includes('./leave-engine.js?v=36'));
+  assert.ok(appJs.includes('./sw.js?v=37') && appJs.includes('./leave-engine.js?v=37'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1897,6 +1907,32 @@ function runTests() {
   assert.ok(css.includes('.letter-doc-sheet') && css.includes('.experience-letter-sheet') && css.includes('body.printing-letter-doc') && css.includes('@page letter-doc') && css.includes('margin: 10mm 12mm;'));
   assert.ok(css.includes('.exp-details-table') && css.includes('.exp-signoff-block') && css.includes('--offer-print-zoom'));
   assert.ok(codeGs.includes('handleIssueOfferLetter_') && codeGs.includes('handleIssueExperienceLetter_') && codeGs.includes("'issueExperienceLetter'") && codeGs.includes('canActorIssueLetter_'));
+
+  // 21. Active Month Auto-Filter for Leave History & Missed Check-In / Regularization History (No Extra Dropdown, v37)
+  const multiMonthLeaves = [
+    { id: 'LV-NOV', startDate: '2026-11-28', endDate: '2026-11-29', year: 2026, month: 11 },
+    { id: 'LV-CROSS', startDate: '2026-11-30', endDate: '2026-12-02', year: 2026, month: 11 },
+    { id: 'LV-DEC', startDate: '2026-12-09', endDate: '2026-12-09', year: 2026, month: 12 },
+    { id: 'LV-JAN', startDate: '2027-01-05', endDate: '2027-01-05', year: 2027, month: 1 },
+  ];
+  assert.deepEqual(filterLeavesForMonth(multiMonthLeaves, '2026-11').map((l) => l.id), ['LV-NOV', 'LV-CROSS']);
+  assert.deepEqual(filterLeavesForMonth(multiMonthLeaves, '2026-12').map((l) => l.id), ['LV-CROSS', 'LV-DEC']);
+  assert.deepEqual(filterLeavesForMonth(multiMonthLeaves, '2027-01').map((l) => l.id), ['LV-JAN']);
+
+  const multiMonthReqs = [
+    { id: 'REQ-NOV', date: '2026-11-25' },
+    { id: 'REQ-DEC-1', date: '2026-12-04' },
+    { id: 'REQ-DEC-2', date: '2026-12-11' },
+    { id: 'REQ-JAN', date: '2027-01-02' },
+  ];
+  assert.deepEqual(filterAttendanceRequestsForMonth(multiMonthReqs, '2026-11').map((r) => r.id), ['REQ-NOV']);
+  assert.deepEqual(filterAttendanceRequestsForMonth(multiMonthReqs, '2026-12').map((r) => r.id), ['REQ-DEC-1', 'REQ-DEC-2']);
+  assert.deepEqual(filterAttendanceRequestsForMonth(multiMonthReqs, '2027-01').map((r) => r.id), ['REQ-JAN']);
+
+  assert.ok(appJs.includes('filterLeavesForMonth(') && appJs.includes('filterAttendanceRequestsForMonth('));
+  assert.equal(appJs.includes('leave-history-month-select'), false);
+  assert.equal(appJs.includes('att-req-month-select'), false);
+  assert.ok(appJs.includes('loginLangManuallyChosen'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
     const content = fs.readFileSync(path.join(rootDir, 'js', jsFile), 'utf8');

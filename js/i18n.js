@@ -4,12 +4,18 @@ export const LANGUAGES = {
   hinglish: { code: 'hinglish', label: 'Hinglish' },
 };
 
-export function getDefaultLanguageForLoginTab(mode) {
-  return mode === 'admin' ? 'en' : 'hinglish';
+export function getDefaultLanguageForLoginTab(_mode) {
+  return 'en';
 }
 
-export function getDefaultLanguageForRole(role) {
-  return role === 'Super Admin' ? 'en' : 'hinglish';
+export function getDefaultLanguageForRole(roleOrUser, department = '') {
+  if (roleOrUser && typeof roleOrUser === 'object') {
+    const r = String(roleOrUser.role || '').trim().toLowerCase();
+    const d = String(roleOrUser.department || '').trim().toLowerCase();
+    return /house\s*keep|housekeeping/.test(`${r} ${d}`) ? 'hinglish' : 'en';
+  }
+  const combined = `${String(roleOrUser || '').trim()} ${String(department || '').trim()}`.toLowerCase();
+  return /house\s*keep|housekeeping/.test(combined) ? 'hinglish' : 'en';
 }
 
 const DICT = {
