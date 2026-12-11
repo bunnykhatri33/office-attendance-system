@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=34';
+} from './config.js?v=35';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -1741,23 +1741,34 @@ export const DEFAULT_EXPERIENCE_CONDUCT_NOTE =
   'During their tenure, their conduct, dedication, and professional performance were found to be sincere and satisfactory. They are relieved from their duties upon completion of proper handover, and we wish them success in all future endeavors.';
 
 export const LETTER_DESIGNATION_PRESETS = [
-  'Social Media Executive',
-  'Social Media Manager',
-  'Content Creator',
-  'Front Desk',
-  'Front Desk Manager',
-  'Clinic Staff Coordinator',
+  'Owner',
+  'Senior Manager',
   'Manager',
-  'Skin Therapist',
+  'Clinic Staff Coordinator',
+  'Front Desk Manager',
+  'Front Desk',
   'Senior Therapist',
-  'Housekeeping',
+  'Skin Therapist',
   'Laser Technician',
   'Nurse',
   'Pharmacist',
-  'Clinic Operations',
+  'Social Media Executive',
+  'Housekeeping',
 ];
 
 export const ROLE_LETTER_PARAGRAPHS = {
+  OWNER: {
+    offer:
+      'Your role will involve executive oversight of clinic vision, strategic governance, quality and medical compliance standards, senior leadership guidance, and sustainable clinic growth.',
+    experience:
+      'During their tenure with us, {name} provided executive oversight of clinic governance, strategic direction, quality compliance, and long-term clinic growth.',
+  },
+  SENIOR_MANAGER: {
+    offer:
+      'Your role will involve providing senior leadership by overseeing multi-team clinic operations, guiding managers, coordinators, clinical and therapy staff, front desk, and support teams, driving operational KPIs and service quality, monitoring budgets, inventory, and compliance, and ensuring high patient satisfaction and smooth clinic execution.',
+    experience:
+      'During their tenure with us, {name} led overall clinic operations and cross-functional teams, drove performance targets and operational efficiency, oversaw budgets, inventory, and clinic quality standards, and contributed to consistent clinic growth and patient satisfaction.',
+  },
   SOCIAL_MEDIA: {
     offer:
       "Your role will involve managing the clinic's official social media handles, planning and creating engaging reels, posts, and educational skincare and aesthetic content, coordinating content shoots with doctors and the clinical team (with due patient consent), and tracking online engagement and brand presence.",
@@ -1826,45 +1837,77 @@ export const ROLE_LETTER_PARAGRAPHS = {
   },
 };
 
-export function resolveLetterDesignationProfileKey(designation = '', role = '') {
-  const combined = `${String(designation || '').trim()} ${String(role || '').trim()}`.toLowerCase();
-  const desigLower = String(designation || '').trim().toLowerCase();
-  const roleLower = String(role || '').trim().toLowerCase();
-
-  if (/(social\s*media|content\s*creator|\bsmm\b)/.test(combined)) return 'SOCIAL_MEDIA';
-  if (/(front\s*desk\s*manager|front\s*office\s*manager)/.test(combined)) return 'FRONT_DESK_MANAGER';
-  if (/(front\s*desk|receptionist|reception)/.test(combined)) return 'FRONT_DESK';
-  if (
-    /(clinic\s*staff\s*coordinator|staff\s*coordinator|clinic\s*coordinator|\bcoordinator\b)/.test(desigLower) ||
-    roleLower === 'coordinator'
-  ) {
+function matchSingleDesignationToken(tokenLower = '') {
+  const t = String(tokenLower || '').trim().toLowerCase();
+  if (!t) return null;
+  if (/(social\s*media|content\s*creator|\bsmm\b)/.test(t)) return 'SOCIAL_MEDIA';
+  if (/(front\s*desk\s*manager|front\s*office\s*manager)/.test(t)) return 'FRONT_DESK_MANAGER';
+  if (/(front\s*desk|receptionist|reception)/.test(t)) return 'FRONT_DESK';
+  if (/(senior\s*manager|sr\.?\s*manager)/.test(t)) return 'SENIOR_MANAGER';
+  if (/(clinic\s*staff\s*coordinator|staff\s*coordinator|clinic\s*coordinator|\bcoordinator\b)/.test(t)) {
     return 'COORDINATOR';
   }
-  if (/(senior\s*therapist|sr\.?\s*therapist|senior\s*aesthetic)/.test(combined)) return 'SENIOR_THERAPIST';
-  if (/(skin\s*therapist|aesthetic\s*therapist|\btherapist\b)/.test(combined)) return 'SKIN_THERAPIST';
-  if (/(house\s*keep|housekeeping)/.test(combined)) return 'HOUSEKEEPING';
-  if (/(laser\s*tech|laser)/.test(combined)) return 'LASER_TECHNICIAN';
-  if (/\bnurse\b/.test(combined)) return 'NURSE';
-  if (/(pharmacist|pharmacy)/.test(combined)) return 'PHARMACIST';
-  if (
-    roleLower === 'manager' ||
-    roleLower === 'senior manager' ||
-    /\bmanager\b/.test(desigLower)
-  ) {
-    return 'MANAGER';
+  if (/(senior\s*therapist|sr\.?\s*therapist|senior\s*aesthetic)/.test(t)) return 'SENIOR_THERAPIST';
+  if (/(skin\s*therapist|aesthetic\s*therapist|\btherapist\b)/.test(t)) return 'SKIN_THERAPIST';
+  if (/(house\s*keep|housekeeping)/.test(t)) return 'HOUSEKEEPING';
+  if (/(laser\s*tech|laser)/.test(t)) return 'LASER_TECHNICIAN';
+  if (/\bnurse\b/.test(t)) return 'NURSE';
+  if (/(pharmacist|pharmacy)/.test(t)) return 'PHARMACIST';
+  if (/\bowner\b/.test(t)) return 'OWNER';
+  if (/\bmanager\b/.test(t)) return 'MANAGER';
+  return null;
+}
+
+export function resolveLetterDesignationProfileKeys(designation = '', role = '') {
+  const desigRaw = String(designation || '').trim();
+  const roleLower = String(role || '').trim().toLowerCase();
+  const tokens = desigRaw
+    .split(/[,;/|+&]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const keys = [];
+  for (const tok of tokens) {
+    const k = matchSingleDesignationToken(tok);
+    if (k && !keys.includes(k)) keys.push(k);
   }
-  return 'DEFAULT';
+  if (keys.length === 0 && desigRaw) {
+    const k = matchSingleDesignationToken(desigRaw);
+    if (k && !keys.includes(k)) keys.push(k);
+  }
+  if (roleLower === 'senior manager' && !keys.includes('SENIOR_MANAGER')) {
+    if (keys.length === 0) keys.push('SENIOR_MANAGER');
+    else if (keys.includes('MANAGER')) {
+      keys[keys.indexOf('MANAGER')] = 'SENIOR_MANAGER';
+    }
+  } else if (roleLower === 'coordinator' && keys.length === 0) {
+    keys.push('COORDINATOR');
+  } else if (roleLower === 'manager' && keys.length === 0) {
+    keys.push('MANAGER');
+  } else if (roleLower === 'owner' && keys.length === 0) {
+    keys.push('OWNER');
+  }
+  return keys.length > 0 ? keys : ['DEFAULT'];
+}
+
+export function resolveLetterDesignationProfileKey(designation = '', role = '') {
+  return resolveLetterDesignationProfileKeys(designation, role)[0] || 'DEFAULT';
 }
 
 export function getRoleSpecificLetterDuties(designation = '', role = '', candidateName = 'Employee', mode = 'offer') {
-  const key = resolveLetterDesignationProfileKey(designation, role);
+  const keys = resolveLetterDesignationProfileKeys(designation, role);
   const safeName = String(candidateName || 'Employee').trim() || 'Employee';
-  const entry = ROLE_LETTER_PARAGRAPHS[key];
-  if (mode === 'experience') {
-    const raw = entry?.experience || DEFAULT_EXPERIENCE_LETTER_DUTIES;
-    return raw.replace(/\{name\}/g, safeName);
+  const paragraphs = [];
+  for (const key of keys) {
+    const entry = ROLE_LETTER_PARAGRAPHS[key];
+    if (mode === 'experience') {
+      const raw = entry?.experience || DEFAULT_EXPERIENCE_LETTER_DUTIES;
+      paragraphs.push(raw.replace(/\{name\}/g, safeName));
+    } else {
+      paragraphs.push(entry?.offer || DEFAULT_OFFER_LETTER_DUTIES);
+    }
   }
-  return entry?.offer || DEFAULT_OFFER_LETTER_DUTIES;
+  return paragraphs.join(' ');
 }
 
 export function canActorIssueOfferLetter(actorOrRole) {

@@ -63,6 +63,7 @@ import {
   canActorIssueLetter,
   LETTER_DESIGNATION_PRESETS,
   resolveLetterDesignationProfileKey,
+  resolveLetterDesignationProfileKeys,
   getRoleSpecificLetterDuties,
   buildOfferLetterData,
   buildExperienceLetterData,
@@ -676,7 +677,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v34'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v35'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1093,7 +1094,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=34"));
+  assert.ok(appJs.includes("./leave-engine.js?v=35"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1332,14 +1333,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v34'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v35'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=34') && appJs.includes('./leave-engine.js?v=34'));
+  assert.ok(appJs.includes('./sw.js?v=35') && appJs.includes('./leave-engine.js?v=35'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1784,7 +1785,24 @@ function runTests() {
   assert.equal(formatOrdinalLongDate('2026-12-11'), '11th December 2026');
   assert.equal(formatOrdinalLongDate('2026-12-22'), '22nd December 2026');
 
-  assert.ok(LETTER_DESIGNATION_PRESETS.includes('Social Media Executive') && LETTER_DESIGNATION_PRESETS.includes('Front Desk Manager') && LETTER_DESIGNATION_PRESETS.includes('Clinic Staff Coordinator'));
+  assert.deepEqual(LETTER_DESIGNATION_PRESETS, [
+    'Owner',
+    'Senior Manager',
+    'Manager',
+    'Clinic Staff Coordinator',
+    'Front Desk Manager',
+    'Front Desk',
+    'Senior Therapist',
+    'Skin Therapist',
+    'Laser Technician',
+    'Nurse',
+    'Pharmacist',
+    'Social Media Executive',
+    'Housekeeping',
+  ]);
+  assert.equal(resolveLetterDesignationProfileKey('Owner', ROLES.OWNER), 'OWNER');
+  assert.equal(resolveLetterDesignationProfileKey('Senior Manager', ROLES.SENIOR_MANAGER), 'SENIOR_MANAGER');
+  assert.equal(resolveLetterDesignationProfileKey('Clinic Operations', ROLES.SENIOR_MANAGER), 'SENIOR_MANAGER');
   assert.equal(resolveLetterDesignationProfileKey('Social Media Executive', ROLES.STAFF), 'SOCIAL_MEDIA');
   assert.equal(resolveLetterDesignationProfileKey('Content Creator', ROLES.STAFF), 'SOCIAL_MEDIA');
   assert.equal(resolveLetterDesignationProfileKey('Front Desk Manager', ROLES.MANAGER), 'FRONT_DESK_MANAGER');
@@ -1798,6 +1816,30 @@ function runTests() {
   assert.equal(resolveLetterDesignationProfileKey('Pharmacist', ROLES.STAFF), 'PHARMACIST');
   assert.equal(resolveLetterDesignationProfileKey('Clinic Operations', ROLES.MANAGER), 'MANAGER');
   assert.equal(resolveLetterDesignationProfileKey('Custom Specialist', ROLES.STAFF), 'DEFAULT');
+
+  // Senior Manager Offer + Experience Letter content + Multi-Select role combination
+  const srMgrOffer = buildOfferLetterData({
+    name: 'Vikram',
+    role: ROLES.SENIOR_MANAGER,
+    department: 'Senior Manager',
+    joinDate: '2026-12-12',
+    monthlySalary: 65000,
+  });
+  assert.ok(srMgrOffer.roleDuties.toLowerCase().includes('senior leadership') && srMgrOffer.roleDuties.toLowerCase().includes('multi-team') && srMgrOffer.roleDuties.toLowerCase().includes('budgets'));
+  const srMgrExp = buildExperienceLetterData({
+    name: 'Vikram',
+    empCode: 'EMP022',
+    role: ROLES.SENIOR_MANAGER,
+    department: 'Senior Manager',
+    joinDate: '2024-06-01',
+    lastWorkingDate: '2026-12-11',
+  });
+  assert.ok(srMgrExp.experienceDuties.includes('Vikram') && srMgrExp.experienceDuties.toLowerCase().includes('cross-functional') && srMgrExp.experienceDuties.toLowerCase().includes('growth'));
+
+  assert.deepEqual(resolveLetterDesignationProfileKeys('Senior Manager, Front Desk Manager', ROLES.SENIOR_MANAGER), ['SENIOR_MANAGER', 'FRONT_DESK_MANAGER']);
+  const combinedSrDuties = getRoleSpecificLetterDuties('Senior Manager, Social Media Executive', ROLES.SENIOR_MANAGER, 'Vikram', 'offer');
+  assert.ok(combinedSrDuties.toLowerCase().includes('senior leadership') && combinedSrDuties.toLowerCase().includes('social media handles'));
+  assert.ok(appJs.includes('new-emp-dept-multiselect') && appJs.includes('data-dept-opt'));
 
   // Role-specific paragraph constraints
   const smOffer = buildOfferLetterData({ name: 'Riya', role: ROLES.STAFF, department: 'Social Media Executive', joinDate: '2026-12-11', monthlySalary: 25000 });

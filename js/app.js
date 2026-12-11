@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=34';
+} from './config.js?v=35';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=34';
+} from './i18n.js?v=35';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -64,7 +64,7 @@ import {
   isExplicitNoCompOffRecord,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=34';
+} from './leave-engine.js?v=35';
 import {
   loadState,
   saveState,
@@ -100,7 +100,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=34';
+} from './storage.js?v=35';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -3177,12 +3177,24 @@ function renderUserManagementSection(allowManage) {
               .join('')}
           </select>
         </div>
-        <div class="form-group" style="margin-bottom:0">
-          <label for="new-emp-dept">${escapeHtml(tr('departmentLabel'))}</label>
+        <div class="form-group" style="margin-bottom:0;grid-column:span 2">
+          <label for="new-emp-dept">${escapeHtml(tr('departmentLabel'))} (Multi-Select / Custom)</label>
           <input id="new-emp-dept" type="text" list="dept-designation-presets" value="${escapeHtml(editingTarget ? editingTarget.department : 'Clinic Operations')}" required />
           <datalist id="dept-designation-presets">
             ${LETTER_DESIGNATION_PRESETS.map((d) => `<option value="${escapeHtml(d)}"></option>`).join('')}
           </datalist>
+          <div id="new-emp-dept-multiselect" class="dept-multiselect-box" role="group" aria-label="Department Multi-Select (13 Options)">
+            ${(() => {
+              const curTokens = String(editingTarget ? editingTarget.department : '')
+                .split(/[,;/|+&]+/)
+                .map((s) => s.trim().toLowerCase())
+                .filter(Boolean);
+              return LETTER_DESIGNATION_PRESETS.map((d) => {
+                const isChecked = curTokens.includes(d.toLowerCase());
+                return `<label class="dept-chip-option"><input type="checkbox" data-dept-opt="${escapeHtml(d)}" ${isChecked ? 'checked' : ''} /><span>${escapeHtml(d)}</span></label>`;
+              }).join('');
+            })()}
+          </div>
         </div>
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-shift-start">${escapeHtml(tr('shiftStartLabel'))}</label>
@@ -3853,6 +3865,36 @@ function bindSharedManagementEvents() {
   document.getElementById('btn-sync-users')?.addEventListener('click', () => {
     refreshFromLiveBackend(false);
   });
+
+  const deptInputEl = document.getElementById('new-emp-dept');
+  const deptChecks = Array.from(document.querySelectorAll('#new-emp-dept-multiselect [data-dept-opt]'));
+  if (deptInputEl && deptChecks.length) {
+    const presetLowerSet = new Set(LETTER_DESIGNATION_PRESETS.map((d) => d.toLowerCase()));
+    deptChecks.forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const selectedPresets = deptChecks
+          .filter((el) => el.checked)
+          .map((el) => el.getAttribute('data-dept-opt'))
+          .filter(Boolean);
+        const existingCustomTokens = String(deptInputEl.value || '')
+          .split(/[,;/|+&]+/)
+          .map((s) => s.trim())
+          .filter((tok) => tok && tok.toLowerCase() !== 'clinic operations' && !presetLowerSet.has(tok.toLowerCase()));
+        const combined = [...selectedPresets, ...existingCustomTokens];
+        deptInputEl.value = combined.length ? combined.join(', ') : 'Clinic Operations';
+      });
+    });
+    deptInputEl.addEventListener('input', () => {
+      const curTokens = String(deptInputEl.value || '')
+        .split(/[,;/|+&]+/)
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      deptChecks.forEach((cb) => {
+        const opt = String(cb.getAttribute('data-dept-opt') || '').toLowerCase();
+        cb.checked = curTokens.includes(opt);
+      });
+    });
+  }
 
   document.getElementById('user-mgmt-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -4782,7 +4824,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=34', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=35', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });
