@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=32';
+} from './config.js?v=34';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -1732,7 +1732,140 @@ export function calculateSalarySlipBreakdown(reportRow, overrides = {}) {
 }
 
 export const DEFAULT_OFFER_LETTER_DUTIES =
-  'Your role will involve assisting in clinical procedures, supporting the doctor and treatment team, maintaining patient records, ensuring proper hygiene and sterilisation protocols, handling clinical equipment, and providing appropriate patient care in accordance with the standards of our clinic.';
+  'Your role will involve performing your assigned clinical and operational responsibilities diligently, maintaining accurate clinic records, upholding hygiene and patient-care protocols, handling equipment responsibly, and adhering to all standards of our clinic.';
+
+export const DEFAULT_EXPERIENCE_LETTER_DUTIES =
+  'During their tenure with us, {name} carried out their assigned clinical and operational responsibilities diligently, maintained accurate records, upheld clinic hygiene and patient-service protocols, and supported the clinic team effectively.';
+
+export const DEFAULT_EXPERIENCE_CONDUCT_NOTE =
+  'During their tenure, their conduct, dedication, and professional performance were found to be sincere and satisfactory. They are relieved from their duties upon completion of proper handover, and we wish them success in all future endeavors.';
+
+export const LETTER_DESIGNATION_PRESETS = [
+  'Social Media Executive',
+  'Social Media Manager',
+  'Content Creator',
+  'Front Desk',
+  'Front Desk Manager',
+  'Clinic Staff Coordinator',
+  'Manager',
+  'Skin Therapist',
+  'Senior Therapist',
+  'Housekeeping',
+  'Laser Technician',
+  'Nurse',
+  'Pharmacist',
+  'Clinic Operations',
+];
+
+export const ROLE_LETTER_PARAGRAPHS = {
+  SOCIAL_MEDIA: {
+    offer:
+      "Your role will involve managing the clinic's official social media handles, planning and creating engaging reels, posts, and educational skincare and aesthetic content, coordinating content shoots with doctors and the clinical team (with due patient consent), and tracking online engagement and brand presence.",
+    experience:
+      "During their tenure with us, {name} managed the clinic's official social media handles, planned and produced engaging reels, posts, and educational skincare and aesthetic content, coordinated shoots with doctors and the clinical team with due patient consent, and tracked online engagement and overall brand presence.",
+  },
+  FRONT_DESK_MANAGER: {
+    offer:
+      'Your role will involve managing client billing, cash, and payment collections accurately, maintaining daily collection and billing records, supervising the front-desk team, and ensuring smooth front-office workflows and guest coordination.',
+    experience:
+      'During their tenure with us, {name} managed client billing, cash, and payment collections accurately, maintained daily collection and billing records, supervised the front-desk team, and ensured smooth and efficient front-office workflows.',
+  },
+  FRONT_DESK: {
+    offer:
+      'Your role will involve managing clinic reception, handling walk-in and telephone inquiries politely, scheduling appointments and patient follow-ups, and maintaining front-desk patient guidance and visitor logs in accordance with clinic standards.',
+    experience:
+      'During their tenure with us, {name} managed clinic reception, attended walk-in and telephone inquiries politely, handled appointment bookings and patient follow-ups, and maintained organized front-desk patient guidance and reception logs.',
+  },
+  COORDINATOR: {
+    offer:
+      'Your role will involve overseeing clinic operations, tracking staff attendance, managing housekeeping staff, maintaining schedules and service records for clinic machines and equipment, monitoring treatment room stock levels, and coordinating clinic upkeep and timely issue resolution.',
+    experience:
+      'During their tenure with us, {name} oversaw day-to-day clinic operations, tracked staff attendance, managed housekeeping staff, maintained service schedules and records for clinic machines and equipment, monitored treatment room stock, and coordinated clinic-wide operational improvements.',
+  },
+  MANAGER: {
+    offer:
+      'Your role will involve leading clinic operations, managing and mentoring staff teams, driving departmental KPIs and targets, overseeing clinic inventory and operational governance, and ensuring exceptional patient service excellence.',
+    experience:
+      'During their tenure with us, {name} led clinic operations, managed staff performance, drove KPIs and clinic targets, oversaw inventory and operational governance, and ensured consistent patient service excellence.',
+  },
+  SENIOR_THERAPIST: {
+    offer:
+      'Your role will involve performing senior aesthetic and skin treatments with clinical precision, guiding and mentoring junior and skin therapists, upholding treatment quality and protocol compliance, and ensuring smooth session execution.',
+    experience:
+      'During their tenure with us, {name} performed senior aesthetic and skin treatments, guided and mentored junior and skin therapists, upheld treatment quality and clinical protocol compliance, and ensured smooth end-to-end session execution.',
+  },
+  SKIN_THERAPIST: {
+    offer:
+      'Your role will involve performing skin and aesthetic therapies under clinical guidance, assisting clients with pre- and post-treatment care instructions, maintaining strict room hygiene and sterilisation standards, and ensuring client comfort during every session.',
+    experience:
+      'During their tenure with us, {name} delivered skin and aesthetic therapies under clinical guidance, supported clients with pre- and post-treatment care, maintained strict hygiene and sterilisation standards, and ensured high client comfort.',
+  },
+  HOUSEKEEPING: {
+    offer:
+      'Your role will involve maintaining clinic cleanliness, sanitizing treatment rooms and common areas regularly, managing waste disposal and utility upkeep, and upholding clinic hygiene standards at all times.',
+    experience:
+      'During their tenure with us, {name} maintained thorough clinic cleanliness, regularly sanitized treatment rooms and common areas, supported waste disposal and utility upkeep, and upheld high clinic hygiene standards.',
+  },
+  LASER_TECHNICIAN: {
+    offer:
+      'Your role will involve performing laser procedures under medical supervision, verifying machine safety and operational readiness, adhering strictly to sterilisation and protective safety protocols, and delivering attentive client care.',
+    experience:
+      'During their tenure with us, {name} carried out laser procedures under medical supervision, ensured machine safety and readiness, strictly followed sterilisation and protection protocols, and provided attentive client care.',
+  },
+  NURSE: {
+    offer:
+      'Your role will involve assisting in clinical procedures, caring for patients and monitoring vitals, handling clinical equipment and medication support under doctor guidance, and maintaining accurate medical records and sterilisation protocols.',
+    experience:
+      'During their tenure with us, {name} assisted in clinical procedures, provided attentive patient care and vitals monitoring, handled clinical equipment and medication support under doctor guidance, and maintained accurate medical records.',
+  },
+  PHARMACIST: {
+    offer:
+      'Your role will involve managing pharmacy inventory and stock control, ensuring accurate dispensing of prescribed formulations, maintaining proper storage and expiry compliance, handling pharmacy billing and stock records, and offering clear medication guidance.',
+    experience:
+      'During their tenure with us, {name} managed pharmacy inventory and stock control, performed accurate dispensing of prescriptions, maintained strict storage and expiry compliance, handled pharmacy billing and records, and provided clear medication guidance.',
+  },
+};
+
+export function resolveLetterDesignationProfileKey(designation = '', role = '') {
+  const combined = `${String(designation || '').trim()} ${String(role || '').trim()}`.toLowerCase();
+  const desigLower = String(designation || '').trim().toLowerCase();
+  const roleLower = String(role || '').trim().toLowerCase();
+
+  if (/(social\s*media|content\s*creator|\bsmm\b)/.test(combined)) return 'SOCIAL_MEDIA';
+  if (/(front\s*desk\s*manager|front\s*office\s*manager)/.test(combined)) return 'FRONT_DESK_MANAGER';
+  if (/(front\s*desk|receptionist|reception)/.test(combined)) return 'FRONT_DESK';
+  if (
+    /(clinic\s*staff\s*coordinator|staff\s*coordinator|clinic\s*coordinator|\bcoordinator\b)/.test(desigLower) ||
+    roleLower === 'coordinator'
+  ) {
+    return 'COORDINATOR';
+  }
+  if (/(senior\s*therapist|sr\.?\s*therapist|senior\s*aesthetic)/.test(combined)) return 'SENIOR_THERAPIST';
+  if (/(skin\s*therapist|aesthetic\s*therapist|\btherapist\b)/.test(combined)) return 'SKIN_THERAPIST';
+  if (/(house\s*keep|housekeeping)/.test(combined)) return 'HOUSEKEEPING';
+  if (/(laser\s*tech|laser)/.test(combined)) return 'LASER_TECHNICIAN';
+  if (/\bnurse\b/.test(combined)) return 'NURSE';
+  if (/(pharmacist|pharmacy)/.test(combined)) return 'PHARMACIST';
+  if (
+    roleLower === 'manager' ||
+    roleLower === 'senior manager' ||
+    /\bmanager\b/.test(desigLower)
+  ) {
+    return 'MANAGER';
+  }
+  return 'DEFAULT';
+}
+
+export function getRoleSpecificLetterDuties(designation = '', role = '', candidateName = 'Employee', mode = 'offer') {
+  const key = resolveLetterDesignationProfileKey(designation, role);
+  const safeName = String(candidateName || 'Employee').trim() || 'Employee';
+  const entry = ROLE_LETTER_PARAGRAPHS[key];
+  if (mode === 'experience') {
+    const raw = entry?.experience || DEFAULT_EXPERIENCE_LETTER_DUTIES;
+    return raw.replace(/\{name\}/g, safeName);
+  }
+  return entry?.offer || DEFAULT_OFFER_LETTER_DUTIES;
+}
 
 export function canActorIssueOfferLetter(actorOrRole) {
   const role =
@@ -1847,7 +1980,11 @@ export function buildOfferLetterData(empOrInput = {}, overrides = {}) {
   const monthlySalary = Math.max(0, Math.round(Number(salarySource) || 0));
   const salaryFormatted = `${toAsciiDigits(monthlySalary.toLocaleString('en-IN-u-nu-latn'))}/-`;
   const salaryWords = formatIndianNumberWords(monthlySalary);
-  const roleDuties = String(overrides.roleDuties || DEFAULT_OFFER_LETTER_DUTIES).trim() || DEFAULT_OFFER_LETTER_DUTIES;
+  const autoDuties = getRoleSpecificLetterDuties(designation, empOrInput?.role, name, 'offer');
+  const roleDuties =
+    overrides.roleDuties !== undefined && String(overrides.roleDuties).trim()
+      ? String(overrides.roleDuties).trim()
+      : autoDuties;
   const signatoryName = String(overrides.signatoryName || 'Dr. Sampurna Verma').trim() || 'Dr. Sampurna Verma';
   const signatoryTitle = String(overrides.signatoryTitle || 'Medical Director').trim() || 'Medical Director';
 
@@ -1861,6 +1998,55 @@ export function buildOfferLetterData(empOrInput = {}, overrides = {}) {
     salaryFormatted,
     salaryWords,
     roleDuties,
+    signatoryName,
+    signatoryTitle,
+    clinicHeaderUpper: 'DERMA REDEFINED BY DR SAMPURNA',
+    clinicName: 'Derma Redefined By Dr. Sampurna',
+    clinicAddress: 'A64, G2, Ramprastha Colony, Ghaziabad, Uttar Pradesh – 201011, India',
+  };
+}
+
+export function buildExperienceLetterData(empOrInput = {}, overrides = {}) {
+  const name = String(overrides.name ?? empOrInput?.name ?? '').trim() || 'Employee';
+  const designationRaw =
+    overrides.designation !== undefined
+      ? String(overrides.designation || '').trim()
+      : formatSlipDesignation(empOrInput?.role, empOrInput?.department);
+  const designation = designationRaw && designationRaw !== '-' ? designationRaw : String(empOrInput?.role || 'Staff').trim();
+  const rawCode = String(overrides.empCode ?? empOrInput?.empCode ?? empOrInput?.displayId ?? empOrInput?.id ?? '').trim();
+  const shplEmpId = formatShplEmpId(rawCode || 'EMP001');
+  const todayYmd = getLocalTodayYmd();
+  const joinDateRaw = normalizeDateToYmd(overrides.joinDate ?? empOrInput?.joinDate) || todayYmd;
+  const lastWorkingDateRaw =
+    normalizeDateToYmd(overrides.lastWorkingDate ?? empOrInput?.lastWorkingDate) || todayYmd;
+  const issueDateRaw = normalizeDateToYmd(overrides.issueDate) || todayYmd;
+  const joinDateFormatted = formatOrdinalLongDate(joinDateRaw);
+  const lastWorkingDateFormatted = formatOrdinalLongDate(lastWorkingDateRaw);
+  const issueDateFormatted = formatOrdinalLongDate(issueDateRaw);
+  const autoExpDuties = getRoleSpecificLetterDuties(designation, empOrInput?.role, name, 'experience');
+  const experienceDuties =
+    overrides.experienceDuties !== undefined && String(overrides.experienceDuties).trim()
+      ? String(overrides.experienceDuties).trim()
+      : autoExpDuties;
+  const conductNote =
+    overrides.conductNote !== undefined && String(overrides.conductNote).trim()
+      ? String(overrides.conductNote).trim()
+      : DEFAULT_EXPERIENCE_CONDUCT_NOTE;
+  const signatoryName = String(overrides.signatoryName || 'Dr. Sampurna Verma').trim() || 'Dr. Sampurna Verma';
+  const signatoryTitle = String(overrides.signatoryTitle || 'Medical Director').trim() || 'Medical Director';
+
+  return {
+    name,
+    shplEmpId,
+    designation,
+    joinDateRaw,
+    joinDateFormatted,
+    lastWorkingDateRaw,
+    lastWorkingDateFormatted,
+    issueDateRaw,
+    issueDateFormatted,
+    experienceDuties,
+    conductNote,
     signatoryName,
     signatoryTitle,
     clinicHeaderUpper: 'DERMA REDEFINED BY DR SAMPURNA',

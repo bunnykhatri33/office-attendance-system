@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=32';
+} from './config.js?v=34';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=32';
+} from './i18n.js?v=34';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -52,7 +52,10 @@ import {
   canEditPayrollControls,
   canActorIssueOfferLetter,
   canActorIssueLetter,
+  LETTER_DESIGNATION_PRESETS,
+  getRoleSpecificLetterDuties,
   buildOfferLetterData,
+  buildExperienceLetterData,
   formatIndianNumberWords,
   formatOrdinalLongDate,
   formatUiRoleLabel,
@@ -61,7 +64,7 @@ import {
   isExplicitNoCompOffRecord,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=32';
+} from './leave-engine.js?v=34';
 import {
   loadState,
   saveState,
@@ -97,7 +100,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=32';
+} from './storage.js?v=34';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -190,6 +193,7 @@ let editingUserId = null;
 let editingSalaryUserId = null;
 let lastAddedOfferEmpId = null;
 let activeOfferMeta = { empId: '', name: '', designation: '', joinDate: '' };
+let activeExpMeta = { empId: '', name: '', designation: '', joinDate: '', lastWorkingDate: '' };
 let deferredInstallPrompt = null;
 
 const COLLAPSED_SECTIONS_KEY = 'oas_collapsed_sections_v1';
@@ -662,7 +666,7 @@ function openOfferLetterModal(empOrDraft) {
       </div>
       <div>
         <label for="offer-input-designation">Designation</label>
-        <input id="offer-input-designation" type="text" value="${escapeHtml(offerBase.designation)}" />
+        <input id="offer-input-designation" type="text" list="dept-designation-presets" value="${escapeHtml(offerBase.designation)}" />
       </div>
       <div>
         <label for="offer-input-reporting-to">Reporting To</label>
@@ -683,14 +687,26 @@ function openOfferLetterModal(empOrDraft) {
     </div>
   `;
 
+  let offerDutiesManualEdit = false;
   const syncOfferPreview = () => {
+    const curName = document.getElementById('offer-input-name')?.value;
+    const curDesig = document.getElementById('offer-input-designation')?.value;
+    const dutiesInputEl = document.getElementById('offer-input-duties');
+    if (dutiesInputEl && !offerDutiesManualEdit) {
+      dutiesInputEl.value = getRoleSpecificLetterDuties(
+        curDesig ?? offerBase.designation,
+        targetEmp?.role || '',
+        curName ?? offerBase.name,
+        'offer'
+      );
+    }
     const updated = buildOfferLetterData(targetEmp, {
-      name: document.getElementById('offer-input-name')?.value,
-      designation: document.getElementById('offer-input-designation')?.value,
+      name: curName,
+      designation: curDesig,
       reportingTo: document.getElementById('offer-input-reporting-to')?.value,
       joinDate: document.getElementById('offer-input-doj')?.value,
       monthlySalary: document.getElementById('offer-input-salary')?.value,
-      roleDuties: document.getElementById('offer-input-duties')?.value,
+      roleDuties: dutiesInputEl?.value,
     });
     activeOfferMeta = {
       empId: String(targetEmp.id || ''),
@@ -704,18 +720,202 @@ function openOfferLetterModal(empOrDraft) {
     bodyEl.innerHTML = renderOfferLetterSheetHtml(updated);
   };
 
+  document.getElementById('offer-input-duties')?.addEventListener('input', () => {
+    offerDutiesManualEdit = true;
+    syncOfferPreview();
+  });
+
   [
     'offer-input-name',
     'offer-input-designation',
     'offer-input-reporting-to',
     'offer-input-doj',
     'offer-input-salary',
-    'offer-input-duties',
   ].forEach((inputId) => {
     document.getElementById(inputId)?.addEventListener('input', syncOfferPreview);
   });
 
   syncOfferPreview();
+  modal.classList.remove('hidden');
+}
+
+function renderExperienceLetterSheetHtml(exp) {
+  return `
+    <div class="offer-watermark-wrap letter-doc-watermark-wrap" aria-hidden="true">
+      <img src="icons/logo.png?v=17" alt="" class="offer-watermark-logo letter-doc-watermark-logo" />
+    </div>
+    <div class="offer-letter-content letter-doc-content">
+      <h2 class="offer-clinic-title letter-doc-title">${escapeHtml(exp.clinicHeaderUpper)}</h2>
+      <div class="offer-clinic-address letter-doc-address">${escapeHtml(exp.clinicAddress)}</div>
+
+      <div class="exp-meta-row">
+        <span>Employee ID: ${escapeHtml(exp.shplEmpId)}</span>
+        <span>Date: ${escapeHtml(exp.issueDateFormatted)}</span>
+      </div>
+
+      <h3 class="offer-letter-heading letter-doc-heading">Experience Letter</h3>
+      <p class="exp-concern-title">TO WHOMSOEVER IT MAY CONCERN</p>
+
+      <p>This is to certify that <strong>${escapeHtml(exp.name)}</strong> (Employee ID: <strong>${escapeHtml(exp.shplEmpId)}</strong>) was employed with <strong>${escapeHtml(exp.clinicName)}</strong> in the capacity of <strong>${escapeHtml(exp.designation)}</strong> from <strong>${escapeHtml(exp.joinDateFormatted)}</strong> to <strong>${escapeHtml(exp.lastWorkingDateFormatted)}</strong>.</p>
+
+      <p>${escapeHtml(exp.experienceDuties)}</p>
+
+      <p>${escapeHtml(exp.conductNote)}</p>
+
+      <div class="offer-acceptance-block">
+        <div class="offer-signoff letter-doc-signoff">
+          <p style="margin-bottom:8px">Warm regards,</p>
+          <p style="margin-bottom:18px">For <strong>${escapeHtml(exp.clinicName)}</strong></p>
+          <div><strong>${escapeHtml(exp.signatoryName)}</strong></div>
+          <div>${escapeHtml(exp.signatoryTitle)}</div>
+          <div>${escapeHtml(exp.clinicName)}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function openExperienceLetterModal(empOrDraft) {
+  if (!sessionUser || !canActorIssueLetter(sessionUser.role)) {
+    showToast('Restricted: Experience Letter access is only for Coordinator and above.', 'error');
+    return;
+  }
+  const modal = document.getElementById('experience-letter-modal');
+  const editorEl = document.getElementById('experience-letter-editor');
+  const bodyEl = document.getElementById('experience-letter-body');
+  const titleEl = document.getElementById('experience-letter-title');
+  if (!modal || !editorEl || !bodyEl) return;
+
+  const targetEmp =
+    typeof empOrDraft === 'string'
+      ? appState.employees.find((e) => String(e.id).toLowerCase() === String(empOrDraft).toLowerCase())
+      : empOrDraft;
+  if (!targetEmp) return;
+
+  const isExistingEmp = Boolean(
+    targetEmp.id &&
+      appState.employees.some((e) => String(e.id).toLowerCase() === String(targetEmp.id).toLowerCase())
+  );
+  if (isExistingEmp) {
+    const allowedTargetRoles = getAllowedCreatableRolesForActor(sessionUser.role);
+    const canSuperOrOwner =
+      (sessionUser.role === ROLES.SUPER_ADMIN || sessionUser.role === ROLES.OWNER) &&
+      targetEmp.role !== ROLES.SUPER_ADMIN &&
+      targetEmp.role !== ROLES.OWNER;
+    if (!allowedTargetRoles.includes(targetEmp.role) && !canSuperOrOwner) {
+      showToast(`Restricted: Your role cannot issue Experience Letter for ${targetEmp.role}.`, 'error');
+      return;
+    }
+  }
+
+  const resolvedEmpCode = getEmployeeDisplayCode(targetEmp, appState.employees);
+  const expBase = buildExperienceLetterData({ ...targetEmp, empCode: resolvedEmpCode });
+  activeExpMeta = {
+    empId: String(targetEmp.id || ''),
+    name: expBase.name,
+    designation: expBase.designation,
+    joinDate: expBase.joinDateRaw,
+    lastWorkingDate: expBase.lastWorkingDateRaw,
+  };
+
+  if (titleEl) {
+    titleEl.textContent = `Experience Letter — ${expBase.name} (${expBase.designation})`;
+  }
+
+  editorEl.innerHTML = `
+    <div class="offer-editor-grid">
+      <div>
+        <label for="exp-input-name">Employee Name</label>
+        <input id="exp-input-name" type="text" value="${escapeHtml(expBase.name)}" />
+      </div>
+      <div>
+        <label for="exp-input-designation">Designation</label>
+        <input id="exp-input-designation" type="text" list="dept-designation-presets" value="${escapeHtml(expBase.designation)}" />
+      </div>
+      <div>
+        <label for="exp-input-empid">Employee ID</label>
+        <input id="exp-input-empid" type="text" value="${escapeHtml(expBase.shplEmpId)}" />
+      </div>
+      <div>
+        <label for="exp-input-doj">Date of Joining</label>
+        <input id="exp-input-doj" type="date" value="${escapeHtml(expBase.joinDateRaw)}" />
+      </div>
+      <div>
+        <label for="exp-input-dol">Last Working Date</label>
+        <input id="exp-input-dol" type="date" value="${escapeHtml(expBase.lastWorkingDateRaw)}" />
+      </div>
+      <div>
+        <label for="exp-input-issue-date">Issue Date</label>
+        <input id="exp-input-issue-date" type="date" value="${escapeHtml(expBase.issueDateRaw)}" />
+      </div>
+      <div style="grid-column:1 / -1">
+        <label for="exp-input-duties">Role Responsibilities &amp; Tenure Paragraph</label>
+        <textarea id="exp-input-duties" rows="3">${escapeHtml(expBase.experienceDuties)}</textarea>
+      </div>
+      <div style="grid-column:1 / -1">
+        <label for="exp-input-conduct">Conduct &amp; Relieving Statement</label>
+        <textarea id="exp-input-conduct" rows="2">${escapeHtml(expBase.conductNote)}</textarea>
+      </div>
+    </div>
+  `;
+
+  let expDutiesManualEdit = false;
+  const syncExpPreview = () => {
+    const curName = document.getElementById('exp-input-name')?.value;
+    const curDesig = document.getElementById('exp-input-designation')?.value;
+    const dutiesEl = document.getElementById('exp-input-duties');
+    if (dutiesEl && !expDutiesManualEdit) {
+      dutiesEl.value = getRoleSpecificLetterDuties(
+        curDesig ?? expBase.designation,
+        targetEmp?.role || '',
+        curName ?? expBase.name,
+        'experience'
+      );
+    }
+    const updated = buildExperienceLetterData(
+      { ...targetEmp, empCode: resolvedEmpCode },
+      {
+        name: curName,
+        designation: curDesig,
+        empCode: document.getElementById('exp-input-empid')?.value,
+        joinDate: document.getElementById('exp-input-doj')?.value,
+        lastWorkingDate: document.getElementById('exp-input-dol')?.value,
+        issueDate: document.getElementById('exp-input-issue-date')?.value,
+        experienceDuties: dutiesEl?.value,
+        conductNote: document.getElementById('exp-input-conduct')?.value,
+      }
+    );
+    activeExpMeta = {
+      empId: String(targetEmp.id || ''),
+      name: updated.name,
+      designation: updated.designation,
+      joinDate: updated.joinDateRaw,
+      lastWorkingDate: updated.lastWorkingDateRaw,
+    };
+    if (titleEl) {
+      titleEl.textContent = `Experience Letter — ${updated.name} (${updated.designation})`;
+    }
+    bodyEl.innerHTML = renderExperienceLetterSheetHtml(updated);
+  };
+
+  document.getElementById('exp-input-duties')?.addEventListener('input', () => {
+    expDutiesManualEdit = true;
+    syncExpPreview();
+  });
+
+  [
+    'exp-input-name',
+    'exp-input-designation',
+    'exp-input-empid',
+    'exp-input-doj',
+    'exp-input-dol',
+    'exp-input-issue-date',
+    'exp-input-conduct',
+  ].forEach((inputId) => {
+    document.getElementById(inputId)?.addEventListener('input', syncExpPreview);
+  });
+
+  syncExpPreview();
   modal.classList.remove('hidden');
 }
 
@@ -752,6 +952,12 @@ function bindDashboardCommonEvents() {
     btn.addEventListener('click', () => {
       const empId = btn.getAttribute('data-open-offer');
       if (empId) openOfferLetterModal(empId);
+    });
+  });
+  document.querySelectorAll('[data-open-exp]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const empId = btn.getAttribute('data-open-exp');
+      if (empId) openExperienceLetterModal(empId);
     });
   });
 }
@@ -2973,7 +3179,10 @@ function renderUserManagementSection(allowManage) {
         </div>
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-dept">${escapeHtml(tr('departmentLabel'))}</label>
-          <input id="new-emp-dept" type="text" value="${escapeHtml(editingTarget ? editingTarget.department : 'Clinic Operations')}" required />
+          <input id="new-emp-dept" type="text" list="dept-designation-presets" value="${escapeHtml(editingTarget ? editingTarget.department : 'Clinic Operations')}" required />
+          <datalist id="dept-designation-presets">
+            ${LETTER_DESIGNATION_PRESETS.map((d) => `<option value="${escapeHtml(d)}"></option>`).join('')}
+          </datalist>
         </div>
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-shift-start">${escapeHtml(tr('shiftStartLabel'))}</label>
@@ -3058,6 +3267,7 @@ function renderUserManagementSection(allowManage) {
               </div>
               <div class="punch-actions">
                 <button type="button" class="btn btn-primary btn-sm" data-open-offer="${escapeHtml(addedEmp.id)}">Generate / Print Offer Letter</button>
+                <button type="button" class="btn btn-outline btn-sm" data-open-exp="${escapeHtml(addedEmp.id)}">Experience Letter</button>
                 <button id="btn-dismiss-offer-banner" type="button" class="btn btn-secondary btn-sm">Dismiss</button>
               </div>
             </div>
@@ -3161,7 +3371,8 @@ function renderUserManagementSection(allowManage) {
                             canActorIssueOfferLetter(sessionUser.role) &&
                             emp.role !== ROLES.OWNER &&
                             emp.role !== ROLES.SUPER_ADMIN
-                              ? `<button type="button" class="btn btn-outline btn-sm" data-open-offer="${escapeHtml(emp.id)}">Offer Letter</button>`
+                              ? `<button type="button" class="btn btn-outline btn-sm" data-open-offer="${escapeHtml(emp.id)}">Offer Letter</button>
+                                 <button type="button" class="btn btn-outline btn-sm" data-open-exp="${escapeHtml(emp.id)}">Experience Letter</button>`
                               : ''
                           }
                           ${
@@ -3177,7 +3388,7 @@ function renderUserManagementSection(allowManage) {
                           (sessionUser.role === ROLES.SUPER_ADMIN || sessionUser.role === ROLES.OWNER) &&
                           emp.role !== ROLES.SUPER_ADMIN &&
                           emp.role !== ROLES.OWNER
-                        ? `<div class="punch-actions"><button type="button" class="btn btn-outline btn-sm" data-open-offer="${escapeHtml(emp.id)}">Offer Letter</button></div>`
+                        ? `<div class="punch-actions"><button type="button" class="btn btn-outline btn-sm" data-open-offer="${escapeHtml(emp.id)}">Offer Letter</button><button type="button" class="btn btn-outline btn-sm" data-open-exp="${escapeHtml(emp.id)}">Experience Letter</button></div>`
                         : `<span style="color:var(--text-muted)">Restricted</span>`
                     }
                   </td>
@@ -3550,7 +3761,7 @@ function bindSharedManagementEvents() {
   });
 
   document.getElementById('btn-print-report')?.addEventListener('click', () => {
-    document.body.classList.remove('printing-salary-slip', 'printing-letter-doc', 'printing-offer-letter');
+    document.body.classList.remove('printing-salary-slip', 'printing-letter-doc', 'printing-offer-letter', 'printing-experience-letter');
     document.querySelectorAll('.letter-doc-modal.is-printing-letter').forEach((m) => m.classList.remove('is-printing-letter'));
     document.getElementById('dynamic-letter-print-page')?.remove();
     window.print();
@@ -4404,13 +4615,15 @@ function initApp() {
     document.body.classList.add('printing-letter-doc');
     if (targetModal.id === 'offer-letter-modal') {
       document.body.classList.add('printing-offer-letter');
+    } else if (targetModal.id === 'experience-letter-modal') {
+      document.body.classList.add('printing-experience-letter');
     }
     syncLetterPrintPageRule(true);
     return true;
   };
 
   const cleanupLetterDocPrint = () => {
-    document.body.classList.remove('printing-letter-doc', 'printing-offer-letter');
+    document.body.classList.remove('printing-letter-doc', 'printing-offer-letter', 'printing-experience-letter');
     document.querySelectorAll('.letter-doc-modal.is-printing-letter').forEach((el) => el.classList.remove('is-printing-letter'));
     syncLetterPrintPageRule(false);
   };
@@ -4453,6 +4666,28 @@ function initApp() {
       });
     }
     prepareLetterDocPrint('offer-letter-modal');
+    window.print();
+  });
+  document.getElementById('experience-letter-close-btn')?.addEventListener('click', () => {
+    cleanupLetterDocPrint();
+    document.getElementById('experience-letter-modal')?.classList.add('hidden');
+  });
+  document.getElementById('btn-print-experience-letter')?.addEventListener('click', () => {
+    if (!canActorIssueLetter(sessionUser?.role)) {
+      showToast('Restricted: Experience Letter access is only for Coordinator and above.', 'error');
+      return;
+    }
+    if (resolveEffectiveMode(appState) === 'live' && sessionUser) {
+      syncLiveAction('issueExperienceLetter', {
+        actorId: sessionUser.id,
+        empId: activeExpMeta.empId,
+        candidateName: activeExpMeta.name,
+        designation: activeExpMeta.designation,
+        joinDate: activeExpMeta.joinDate,
+        lastWorkingDate: activeExpMeta.lastWorkingDate,
+      });
+    }
+    prepareLetterDocPrint('experience-letter-modal');
     window.print();
   });
 
@@ -4547,7 +4782,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=32', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=34', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

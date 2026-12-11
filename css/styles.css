@@ -1704,6 +1704,7 @@ th {
 }
 
 .offer-letter-modal-card,
+.experience-letter-modal-card,
 .letter-doc-modal-card {
   max-width: 860px !important;
   width: min(96vw, 860px) !important;
@@ -1746,6 +1747,7 @@ th {
 }
 
 .offer-letter-sheet,
+.experience-letter-sheet,
 .letter-doc-sheet {
   position: relative;
   border: 1.5px solid #132a4a;
@@ -1858,6 +1860,28 @@ th {
   border: none;
   border-top: 1.5px solid #9ca3af;
   margin: 12px 0;
+}
+
+.exp-meta-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #1f2937;
+  margin: 4px 0 16px;
+}
+
+.exp-concern-title {
+  margin: 0 0 14px;
+  text-align: center;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: #0f172a;
 }
 
 .offer-acceptance-title {
@@ -2014,7 +2038,8 @@ th {
     overflow: visible !important;
   }
   body.printing-letter-doc .letter-doc-sheet,
-  body.printing-offer-letter .offer-letter-sheet {
+  body.printing-offer-letter .offer-letter-sheet,
+  body.printing-experience-letter .experience-letter-sheet {
     border: 1.5px solid #334155 !important;
     width: 100% !important;
     max-width: 100% !important;

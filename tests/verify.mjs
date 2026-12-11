@@ -61,7 +61,11 @@ import {
   canEditPayrollControls,
   canActorIssueOfferLetter,
   canActorIssueLetter,
+  LETTER_DESIGNATION_PRESETS,
+  resolveLetterDesignationProfileKey,
+  getRoleSpecificLetterDuties,
   buildOfferLetterData,
+  buildExperienceLetterData,
   formatIndianNumberWords,
   formatOrdinalLongDate,
   formatUiRoleLabel,
@@ -672,7 +676,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v32'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v34'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1089,7 +1093,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=32"));
+  assert.ok(appJs.includes("./leave-engine.js?v=34"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1328,14 +1332,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v32'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v34'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=32') && appJs.includes('./leave-engine.js?v=32'));
+  assert.ok(appJs.includes('./sw.js?v=34') && appJs.includes('./leave-engine.js?v=34'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1758,12 +1762,13 @@ function runTests() {
   assert.ok(html.includes('id="install-modal"'));
   assert.ok(html.includes('id="salary-slip-modal"') && html.includes('id="btn-print-salary-slip"'));
   assert.ok(html.includes('id="offer-letter-modal"') && html.includes('letter-doc-modal') && html.includes('letter-doc-sheet') && html.includes('id="btn-print-offer-letter"'));
+  assert.ok(html.includes('id="experience-letter-modal"') && html.includes('experience-letter-sheet') && html.includes('id="btn-print-experience-letter"'));
   assert.ok(html.includes('data-toggle-pw="normal-password"'));
   assert.ok(html.includes('data-toggle-pw="admin-password"'));
   assert.ok(html.includes('>Reset</button>'));
   assert.ok(html.includes('id="app-change-pw-btn"') && html.includes('id="change-pw-modal"'));
 
-  // 20. Reusable Full-Page A4 Letter Layout & Offer Letter Onboarding (Coordinator & Above Only, v32)
+  // 20. Reusable Full-Page A4 Letter Layout, Offer + Experience Letters & Role Paragraphs (Coordinator+ Only, v34)
   assert.equal(canActorIssueLetter(ROLES.STAFF), false);
   assert.equal(canActorIssueOfferLetter(ROLES.STAFF), false);
   assert.equal(canActorIssueOfferLetter(ROLES.COORDINATOR), true);
@@ -1778,6 +1783,32 @@ function runTests() {
   assert.equal(formatOrdinalLongDate('2025-08-01'), '1st August 2025');
   assert.equal(formatOrdinalLongDate('2026-12-11'), '11th December 2026');
   assert.equal(formatOrdinalLongDate('2026-12-22'), '22nd December 2026');
+
+  assert.ok(LETTER_DESIGNATION_PRESETS.includes('Social Media Executive') && LETTER_DESIGNATION_PRESETS.includes('Front Desk Manager') && LETTER_DESIGNATION_PRESETS.includes('Clinic Staff Coordinator'));
+  assert.equal(resolveLetterDesignationProfileKey('Social Media Executive', ROLES.STAFF), 'SOCIAL_MEDIA');
+  assert.equal(resolveLetterDesignationProfileKey('Content Creator', ROLES.STAFF), 'SOCIAL_MEDIA');
+  assert.equal(resolveLetterDesignationProfileKey('Front Desk Manager', ROLES.MANAGER), 'FRONT_DESK_MANAGER');
+  assert.equal(resolveLetterDesignationProfileKey('Front Desk', ROLES.STAFF), 'FRONT_DESK');
+  assert.equal(resolveLetterDesignationProfileKey('Clinic Staff Coordinator', ROLES.COORDINATOR), 'COORDINATOR');
+  assert.equal(resolveLetterDesignationProfileKey('Senior Therapist', ROLES.STAFF), 'SENIOR_THERAPIST');
+  assert.equal(resolveLetterDesignationProfileKey('Skin Therapist', ROLES.STAFF), 'SKIN_THERAPIST');
+  assert.equal(resolveLetterDesignationProfileKey('Housekeeping', ROLES.STAFF), 'HOUSEKEEPING');
+  assert.equal(resolveLetterDesignationProfileKey('Laser Technician', ROLES.STAFF), 'LASER_TECHNICIAN');
+  assert.equal(resolveLetterDesignationProfileKey('Nurse', ROLES.STAFF), 'NURSE');
+  assert.equal(resolveLetterDesignationProfileKey('Pharmacist', ROLES.STAFF), 'PHARMACIST');
+  assert.equal(resolveLetterDesignationProfileKey('Clinic Operations', ROLES.MANAGER), 'MANAGER');
+  assert.equal(resolveLetterDesignationProfileKey('Custom Specialist', ROLES.STAFF), 'DEFAULT');
+
+  // Role-specific paragraph constraints
+  const smOffer = buildOfferLetterData({ name: 'Riya', role: ROLES.STAFF, department: 'Social Media Executive', joinDate: '2026-12-11', monthlySalary: 25000 });
+  assert.ok(smOffer.roleDuties.toLowerCase().includes('social media') && smOffer.roleDuties.toLowerCase().includes('reels') && smOffer.roleDuties.toLowerCase().includes('patient consent'));
+  const fdOffer = buildOfferLetterData({ name: 'Jatin Khatri', role: ROLES.STAFF, department: 'Front Desk', joinDate: '2026-12-01', monthlySalary: 18000 });
+  assert.ok(fdOffer.roleDuties.toLowerCase().includes('reception') && fdOffer.roleDuties.toLowerCase().includes('appointment'));
+  assert.equal(/\b(billing|cash|payment)\b/i.test(fdOffer.roleDuties), false);
+  const fdmOffer = buildOfferLetterData({ name: 'Meera', role: ROLES.MANAGER, department: 'Front Desk Manager', joinDate: '2026-12-01', monthlySalary: 32000 });
+  assert.ok(fdmOffer.roleDuties.toLowerCase().includes('billing') && fdmOffer.roleDuties.toLowerCase().includes('cash') && fdmOffer.roleDuties.toLowerCase().includes('payment'));
+  const coordOffer = buildOfferLetterData({ name: 'Sawan', role: ROLES.COORDINATOR, department: 'Clinic Staff Coordinator', joinDate: '2026-12-01', monthlySalary: 28000 });
+  assert.ok(coordOffer.roleDuties.toLowerCase().includes('attendance') && coordOffer.roleDuties.toLowerCase().includes('housekeeping') && coordOffer.roleDuties.toLowerCase().includes('machines') && coordOffer.roleDuties.toLowerCase().includes('stock'));
 
   const offerSample = buildOfferLetterData({
     name: 'Anita',
@@ -1794,12 +1825,34 @@ function runTests() {
   assert.equal(offerSample.salaryWords, 'Rupees Twenty Thousand Only');
   assert.equal(offerSample.clinicHeaderUpper, 'DERMA REDEFINED BY DR SAMPURNA');
   assert.equal(offerSample.signatoryName, 'Dr. Sampurna Verma');
+  assert.ok(offerSample.roleDuties.toLowerCase().includes('clinical procedures') && offerSample.roleDuties.toLowerCase().includes('vitals'));
 
-  assert.ok(appJs.includes('openOfferLetterModal') && appJs.includes('prepareLetterDocPrint') && appJs.includes('size: A4 portrait; margin: 12mm 14mm;'));
-  assert.ok(appJs.includes('new-emp-open-offer-letter') && appJs.includes('btn-preview-offer-from-form'));
-  assert.ok(appJs.includes('new-emp-offer-banner') && appJs.includes('data-open-offer'));
-  assert.ok(css.includes('.letter-doc-sheet') && css.includes('body.printing-letter-doc') && css.includes('@page letter-doc') && css.includes('margin: 12mm 14mm;'));
-  assert.ok(codeGs.includes('handleIssueOfferLetter_') && codeGs.includes("'issueOfferLetter'") && codeGs.includes('canActorIssueLetter_'));
+  // Experience Letter role-specific tests
+  const smExp = buildExperienceLetterData({
+    name: 'Riya',
+    empCode: 'EMP015',
+    role: ROLES.STAFF,
+    department: 'Social Media Manager',
+    joinDate: '2025-01-15',
+    lastWorkingDate: '2026-12-11',
+  });
+  assert.equal(smExp.shplEmpId, 'SHPL-EMP-015');
+  assert.equal(smExp.joinDateFormatted, '15th January 2025');
+  assert.equal(smExp.lastWorkingDateFormatted, '11th December 2026');
+  assert.ok(smExp.experienceDuties.includes('Riya') && smExp.experienceDuties.toLowerCase().includes('social media') && smExp.experienceDuties.toLowerCase().includes('patient consent'));
+  const fdExp = buildExperienceLetterData({ name: 'Jatin Khatri', empCode: 'EMP006', role: ROLES.STAFF, department: 'Front Desk' });
+  assert.equal(/\b(billing|cash|payment)\b/i.test(fdExp.experienceDuties), false);
+  assert.ok(getRoleSpecificLetterDuties('Laser Technician', ROLES.STAFF, 'Karan', 'experience').toLowerCase().includes('laser'));
+  assert.ok(getRoleSpecificLetterDuties('Pharmacist', ROLES.STAFF, 'Rahul', 'experience').toLowerCase().includes('pharmacy'));
+  assert.ok(getRoleSpecificLetterDuties('Senior Therapist', ROLES.STAFF, 'Neha', 'offer').toLowerCase().includes('junior'));
+  assert.ok(getRoleSpecificLetterDuties('Skin Therapist', ROLES.STAFF, 'Nidhi', 'offer').toLowerCase().includes('sterilisation'));
+  assert.ok(getRoleSpecificLetterDuties('Housekeeping', ROLES.STAFF, 'Satya', 'offer').toLowerCase().includes('cleanliness'));
+
+  assert.ok(appJs.includes('openOfferLetterModal') && appJs.includes('openExperienceLetterModal') && appJs.includes('prepareLetterDocPrint') && appJs.includes('size: A4 portrait; margin: 12mm 14mm;'));
+  assert.ok(appJs.includes('new-emp-open-offer-letter') && appJs.includes('btn-preview-offer-from-form') && appJs.includes('dept-designation-presets'));
+  assert.ok(appJs.includes('new-emp-offer-banner') && appJs.includes('data-open-offer') && appJs.includes('data-open-exp'));
+  assert.ok(css.includes('.letter-doc-sheet') && css.includes('.experience-letter-sheet') && css.includes('body.printing-letter-doc') && css.includes('@page letter-doc') && css.includes('margin: 12mm 14mm;'));
+  assert.ok(codeGs.includes('handleIssueOfferLetter_') && codeGs.includes('handleIssueExperienceLetter_') && codeGs.includes("'issueExperienceLetter'") && codeGs.includes('canActorIssueLetter_'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
     const content = fs.readFileSync(path.join(rootDir, 'js', jsFile), 'utf8');

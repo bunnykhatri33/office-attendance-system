@@ -11,9 +11,9 @@
   <meta name="apple-mobile-web-app-title" content="Derma Attendance" />
   <title>Derma Redefined — Attendance &amp; Leave Portal</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=32" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=32" />
-  <link rel="stylesheet" href="css/styles.css?v=32" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=34" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=34" />
+  <link rel="stylesheet" href="css/styles.css?v=34" />
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -258,6 +258,21 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=32"></script>
+  <!-- Employee Experience Letter Modal (Coordinator & Above, Reusable Full-Page A4 Layout) -->
+  <div id="experience-letter-modal" class="modal-backdrop letter-doc-modal hidden" role="dialog" aria-modal="true" aria-labelledby="experience-letter-title">
+    <div class="modal-card letter-doc-modal-card experience-letter-modal-card">
+      <div class="slip-modal-toolbar no-print">
+        <h3 id="experience-letter-title" style="margin:0">Employee Experience Letter</h3>
+        <div class="punch-actions">
+          <button id="btn-print-experience-letter" type="button" class="btn btn-primary btn-sm">Print / Save PDF</button>
+          <button id="experience-letter-close-btn" type="button" class="btn btn-secondary btn-sm">Close</button>
+        </div>
+      </div>
+      <div id="experience-letter-editor" class="offer-editor-panel letter-doc-editor-panel no-print"></div>
+      <div id="experience-letter-body" class="letter-doc-sheet experience-letter-sheet"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/app.js?v=34"></script>
 </body>
 </html>

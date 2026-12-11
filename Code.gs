@@ -202,6 +202,8 @@ function doPost(e) {
         return jsonResponse_(handleImportAttendanceBatch_(body));
       case 'issueOfferLetter':
         return jsonResponse_(handleIssueOfferLetter_(body));
+      case 'issueExperienceLetter':
+        return jsonResponse_(handleIssueExperienceLetter_(body));
       case 'sendNotificationEmail':
         return jsonResponse_(handleSendNotificationEmail_(body));
       default:
@@ -2514,6 +2516,48 @@ function handleIssueOfferLetter_(body) {
     candidateName: candidateName,
     designation: designation,
     joinDate: joinDate
+  };
+}
+
+function handleIssueExperienceLetter_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !canActorIssueLetter_(actor.role)) {
+    return { ok: false, error: 'Restricted: Experience Letter access is only permitted for Coordinator and above.' };
+  }
+  var candidateName = String(body.candidateName || body.name || '').trim();
+  var designation = String(body.designation || '').trim();
+  var joinDate = normalizeYmd_(body.joinDate || '');
+  var lastWorkingDate = normalizeYmd_(body.lastWorkingDate || '');
+  var targetEmpId = String(body.empId || '').trim().toLowerCase();
+  if (!candidateName) {
+    return { ok: false, error: 'Employee name is required to issue Experience Letter.' };
+  }
+  var nowMs = Date.now();
+  var todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var auditSheet = getSs_().getSheetByName('AuditLogs');
+  if (auditSheet) {
+    auditSheet.appendRow([
+      'AUD-EXP-' + nowMs + '-' + Math.floor(Math.random() * 1000),
+      targetEmpId || String(actor.id || '').toLowerCase(),
+      lastWorkingDate || joinDate || todayStr,
+      'EXPERIENCE_LETTER',
+      '',
+      '',
+      '',
+      0,
+      true,
+      'ISSUED',
+      'Experience Letter generated for ' + candidateName + (designation ? ' (' + designation + ')' : '') + ' by ' + (actor.role === 'Super Admin' ? 'Manager' : (actor.displayId || actor.id)),
+      nowMs
+    ]);
+  }
+  return {
+    ok: true,
+    issuedBy: actor.role === 'Super Admin' ? 'Manager' : (actor.name || actor.displayId || actor.id),
+    candidateName: candidateName,
+    designation: designation,
+    joinDate: joinDate,
+    lastWorkingDate: lastWorkingDate
   };
 }
 
