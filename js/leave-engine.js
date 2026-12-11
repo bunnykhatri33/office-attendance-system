@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=24';
+} from './config.js?v=25';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -500,6 +500,136 @@ export function resolveLeaveDisplayCategory(lv) {
   return 'SL';
 }
 
+export function getLocalTodayYmd(ref = new Date()) {
+  if (typeof ref === 'string') {
+    const norm = normalizeDateToYmd(ref);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(norm)) return norm;
+  }
+  const d = ref instanceof Date && !Number.isNaN(ref.getTime()) ? ref : new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function resolveDayAttendanceCell(employee, dateStr, rec = null, approvedLeave = null, options = {}) {
+  const todayStr =
+    options.todayStr !== undefined ? normalizeDateToYmd(options.todayStr) : getLocalTodayYmd();
+  const holidays = parseHolidayDates(options.holidays || []);
+  const holidayLabels = options.holidayLabels || {};
+  const graceMinutes = Math.max(0, Number(options.graceMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15));
+  const graceEntry = options.graceEntry || null;
+
+  const scheduledWo = isScheduledWeekOffDate(employee, dateStr);
+  const isHoliday = holidays.includes(dateStr);
+  const isBirthday = isBirthdayOnDate(employee, dateStr);
+  const isAnniv = isAnniversaryOnDate(employee, dateStr);
+  const joinYmd = normalizeDateToYmd(employee?.joinDate || '');
+  const isBeforeJoin = Boolean(joinYmd && dateStr < joinYmd);
+  const isFutureDate = Boolean(todayStr && dateStr > todayStr);
+  const occasionNote = isBirthday
+    ? 'Fixed Birthday (No Shift)'
+    : isAnniv
+    ? 'Fixed Anniversary (No Shift)'
+    : '';
+
+  if (!rec && !approvedLeave) {
+    if (isBeforeJoin) {
+      return { dateStr, empty: true, beforeJoin: true };
+    }
+    if (isHoliday) {
+      return {
+        dateStr,
+        empty: false,
+        category: 'NH',
+        unitLabel: '',
+        titleText: [getHolidayLabel(dateStr, holidayLabels), occasionNote].filter(Boolean).join(' • '),
+        inTime: '',
+        outTime: '',
+        isLate: false,
+        lateMinutes: 0,
+        earnedCompOff: false,
+        autoWeekOff: true,
+      };
+    }
+    if (scheduledWo) {
+      return {
+        dateStr,
+        empty: false,
+        category: 'WEEK_OFF',
+        unitLabel: '',
+        titleText: occasionNote,
+        inTime: '',
+        outTime: '',
+        isLate: false,
+        lateMinutes: 0,
+        earnedCompOff: false,
+        autoWeekOff: true,
+      };
+    }
+    if (isBirthday || isAnniv) {
+      return {
+        dateStr,
+        empty: false,
+        category: isBirthday ? 'BL' : 'AL',
+        unitLabel: '',
+        titleText: isBirthday
+          ? 'Automatic Paid Birthday Off (DOB)'
+          : 'Automatic Paid Anniversary Off',
+        inTime: '',
+        outTime: '',
+        isLate: false,
+        lateMinutes: 0,
+        earnedCompOff: false,
+        autoWeekOff: true,
+      };
+    }
+    if (isFutureDate) {
+      return { dateStr, empty: true, isFuture: true };
+    }
+    return {
+      dateStr,
+      empty: false,
+      category: 'LEAVE_OFF',
+      unitLabel: '',
+      titleText: 'Auto Leave (Missing Check-In / Check-Out)',
+      inTime: '',
+      outTime: '',
+      isLate: false,
+      lateMinutes: 0,
+      earnedCompOff: false,
+      autoWeekOff: false,
+      autoMissingLeave: true,
+    };
+  }
+
+  const rawCategory = rec
+    ? evaluateShiftAttendanceStatus(employee, rec, approvedLeave, todayStr, {
+        graceMinutes,
+        graceEntry,
+      })
+    : resolveLeaveDisplayCategory(approvedLeave);
+  const category =
+    rawCategory === 'LEAVE_OFF' && !isHoliday && !scheduledWo
+      ? isBirthday
+        ? 'BL'
+        : isAnniv
+        ? 'AL'
+        : rawCategory
+      : rawCategory;
+
+  return {
+    dateStr,
+    empty: false,
+    category,
+    inTime: rec?.checkIn || '',
+    outTime: rec?.checkOut || '',
+    scheduledWo,
+    isHoliday,
+    isBirthday,
+    isAnniv,
+    autoWeekOff: false,
+    autoMissingLeave: false,
+  };
+}
+
 export function evaluateShiftAttendanceStatus(
   emp,
   rec,
@@ -522,7 +652,12 @@ export function evaluateShiftAttendanceStatus(
     if (approvedLeave) return resolveLeaveCode(approvedLeave);
     return 'LEAVE_OFF';
   }
-  if (rec.checkIn && !rec.checkOut && todayStr && rec.date < todayStr) {
+  if (!rec.checkIn && !rec.checkOut) {
+    if (approvedLeave) return resolveLeaveCode(approvedLeave);
+    return 'LEAVE_OFF';
+  }
+  const recYmd = normalizeDateToYmd(rec.date || '');
+  if (rec.checkIn && !rec.checkOut && todayStr && recYmd && recYmd < todayStr) {
     // Missed Check-Out on a past day defaults to Leave (L) until regularized
     return 'LEAVE_OFF';
   }
@@ -678,6 +813,9 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     Number(options.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15)
   );
   const holidays = parseHolidayDates(options.holidays || []);
+  const todayYmd =
+    options.todayStr !== undefined ? normalizeDateToYmd(options.todayStr) : getLocalTodayYmd();
+  const joinYmd = normalizeDateToYmd(employee?.joinDate || '');
 
   const empAttendance = (attendance || []).filter(
     (rec) =>
@@ -691,6 +829,14 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     graceMap.usedByMonth[ym] || 0
   );
 
+  const approvedLeavesInMonth = (leaves || []).filter(
+    (lv) =>
+      String(lv.empId).toLowerCase() === empIdLower &&
+      lv.status === 'APPROVED' &&
+      Number(lv.year) === Number(year) &&
+      Number(lv.month) === Number(month)
+  );
+
   let presentDays = 0;
   let fullPresentDays = 0;
   let halfDays = 0;
@@ -699,6 +845,7 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
   let totalLateMinutes = 0;
   let compOffEarnedInMonth = 0;
   let recordedOffs = 0;
+  let autoAbsentDays = 0;
   let presentExpectedHours = 0;
   let actualWorkedHours = 0;
   const offByDate = new Map();
@@ -708,14 +855,20 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     const recYmd = normalizeDateToYmd(rec.date);
     attByDate.set(recYmd, rec);
     const graceEntry = graceMap.byDate.get(recYmd);
+    const approvedOnDate = approvedLeavesInMonth.find(
+      (lv) =>
+        normalizeDateToYmd(lv.startDate) <= recYmd &&
+        normalizeDateToYmd(lv.endDate || lv.startDate) >= recYmd
+    );
     let effectiveStatus = rec.status;
-    if (
-      rec.status === 'PRESENT' &&
-      !rec.manualOverrideStatus &&
-      !rec.approvedTimingAdjustment &&
-      graceEntry?.triggersHalfDay
-    ) {
-      effectiveStatus = 'HALF_DAY';
+    if (!rec.manualOverrideStatus && (rec.status === 'PRESENT' || rec.status === 'HALF_DAY')) {
+      const evaluated = evaluateShiftAttendanceStatus(employee, rec, approvedOnDate, todayYmd, {
+        graceMinutes: gracePeriodMinutes,
+        graceEntry,
+      });
+      if (evaluated === 'LEAVE_OFF' || evaluated === 'HALF_DAY' || evaluated === 'PRESENT') {
+        effectiveStatus = evaluated;
+      }
     }
 
     if (effectiveStatus === 'PRESENT') {
@@ -760,7 +913,9 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
 
     const baseUnits = Number(rec.offUnits || 0);
     const units =
-      effectiveStatus === 'HALF_DAY' && rec.status === 'PRESENT'
+      effectiveStatus === 'LEAVE_OFF' && rec.status !== 'LEAVE_OFF'
+        ? Math.max(baseUnits, 1)
+        : effectiveStatus === 'HALF_DAY' && rec.status === 'PRESENT'
         ? Math.max(baseUnits, 0.5)
         : baseUnits;
     if (units > 0) {
@@ -768,14 +923,6 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
       offByDate.set(recYmd, (offByDate.get(recYmd) || 0) + units);
     }
   }
-
-  const approvedLeavesInMonth = (leaves || []).filter(
-    (lv) =>
-      String(lv.empId).toLowerCase() === empIdLower &&
-      lv.status === 'APPROVED' &&
-      Number(lv.year) === Number(year) &&
-      Number(lv.month) === Number(month)
-  );
 
   let approvedEL = 0;
   let approvedSL = 0;
@@ -848,9 +995,18 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     );
     const isHol = holidays.includes(dateStr);
     const isWo = isScheduledWeekOffDate(employee, dateStr);
-    if (!hasApprovedLv && !occasionActiveToday && (isWo || isHol)) {
-      autoWeekOffDays += 1;
-      if (isHol) nationalHolidayDays += 1;
+    const isBeforeJoin = Boolean(joinYmd && dateStr < joinYmd);
+    const isFutureDate = Boolean(todayYmd && dateStr > todayYmd);
+    if (!hasApprovedLv && !occasionActiveToday) {
+      if (isWo || isHol) {
+        autoWeekOffDays += 1;
+        if (isHol) nationalHolidayDays += 1;
+      } else if (!isBeforeJoin && !isFutureDate) {
+        // Missing Check-In / Check-Out on past & today dates auto-marks as Leave (L), future & pre-DOJ left blank
+        autoAbsentDays += 1;
+        recordedOffs += 1;
+        offByDate.set(dateStr, (offByDate.get(dateStr) || 0) + 1);
+      }
     }
   }
 
@@ -908,6 +1064,7 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     joinDate: employee.joinDate || '-',
     gracePeriodMinutes,
     graceUsedInMonth,
+    autoAbsentDays,
     dailyShiftHours,
     year,
     month,

@@ -20,6 +20,8 @@ import {
 } from '../js/i18n.js';
 import {
   getDaysInMonth,
+  getLocalTodayYmd,
+  resolveDayAttendanceCell,
   calculateLeaveBalances,
   calculateMonthlySalaryCut,
   calculatePeriodSalaryReport,
@@ -484,7 +486,7 @@ function runTests() {
   assert.equal(resolveReportPeriodMonths(2026, 12, '4m').length, 4);
   assert.equal(resolveReportPeriodMonths(2026, 12, 'year').length, 12);
 
-  const p2m = calculatePeriodSalaryReport(emp101Updated, state.attendance, state.leaves, 2026, 12, '2m');
+  const p2m = calculatePeriodSalaryReport({ ...emp101Updated, joinDate: '2026-12-01' }, state.attendance, state.leaves, 2026, 12, '2m', { todayStr: '2026-12-11' });
   assert.equal(p2m.monthCount, 2);
   assert.equal(p2m.daysInMonth, 61); // Nov (30) + Dec (31)
   assert.equal(p2m.periodSalary, 62000);
@@ -492,7 +494,7 @@ function runTests() {
   assert.equal(p2m.deductionAmount, 4500);
   assert.equal(p2m.netPayable, 57500);
 
-  const pYear = calculatePeriodSalaryReport(emp101Updated, state.attendance, state.leaves, 2026, 12, 'year');
+  const pYear = calculatePeriodSalaryReport({ ...emp101Updated, joinDate: '2026-12-01' }, state.attendance, state.leaves, 2026, 12, 'year', { todayStr: '2026-12-11' });
   assert.equal(pYear.monthCount, 12);
   assert.equal(pYear.daysInMonth, 365);
   assert.equal(pYear.periodSalary, 372000);
@@ -656,7 +658,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v24'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v25'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -823,7 +825,7 @@ function runTests() {
   const coBalAfter = calculateLeaveBalances(coEmp, p1State.leaves, new Date(2026, 11, 29), p1State.attendance, p1State.geofence.holidays);
   assert.equal(coBalAfter.usedCompOff, 1);
   assert.equal(coBalAfter.remainingCompOff, 1);
-  const coCut = calculateMonthlySalaryCut(coEmp, p1State.attendance, p1State.leaves, 2026, 12);
+  const coCut = calculateMonthlySalaryCut(coEmp, p1State.attendance, p1State.leaves, 2026, 12, { todayStr: '2026-11-30' });
   assert.equal(coCut.approvedCO, 1);
   assert.equal(coCut.salaryCutDays, 0);
   assert.ok(codeGs.includes('calcCompOffBalance_') && codeGs.includes('gracePeriodMinutes'));
@@ -873,7 +875,7 @@ function runTests() {
   const payrollLeaves = [
     { id: 'LV-PAY-ADV', empId: 'emp_pay', type: 'EL', requestKind: 'SPECIAL_ADVANCE', days: 1, startDate: '2026-12-04', endDate: '2026-12-04', year: 2026, month: 12, status: 'APPROVED' },
   ];
-  const payCut = calculateMonthlySalaryCut(payrollEmp, payrollAtt, payrollLeaves, 2026, 12, { gracePeriodMinutes: 15, holidays: ['2026-12-25'] });
+  const payCut = calculateMonthlySalaryCut(payrollEmp, payrollAtt, payrollLeaves, 2026, 12, { gracePeriodMinutes: 15, holidays: ['2026-12-25'], todayStr: '2026-11-30' });
   // 2026-12-01 (09:50 = 20m late > 15m) is directly HALF_DAY (0.5 cut), 12-02 is explicit HALF_DAY (0.5 cut), 12-03 is LEAVE_OFF (1 cut)
   assert.equal(payCut.fullPresentDays, 1);
   assert.equal(payCut.halfDays, 2);
@@ -890,7 +892,7 @@ function runTests() {
   assert.equal(payCut.deductionAmount, 2000);
   assert.equal(payCut.netPayable, 29000);
 
-  const payPeriod = calculatePeriodSalaryReport(payrollEmp, payrollAtt, payrollLeaves, 2026, 12, '1m', { gracePeriodMinutes: 15, holidays: ['2026-12-25'] });
+  const payPeriod = calculatePeriodSalaryReport(payrollEmp, payrollAtt, payrollLeaves, 2026, 12, '1m', { gracePeriodMinutes: 15, holidays: ['2026-12-25'], todayStr: '2026-11-30' });
   assert.equal(payPeriod.lateDays, 1);
   assert.equal(payPeriod.halfDays, 2);
   assert.equal(payPeriod.weekOffDays, 4);
@@ -1069,7 +1071,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=24"));
+  assert.ok(appJs.includes("./leave-engine.js?v=25"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1226,7 +1228,7 @@ function runTests() {
     occState.leaves,
     2026,
     12,
-    { holidays: occState.geofence.holidays }
+    { holidays: occState.geofence.holidays, todayStr: '2026-11-30' }
   );
   assert.equal(occCut.approvedBL, 1);
   assert.equal(occCut.approvedAL, 1);
@@ -1260,7 +1262,7 @@ function runTests() {
     occState.leaves,
     2026,
     12,
-    { holidays: occState.geofence.holidays }
+    { holidays: occState.geofence.holidays, todayStr: '2026-11-30' }
   );
   assert.equal(weekdayCutZero.approvedBL, 1);
   assert.equal(weekdayCutZero.approvedAL, 1);
@@ -1301,19 +1303,19 @@ function runTests() {
     occState.leaves,
     2026,
     12,
-    { holidays: occState.geofence.holidays }
+    { holidays: occState.geofence.holidays, todayStr: '2026-11-30' }
   );
   assert.equal(weekdayCutWithLop.approvedLOP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v24'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v25'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LOP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
-  assert.ok(appJs.includes('isBirthdayOnDate(') && appJs.includes('resolveLeaveDisplayCategory('));
-  assert.ok(appJs.includes('./sw.js?v=24') && appJs.includes('./leave-engine.js?v=24'));
+  assert.ok(appJs.includes('resolveDayAttendanceCell('));
+  assert.ok(appJs.includes('./sw.js?v=25') && appJs.includes('./leave-engine.js?v=25'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1345,7 +1347,7 @@ function runTests() {
   assert.equal(evaluateShiftAttendanceStatus(graceEmp, graceAtt[3], null, '2026-12-10', { graceMinutes: 15, graceEntry: gMap.byDate.get('2026-12-04') }), 'PRESENT');
   assert.equal(evaluateShiftAttendanceStatus(graceEmp, graceAtt[4], null, '2026-12-10', { graceMinutes: 15, graceEntry: gMap.byDate.get('2026-12-05') }), 'HALF_DAY');
 
-  const gracePay = calculateMonthlySalaryCut(graceEmp, graceAtt, [], 2026, 12, { gracePeriodMinutes: 15 });
+  const gracePay = calculateMonthlySalaryCut(graceEmp, graceAtt, [], 2026, 12, { gracePeriodMinutes: 15, todayStr: '2026-12-05' });
   assert.equal(gracePay.graceUsedInMonth, 3);
   assert.equal(gracePay.fullPresentDays, 3);
   assert.equal(gracePay.halfDays, 2);
@@ -1444,6 +1446,64 @@ function runTests() {
 
   assert.ok(appJs.includes('canActorViewTargetSalary(') && appJs.includes('salaryRestricted'));
   assert.ok(codeGs.includes('canViewTargetSalary_') && codeGs.includes('canEditTargetPayroll_'));
+
+  // 18. Auto-Leave (L) on Missing Check-In/Check-Out (Past & Today) + Future Dates Blank Rule
+  const autoEmp = {
+    id: 'emp_auto1',
+    name: 'Auto Leave Staff',
+    role: ROLES.STAFF,
+    department: 'Clinic',
+    shiftStart: '09:30',
+    shiftEnd: '18:30',
+    weekOffDay: 'Sunday',
+    joinDate: '2026-12-03',
+    dob: '1995-12-08',
+    monthlySalary: 31000,
+  };
+  const autoHolidays = ['2026-12-09', '2026-12-25'];
+  const autoAtt = [
+    { empId: 'emp_auto1', date: '2026-12-04', checkIn: '09:30', checkOut: '18:30', status: 'PRESENT', offUnits: 0 },
+    // Missing Check-Out on past day 2026-12-05 -> counts as LEAVE_OFF (L)
+    { empId: 'emp_auto1', date: '2026-12-05', checkIn: '09:30', checkOut: null, status: 'PRESENT', offUnits: 0 },
+  ];
+  const autoLeaves = [
+    { id: 'LV-AUTO-10', empId: 'emp_auto1', type: 'EL', days: 1, startDate: '2026-12-10', endDate: '2026-12-10', year: 2026, month: 12, status: 'APPROVED' },
+    { id: 'LV-AUTO-15', empId: 'emp_auto1', type: 'EL', days: 1, startDate: '2026-12-15', endDate: '2026-12-15', year: 2026, month: 12, status: 'APPROVED' },
+  ];
+  const cellOpts = { todayStr: '2026-12-11', holidays: autoHolidays, graceMinutes: 15 };
+
+  // Pre-DOJ (12-01, 12-02) -> blank
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-01', null, null, cellOpts).empty, true);
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-02', null, null, cellOpts).empty, true);
+  // Missing Check-In on past working day (12-03, 12-07) & Today (12-11) -> automatic LEAVE_OFF (L)
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-03', null, null, cellOpts).category, 'LEAVE_OFF');
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-07', null, null, cellOpts).category, 'LEAVE_OFF');
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-11', null, null, cellOpts).category, 'LEAVE_OFF');
+  // Checked-in + checked-out (12-04) -> PRESENT; Past missed check-out (12-05) -> LEAVE_OFF
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-04', autoAtt[0], null, cellOpts).category, 'PRESENT');
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-05', autoAtt[1], null, cellOpts).category, 'LEAVE_OFF');
+  // Sunday WO (12-06), Birthday BL (12-08), National Holiday NH (12-09), Approved EL (12-10) respected
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-06', null, null, cellOpts).category, 'WEEK_OFF');
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-08', null, null, cellOpts).category, 'BL');
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-09', null, null, cellOpts).category, 'NH');
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-10', null, autoLeaves[0], cellOpts).category, 'EL');
+  // Future dates (> 2026-12-11) stay BLANK unless pre-approved leave exists (12-15)
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-12', null, null, cellOpts).empty, true);
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-14', null, null, cellOpts).empty, true);
+  assert.equal(resolveDayAttendanceCell(autoEmp, '2026-12-15', null, autoLeaves[1], cellOpts).category, 'EL');
+
+  // Monthly summary & salary calculation consistency for todayStr = '2026-12-11'
+  const autoCut = calculateMonthlySalaryCut(autoEmp, autoAtt, autoLeaves, 2026, 12, {
+    todayStr: '2026-12-11',
+    holidays: autoHolidays,
+  });
+  assert.equal(autoCut.fullPresentDays, 1); // Only 12-04
+  assert.equal(autoCut.autoAbsentDays, 3); // 12-03, 12-07, 12-11
+  assert.equal(autoCut.approvedBL, 1);
+  assert.equal(autoCut.approvedEL, 2); // 12-10 + 12-15
+  assert.equal(autoCut.salaryCutDays, 4); // 3 missing check-ins + 1 missed check-out (12-05); future dates 0 cut!
+  assert.ok(appJs.includes('resolveDayAttendanceCell(') && appJs.includes('getLocalTodayYmd('));
+  assert.ok(codeGs.includes('isFutureDate') && codeGs.includes('todayYmd'));
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal(/<[^>]*>[^<]*Super Admin/i.test(html), false);

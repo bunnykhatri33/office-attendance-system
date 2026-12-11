@@ -5,14 +5,16 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=24';
+} from './config.js?v=25';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=24';
+} from './i18n.js?v=25';
 import {
   getDaysInMonth,
+  getLocalTodayYmd,
+  resolveDayAttendanceCell,
   calculateLeaveBalances,
   calculateMonthlySalaryCut,
   calculatePeriodSalaryReport,
@@ -53,7 +55,7 @@ import {
   formatReviewedByDisplay,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=24';
+} from './leave-engine.js?v=25';
 import {
   loadState,
   saveState,
@@ -89,7 +91,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=24';
+} from './storage.js?v=25';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -889,7 +891,7 @@ function renderRoot(renderOpts = {}) {
 /* ==================== MARKED LOCATION PUNCH CARD ==================== */
 function renderAttendancePunchSection() {
   const g = appState.geofence;
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalTodayYmd();
   const empLower = String(sessionUser.id).toLowerCase();
   const empObj = appState.employees.find((e) => String(e.id).toLowerCase() === empLower);
   const todayRec = appState.attendance.find(
@@ -1125,7 +1127,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
   const empLower = String(sessionUser.id).toLowerCase();
   const { year, month } = parseActiveYearMonth();
   const daysInMonth = getDaysInMonth(year, month);
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalTodayYmd();
   const graceMinutes = Number(appState.geofence?.gracePeriodMinutes ?? 15);
   const holidays = parseHolidayDates(appState.geofence?.holidays);
   const holidayLabels = appState.geofence?.holidayLabels || {};
@@ -1178,71 +1180,28 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       );
       const scheduledWo = isScheduledWeekOffDate(emp, dateStr);
       const isHoliday = holidays.includes(dateStr);
-      const isBirthday = isBirthdayOnDate(emp, dateStr);
-      const isAnniv = isAnniversaryOnDate(emp, dateStr);
-      const occasionNote = isBirthday
-        ? 'Fixed Birthday (No Shift)'
-        : isAnniv
-        ? 'Fixed Anniversary (No Shift)'
-        : '';
+      const graceEntry = empMonthGraceMap.byDate.get(dateStr) || null;
+      const resolved = resolveDayAttendanceCell(emp, dateStr, rec, approvedLeave, {
+        todayStr,
+        holidays,
+        holidayLabels,
+        graceMinutes,
+        graceEntry,
+      });
 
-      if (!rec && !approvedLeave) {
-        if (scheduledWo || isHoliday) {
-          if (isHoliday) countNH += 1;
-          else countWO += 1;
-          const baseHolTitle = isHoliday ? getHolidayLabel(dateStr, holidayLabels) : '';
-          const holTitle = [baseHolTitle, occasionNote].filter(Boolean).join(' • ');
-          return {
-            dateStr,
-            empty: false,
-            category: isHoliday ? 'NH' : 'WEEK_OFF',
-            unitLabel: '',
-            titleText: holTitle,
-            inTime: '',
-            outTime: '',
-            isLate: false,
-            lateMinutes: 0,
-            earnedCompOff: false,
-            autoWeekOff: true,
-          };
-        }
-        if (isBirthday || isAnniv) {
-          if (isBirthday) countBL += 1;
-          else countAL += 1;
-          return {
-            dateStr,
-            empty: false,
-            category: isBirthday ? 'BL' : 'AL',
-            unitLabel: '',
-            titleText: isBirthday
-              ? 'Automatic Paid Birthday Off (DOB)'
-              : 'Automatic Paid Anniversary Off',
-            inTime: '',
-            outTime: '',
-            isLate: false,
-            lateMinutes: 0,
-            earnedCompOff: false,
-            autoWeekOff: true,
-          };
-        }
+      if (resolved.empty) {
         return { dateStr, empty: true };
       }
+      if (!rec && !approvedLeave) {
+        if (resolved.category === 'NH') countNH += 1;
+        else if (resolved.category === 'WEEK_OFF') countWO += 1;
+        else if (resolved.category === 'BL') countBL += 1;
+        else if (resolved.category === 'AL') countAL += 1;
+        else countL += 1;
+        return resolved;
+      }
 
-      const graceEntry = empMonthGraceMap.byDate.get(dateStr) || null;
-      const rawCategory = rec
-        ? evaluateShiftAttendanceStatus(emp, rec, approvedLeave, todayStr, {
-            graceMinutes,
-            graceEntry,
-          })
-        : resolveLeaveDisplayCategory(approvedLeave);
-      const category =
-        rawCategory === 'LEAVE_OFF' && !isHoliday && !scheduledWo
-          ? isBirthday
-            ? 'BL'
-            : isAnniv
-            ? 'AL'
-            : rawCategory
-          : rawCategory;
+      const category = resolved.category;
       const isHalf =
         category === 'HALF_DAY' ||
         rec?.durationUnits === 0.5 ||
@@ -1317,7 +1276,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       hasPermission(appState, sessionUser.role, 'canApproveLeaves') ||
       hasPermission(appState, sessionUser.role, 'canManageEmployees'));
   const overrideTargets = appState.employees.filter((e) => ATTENDANCE_TRACKED_ROLES.includes(e.role));
-  const todayDefaultYmd = new Date().toISOString().slice(0, 10);
+  const todayDefaultYmd = getLocalTodayYmd();
   const overrideDefaultDate = todayDefaultYmd.startsWith(activeMonthStr)
     ? todayDefaultYmd
     : `${activeMonthStr}-01`;
@@ -2137,7 +2096,7 @@ function renderAttendanceRequestSection() {
   const myReqs = (appState.attendanceRequests || []).filter(
     (r) => String(r.empId).toLowerCase() === empLower
   );
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalTodayYmd();
   const secId = 'att-requests';
   const navCls = getSectionNavClass('punch');
 
@@ -2848,7 +2807,7 @@ function renderUserManagementSection(allowManage) {
         </div>
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-doj">Date of Joining (DOJ)</label>
-          <input id="new-emp-doj" type="date" value="${escapeHtml(editingTarget?.joinDate || new Date().toISOString().slice(0, 10))}" required />
+          <input id="new-emp-doj" type="date" value="${escapeHtml(editingTarget?.joinDate || getLocalTodayYmd())}" required />
         </div>
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-dob">DOB (Birthday Leave)</label>
@@ -4261,7 +4220,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=24', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=25', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

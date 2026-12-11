@@ -1954,6 +1954,7 @@ function handleGetSalaryCutReport_(body) {
   var leaves = sheetToObjects_('Leaves');
   var cfg = getSettingsMap_();
   var graceMinutes = Number(cfg.gracePeriodMinutes !== undefined ? cfg.gracePeriodMinutes : 15);
+  var todayYmd = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
 
   var rows = users.map(function(emp) {
     var empLower = String(emp.id).toLowerCase();
@@ -1998,8 +1999,14 @@ function handleGetSalaryCutReport_(body) {
         attByDate[aYmd] = a;
         var gEntry = mGraceMap.byDate[aYmd];
         var effStatus = a.status;
-        if (a.status === 'PRESENT' && !a.manualOverrideStatus && !a.approvedTimingAdjustment && gEntry && gEntry.triggersHalfDay) {
-          effStatus = 'HALF_DAY';
+        if (!a.manualOverrideStatus && (a.status === 'PRESENT' || a.status === 'HALF_DAY')) {
+          if (!a.checkIn && !a.checkOut) {
+            effStatus = 'LEAVE_OFF';
+          } else if (a.checkIn && !a.checkOut && todayYmd && aYmd < todayYmd) {
+            effStatus = 'LEAVE_OFF';
+          } else if (!a.approvedTimingAdjustment && gEntry && gEntry.triggersHalfDay) {
+            effStatus = 'HALF_DAY';
+          }
         }
         var unit = effStatus === 'PRESENT' ? 1 : (effStatus === 'HALF_DAY' ? 0.5 : 0);
         if (effStatus === 'HALF_DAY') halfDays += 1;
@@ -2019,7 +2026,9 @@ function handleGetSalaryCutReport_(body) {
             mWorkedHrs += dailyShiftHrs * unit;
           }
         }
-        var u = effStatus === 'HALF_DAY' && a.status === 'PRESENT' ? Math.max(Number(a.offUnits || 0), 0.5) : Number(a.offUnits || 0);
+        var u = effStatus === 'LEAVE_OFF' && a.status !== 'LEAVE_OFF'
+          ? Math.max(Number(a.offUnits || 0), 1)
+          : (effStatus === 'HALF_DAY' && a.status === 'PRESENT' ? Math.max(Number(a.offUnits || 0), 0.5) : Number(a.offUnits || 0));
         if (u > 0) {
           offByDate[aYmd] = (offByDate[aYmd] || 0) + u;
         }
@@ -2066,8 +2075,20 @@ function handleGetSalaryCutReport_(body) {
         if ((bDayMatch || annivMatch) && (offByDate[dStr] || 0) > 0) {
           autoOccasionCovered += Math.min(1, offByDate[dStr]);
         }
-        if (!attByDate[dStr] && (isScheduledWeekOffDate_(emp, dStr) || isHolidayDate_(dStr, cfg.holidays))) {
-          weekOffDays += 1;
+        if (!attByDate[dStr]) {
+          var hasApprovedLv = approved.some(function(l) {
+            return normalizeYmd_(l.startDate) <= dStr && normalizeYmd_(l.endDate || l.startDate) >= dStr;
+          });
+          var isWoOrHol = isScheduledWeekOffDate_(emp, dStr) || isHolidayDate_(dStr, cfg.holidays);
+          var isFutureDate = Boolean(todayYmd && dStr > todayYmd);
+          if (!hasApprovedLv && !occasionActiveToday) {
+            if (isWoOrHol) {
+              weekOffDays += 1;
+            } else if (isAfterJoin && !isFutureDate) {
+              mOffs += 1;
+              offByDate[dStr] = (offByDate[dStr] || 0) + 1;
+            }
+          }
         }
       }
       var mCut = Math.max(0, mOffs - (mEL + mSL + mCO + mBL + mAL + autoOccasionCovered));
