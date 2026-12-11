@@ -677,7 +677,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v35'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v36'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1094,7 +1094,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=35"));
+  assert.ok(appJs.includes("./leave-engine.js?v=36"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1333,14 +1333,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v35'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v36'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=35') && appJs.includes('./leave-engine.js?v=35'));
+  assert.ok(appJs.includes('./sw.js?v=36') && appJs.includes('./leave-engine.js?v=36'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1890,10 +1890,12 @@ function runTests() {
   assert.ok(getRoleSpecificLetterDuties('Skin Therapist', ROLES.STAFF, 'Nidhi', 'offer').toLowerCase().includes('sterilisation'));
   assert.ok(getRoleSpecificLetterDuties('Housekeeping', ROLES.STAFF, 'Satya', 'offer').toLowerCase().includes('cleanliness'));
 
-  assert.ok(appJs.includes('openOfferLetterModal') && appJs.includes('openExperienceLetterModal') && appJs.includes('prepareLetterDocPrint') && appJs.includes('size: A4 portrait; margin: 12mm 14mm;'));
+  assert.ok(appJs.includes('openOfferLetterModal') && appJs.includes('openExperienceLetterModal') && appJs.includes('prepareLetterDocPrint') && appJs.includes('size: A4 portrait; margin: 10mm 12mm;'));
+  assert.ok(appJs.includes('exp-details-table') && appJs.includes('exp-signoff-block') && appJs.includes('exp-footer-note'));
   assert.ok(appJs.includes('new-emp-open-offer-letter') && appJs.includes('btn-preview-offer-from-form') && appJs.includes('dept-designation-presets'));
   assert.ok(appJs.includes('new-emp-offer-banner') && appJs.includes('data-open-offer') && appJs.includes('data-open-exp'));
-  assert.ok(css.includes('.letter-doc-sheet') && css.includes('.experience-letter-sheet') && css.includes('body.printing-letter-doc') && css.includes('@page letter-doc') && css.includes('margin: 12mm 14mm;'));
+  assert.ok(css.includes('.letter-doc-sheet') && css.includes('.experience-letter-sheet') && css.includes('body.printing-letter-doc') && css.includes('@page letter-doc') && css.includes('margin: 10mm 12mm;'));
+  assert.ok(css.includes('.exp-details-table') && css.includes('.exp-signoff-block') && css.includes('--offer-print-zoom'));
   assert.ok(codeGs.includes('handleIssueOfferLetter_') && codeGs.includes('handleIssueExperienceLetter_') && codeGs.includes("'issueExperienceLetter'") && codeGs.includes('canActorIssueLetter_'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {

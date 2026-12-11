@@ -12,8 +12,8 @@ import {
   buildEmptyLiveState,
   buildDemoSeedState,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=35';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=35';
+} from './config.js?v=36';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=36';
 import {
   buildMonthlyGraceMap,
   calculateLeaveBalances,
@@ -29,7 +29,7 @@ import {
   normalizeDateToYmd,
   parseHolidayDates,
   validateFixedOccasionLeave,
-} from './leave-engine.js?v=35';
+} from './leave-engine.js?v=36';
 
 const memoryStorage = new Map();
 

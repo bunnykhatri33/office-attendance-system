@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=35';
+} from './config.js?v=36';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=35';
+} from './i18n.js?v=36';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -64,7 +64,7 @@ import {
   isExplicitNoCompOffRecord,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=35';
+} from './leave-engine.js?v=36';
 import {
   loadState,
   saveState,
@@ -100,7 +100,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=35';
+} from './storage.js?v=36';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -749,27 +749,54 @@ function renderExperienceLetterSheetHtml(exp) {
       <div class="offer-clinic-address letter-doc-address">${escapeHtml(exp.clinicAddress)}</div>
 
       <div class="exp-meta-row">
-        <span>Employee ID: ${escapeHtml(exp.shplEmpId)}</span>
-        <span>Date: ${escapeHtml(exp.issueDateFormatted)}</span>
+        <span>Ref / Employee ID: ${escapeHtml(exp.shplEmpId)}</span>
+        <span>Date of Issue: ${escapeHtml(exp.issueDateFormatted)}</span>
       </div>
 
-      <h3 class="offer-letter-heading letter-doc-heading">Experience Letter</h3>
+      <h3 class="offer-letter-heading letter-doc-heading">Experience &amp; Relieving Letter</h3>
       <p class="exp-concern-title">TO WHOMSOEVER IT MAY CONCERN</p>
 
-      <p>This is to certify that <strong>${escapeHtml(exp.name)}</strong> (Employee ID: <strong>${escapeHtml(exp.shplEmpId)}</strong>) was employed with <strong>${escapeHtml(exp.clinicName)}</strong> in the capacity of <strong>${escapeHtml(exp.designation)}</strong> from <strong>${escapeHtml(exp.joinDateFormatted)}</strong> to <strong>${escapeHtml(exp.lastWorkingDateFormatted)}</strong>.</p>
+      <table class="exp-details-table">
+        <tbody>
+          <tr>
+            <td class="exp-detail-label">Employee Name</td>
+            <td class="exp-detail-value">${escapeHtml(exp.name)}</td>
+            <td class="exp-detail-label">Employee ID</td>
+            <td class="exp-detail-value mono">${escapeHtml(exp.shplEmpId)}</td>
+          </tr>
+          <tr>
+            <td class="exp-detail-label">Designation</td>
+            <td class="exp-detail-value">${escapeHtml(exp.designation)}</td>
+            <td class="exp-detail-label">Date of Joining</td>
+            <td class="exp-detail-value">${escapeHtml(exp.joinDateFormatted)}</td>
+          </tr>
+          <tr>
+            <td class="exp-detail-label">Last Working Day</td>
+            <td class="exp-detail-value">${escapeHtml(exp.lastWorkingDateFormatted)}</td>
+            <td class="exp-detail-label">Issue Date</td>
+            <td class="exp-detail-value">${escapeHtml(exp.issueDateFormatted)}</td>
+          </tr>
+        </tbody>
+      </table>
 
+      <p>This is to certify that <strong>${escapeHtml(exp.name)}</strong> (Employee ID: <strong>${escapeHtml(exp.shplEmpId)}</strong>) was employed with <strong>${escapeHtml(exp.clinicName)}</strong> in the position of <strong>${escapeHtml(exp.designation)}</strong> from <strong>${escapeHtml(exp.joinDateFormatted)}</strong> to <strong>${escapeHtml(exp.lastWorkingDateFormatted)}</strong>.</p>
+
+      <p class="offer-section-title letter-doc-section-title">Key Roles &amp; Responsibilities:</p>
       <p>${escapeHtml(exp.experienceDuties)}</p>
 
+      <p class="offer-section-title letter-doc-section-title">Conduct, Performance &amp; Relieving Confirmation:</p>
       <p>${escapeHtml(exp.conductNote)}</p>
 
-      <div class="offer-acceptance-block">
-        <div class="offer-signoff letter-doc-signoff">
-          <p style="margin-bottom:8px">Warm regards,</p>
-          <p style="margin-bottom:18px">For <strong>${escapeHtml(exp.clinicName)}</strong></p>
-          <div><strong>${escapeHtml(exp.signatoryName)}</strong></div>
-          <div>${escapeHtml(exp.signatoryTitle)}</div>
-          <div>${escapeHtml(exp.clinicName)}</div>
-        </div>
+      <div class="exp-signoff-block letter-doc-signoff">
+        <p style="margin-bottom:6px">Warm regards,</p>
+        <p style="margin-bottom:26px">For <strong>${escapeHtml(exp.clinicName)}</strong></p>
+        <div><strong>${escapeHtml(exp.signatoryName)}</strong></div>
+        <div>${escapeHtml(exp.signatoryTitle)}</div>
+        <div>${escapeHtml(exp.clinicName)}</div>
+      </div>
+
+      <div class="exp-footer-note">
+        Official Experience &amp; Relieving Certificate issued by ${escapeHtml(exp.clinicName)} (${escapeHtml(exp.clinicAddress)}).
       </div>
     </div>
   `;
@@ -4637,7 +4664,7 @@ function initApp() {
       if (!styleEl) {
         styleEl = document.createElement('style');
         styleEl.id = styleId;
-        styleEl.textContent = '@page { size: A4 portrait; margin: 12mm 14mm; }';
+        styleEl.textContent = '@page { size: A4 portrait; margin: 10mm 12mm; }';
         document.head.appendChild(styleEl);
       }
     } else if (styleEl) {
@@ -4657,6 +4684,14 @@ function initApp() {
     document.body.classList.add('printing-letter-doc');
     if (targetModal.id === 'offer-letter-modal') {
       document.body.classList.add('printing-offer-letter');
+      const offerBody = document.getElementById('offer-letter-body');
+      if (offerBody) {
+        offerBody.style.removeProperty('--offer-print-zoom');
+        if ((offerBody.offsetWidth || 0) >= 600 && (offerBody.scrollHeight || 0) > 990) {
+          const z = Math.max(0.84, Math.min(1, 990 / offerBody.scrollHeight));
+          offerBody.style.setProperty('--offer-print-zoom', z.toFixed(3));
+        }
+      }
     } else if (targetModal.id === 'experience-letter-modal') {
       document.body.classList.add('printing-experience-letter');
     }
@@ -4667,6 +4702,7 @@ function initApp() {
   const cleanupLetterDocPrint = () => {
     document.body.classList.remove('printing-letter-doc', 'printing-offer-letter', 'printing-experience-letter');
     document.querySelectorAll('.letter-doc-modal.is-printing-letter').forEach((el) => el.classList.remove('is-printing-letter'));
+    document.getElementById('offer-letter-body')?.style.removeProperty('--offer-print-zoom');
     syncLetterPrintPageRule(false);
   };
 
@@ -4824,7 +4860,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=35', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=36', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

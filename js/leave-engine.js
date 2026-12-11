@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=35';
+} from './config.js?v=36';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -1738,7 +1738,7 @@ export const DEFAULT_EXPERIENCE_LETTER_DUTIES =
   'During their tenure with us, {name} carried out their assigned clinical and operational responsibilities diligently, maintained accurate records, upheld clinic hygiene and patient-service protocols, and supported the clinic team effectively.';
 
 export const DEFAULT_EXPERIENCE_CONDUCT_NOTE =
-  'During their tenure, their conduct, dedication, and professional performance were found to be sincere and satisfactory. They are relieved from their duties upon completion of proper handover, and we wish them success in all future endeavors.';
+  'During their tenure with the clinic, their conduct, dedication, punctuality, and professional performance were found to be sincere and satisfactory. All exit clearance and clinic handover formalities have been completed cleanly as per clinic policy, and we wish them every success in their future professional endeavors.';
 
 export const LETTER_DESIGNATION_PRESETS = [
   'Owner',
