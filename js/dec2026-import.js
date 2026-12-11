@@ -25,7 +25,7 @@ export const DEC2026_BIOMETRIC_USERS = [
     "department": "Pharmacist",
     "shiftStart": "11:00",
     "shiftEnd": "20:00",
-    "weekOffDay": "Wednesday",
+    "weekOffDay": "Monday",
     "joinDate": "2026-12-01",
     "existing": true
   },
@@ -64,7 +64,7 @@ export const DEC2026_BIOMETRIC_USERS = [
     "department": "Skin Therapist",
     "shiftStart": "10:30",
     "shiftEnd": "19:30",
-    "weekOffDay": "None",
+    "weekOffDay": "Wednesday",
     "joinDate": "2026-12-01",
     "existing": false
   },
@@ -77,7 +77,7 @@ export const DEC2026_BIOMETRIC_USERS = [
     "department": "Skin Therapist",
     "shiftStart": "10:30",
     "shiftEnd": "19:30",
-    "weekOffDay": "None",
+    "weekOffDay": "Monday",
     "joinDate": "2026-12-01",
     "existing": false
   },
@@ -155,7 +155,7 @@ export const DEC2026_BIOMETRIC_USERS = [
     "department": "Therapist",
     "shiftStart": "11:00",
     "shiftEnd": "20:00",
-    "weekOffDay": "Wednesday",
+    "weekOffDay": "Monday",
     "joinDate": "2026-12-01",
     "existing": true
   },
@@ -168,7 +168,7 @@ export const DEC2026_BIOMETRIC_USERS = [
     "department": "House Keeping",
     "shiftStart": "09:30",
     "shiftEnd": "18:30",
-    "weekOffDay": "Wednesday",
+    "weekOffDay": "Thursday",
     "joinDate": "2026-12-01",
     "existing": false
   },
@@ -194,7 +194,7 @@ export const DEC2026_BIOMETRIC_USERS = [
     "department": "Therapist",
     "shiftStart": "11:00",
     "shiftEnd": "20:00",
-    "weekOffDay": "Wednesday",
+    "weekOffDay": "Tuesday",
     "joinDate": "2026-12-01",
     "existing": true
   }

@@ -663,7 +663,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v27'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v28'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1076,7 +1076,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=27"));
+  assert.ok(appJs.includes("./leave-engine.js?v=28"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1313,14 +1313,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLOP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v27'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v28'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LOP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=27') && appJs.includes('./leave-engine.js?v=27'));
+  assert.ok(appJs.includes('./sw.js?v=28') && appJs.includes('./leave-engine.js?v=28'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1558,6 +1558,38 @@ function runTests() {
   assert.equal(jatinDec11.checkOut, '');
   assert.equal(jatinDec11.offUnits, 0);
   assert.equal(jatinDec11.durationUnits, 1);
+
+  // Weekly Off List Chart Mapping Verification (13 Staff)
+  const expectedWeeklyOffs = {
+    'nidhi@dermaredefined': 'Wednesday',
+    'anita@dermaredefined': 'Wednesday',
+    'komal@dermaredefined': 'Wednesday',
+    'jatin@dermaredefined': 'Wednesday',
+    'aanchal@dermaredefined': 'Wednesday',
+    'anjali@dermaredefined': 'Wednesday',
+    'aarti@dermaredefined': 'Tuesday',
+    'sawan@dermaredefined': 'Tuesday',
+    'satya@dermaredefined': 'Thursday',
+    'sanchari@dermaredefined': 'Sunday',
+    'vandana@dermaredefined': 'Monday',
+    'harmeet@dermaredefined': 'Monday',
+    'rahul@dermaredefined': 'Monday',
+  };
+  for (const [uid, expectedDay] of Object.entries(expectedWeeklyOffs)) {
+    const empRow = DEC2026_BIOMETRIC_USERS.find((u) => u.id === uid);
+    assert.ok(empRow, `Missing user ${uid}`);
+    assert.equal(empRow.weekOffDay, expectedDay, `Wrong WO for ${uid}`);
+  }
+  // Future week-off check (Dec 13=Sun, 14=Mon, 15=Tue, 16=Wed, 17=Thu) follows each user's assigned WO; non-WO future date stays blank
+  const vandanaEmp = DEC2026_BIOMETRIC_USERS.find((u) => u.id === 'vandana@dermaredefined');
+  const satyaEmp = DEC2026_BIOMETRIC_USERS.find((u) => u.id === 'satya@dermaredefined');
+  const aartiEmp = DEC2026_BIOMETRIC_USERS.find((u) => u.id === 'aarti@dermaredefined');
+  const sanchariEmp = DEC2026_BIOMETRIC_USERS.find((u) => u.id === 'sanchari@dermaredefined');
+  assert.equal(resolveDayAttendanceCell(vandanaEmp, '2026-12-14', null, null, { todayStr: '2026-12-11' }).category, 'WEEK_OFF');
+  assert.equal(resolveDayAttendanceCell(vandanaEmp, '2026-12-16', null, null, { todayStr: '2026-12-11' }).empty, true);
+  assert.equal(resolveDayAttendanceCell(satyaEmp, '2026-12-17', null, null, { todayStr: '2026-12-11' }).category, 'WEEK_OFF');
+  assert.equal(resolveDayAttendanceCell(aartiEmp, '2026-12-15', null, null, { todayStr: '2026-12-11' }).category, 'WEEK_OFF');
+  assert.equal(resolveDayAttendanceCell(sanchariEmp, '2026-12-13', null, null, { todayStr: '2026-12-11' }).category, 'WEEK_OFF');
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal(/<[^>]*>[^<]*Super Admin/i.test(html), false);

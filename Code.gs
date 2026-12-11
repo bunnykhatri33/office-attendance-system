@@ -2240,6 +2240,7 @@ function handleImportAttendanceBatch_(body) {
   var uVals = uSheet.getDataRange().getValues();
   var uHeaders = uVals[0].map(function(h) { return String(h || '').trim(); });
   var uJoinCol = uHeaders.indexOf('joinDate');
+  var uWoCol = uHeaders.indexOf('weekOffDay');
   var existingById = {};
   for (var ui = 1; ui < uVals.length; ui++) {
     var uidLower = String(uVals[ui][0] || '').trim().toLowerCase();
@@ -2253,13 +2254,23 @@ function handleImportAttendanceBatch_(body) {
     if (!lowerId) return;
     var dispId = String(u.displayId || u.id || lowerId).trim();
     var targetJoin = normalizeYmd_(u.joinDate || '') || '2026-12-01';
+    var targetWo = String(u.weekOffDay || '').trim();
     if (existingById[lowerId]) {
       var rIdx = existingById[lowerId];
+      var changed = false;
       var curJoin = normalizeYmd_(formatCellByHeader_('joinDate', uVals[rIdx - 1][uJoinCol !== -1 ? uJoinCol : 8]) || '');
       if (!curJoin || (targetJoin && curJoin > targetJoin)) {
         uSheet.getRange(rIdx, (uJoinCol !== -1 ? uJoinCol + 1 : 9)).setValue(targetJoin);
-        usersUpdated += 1;
+        changed = true;
       }
+      if (targetWo) {
+        var curWo = String(uVals[rIdx - 1][uWoCol !== -1 ? uWoCol : 11] || '').trim();
+        if (curWo !== targetWo) {
+          uSheet.getRange(rIdx, (uWoCol !== -1 ? uWoCol + 1 : 12)).setValue(targetWo);
+          changed = true;
+        }
+      }
+      if (changed) usersUpdated += 1;
       return;
     }
     var pw = String(u.password || 'Staff@2026');
