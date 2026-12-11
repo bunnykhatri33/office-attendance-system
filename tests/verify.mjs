@@ -643,7 +643,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v20'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v21'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1055,7 +1055,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=20"));
+  assert.ok(appJs.includes("./leave-engine.js?v=21"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1273,6 +1273,8 @@ function runTests() {
 
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary'));
+  assert.ok(appJs.includes('<option value="BL">') && appJs.includes('<option value="AL">'));
+  assert.ok(appJs.includes('Birthday Leave (BL)') && appJs.includes('Anniversary Leave (AL)'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('validateFixedOccasionLeave_'));
 

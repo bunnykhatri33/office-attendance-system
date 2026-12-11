@@ -1,4 +1,4 @@
-import { LEAVE_POLICY, DEFAULT_SHIFT, DEFAULT_NATIONAL_HOLIDAY_SPECS } from './config.js?v=20';
+import { LEAVE_POLICY, DEFAULT_SHIFT, DEFAULT_NATIONAL_HOLIDAY_SPECS } from './config.js?v=21';
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;

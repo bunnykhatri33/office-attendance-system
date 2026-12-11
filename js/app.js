@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=20';
+} from './config.js?v=21';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=20';
+} from './i18n.js?v=21';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -50,7 +50,7 @@ import {
   formatUiDisplayName,
   formatReviewedByDisplay,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=20';
+} from './leave-engine.js?v=21';
 import {
   loadState,
   saveState,
@@ -85,7 +85,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=20';
+} from './storage.js?v=21';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -1733,15 +1733,15 @@ function renderApplyLeaveSection(myLeaves) {
                   </option>
                   <option value="CO" ${coAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail <= 0 && coAvail > 0 ? 'selected' : ''}>
                     ${escapeHtml(tr('leaveTypeCO'))} (${coAvail})
-                  </option>
-                  <option value="BL" ${blAvail <= 0 ? 'disabled' : ''}>
-                    Birthday Leave — Fixed DOB (${bal.dob ? bal.dob.slice(5, 10) : 'Not Set'}) (${blAvail})
-                  </option>
-                  <option value="AL" ${alAvail <= 0 ? 'disabled' : ''}>
-                    Anniversary Leave — Fixed Date (${bal.anniversaryDate ? bal.anniversaryDate.slice(5, 10) : 'Not Set'}) (${alAvail})
                   </option>`
                 : ''
             }
+            <option value="BL">
+              Birthday Leave (BL)${bal.dob ? ` — Fixed DOB (${escapeHtml(bal.dob.slice(5, 10))})` : ' — Fixed DOB'} (${blAvail})
+            </option>
+            <option value="AL">
+              Anniversary Leave (AL)${bal.anniversaryDate ? ` — Fixed Date (${escapeHtml(bal.anniversaryDate.slice(5, 10))})` : ' — Fixed Date'} (${alAvail})
+            </option>
           </select>
         </div>
         <div class="form-group" style="margin-bottom:0">
@@ -1950,17 +1950,20 @@ function bindSelfLeaveFormEvent() {
           : selectedType === 'AL'
           ? alAvail
           : elAvail;
-      const exhausted = activeAvail <= 0;
+      const exhausted =
+        isOccasion
+          ? false
+          : activeAvail <= 0;
       const activeEmp = appState.employees.find(
         (e) => String(e.id).toLowerCase() === String(sessionUser?.id || '').toLowerCase()
       );
       const occErr =
-        isOccasion && activeEmp && startEl?.value
+        isOccasion && activeEmp
           ? validateFixedOccasionLeave(
               activeEmp,
               selectedType,
-              startEl.value,
-              endEl?.value || startEl.value,
+              startEl?.value || activeMonthStr + '-01',
+              endEl?.value || startEl?.value || activeMonthStr + '-01',
               daysEl?.value || 1,
               mode,
               appState.leaves
@@ -1987,7 +1990,7 @@ function bindSelfLeaveFormEvent() {
       }
       if (submitBtn) submitBtn.disabled = exhausted || Boolean(conflictMsg);
       if (quotaAlertEl) {
-        if (exhausted) {
+        if (!isOccasion && exhausted) {
           quotaAlertEl.textContent =
             selectedType === 'SL'
               ? tr('slExhaustedMsg')

@@ -1,16 +1,16 @@
-const CACHE_NAME = 'derma-attendance-pwa-v20';
+const CACHE_NAME = 'derma-attendance-pwa-v21';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=20',
-  './js/app.js?v=20',
-  './js/config.js?v=20',
-  './js/crypto.js?v=20',
-  './js/i18n.js?v=20',
-  './js/leave-engine.js?v=20',
-  './js/storage.js?v=20',
+  './css/styles.css?v=21',
+  './js/app.js?v=21',
+  './js/config.js?v=21',
+  './js/crypto.js?v=21',
+  './js/i18n.js?v=21',
+  './js/leave-engine.js?v=21',
+  './js/storage.js?v=21',
   './icons/logo.png?v=17',
   './icons/icon-192.png',
   './icons/icon-maskable-192.png',
