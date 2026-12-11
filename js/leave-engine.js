@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=26';
+} from './config.js?v=27';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,

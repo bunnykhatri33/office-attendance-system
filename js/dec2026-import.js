@@ -724,9 +724,9 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "jatin@dermaredefined",
     "date": "2026-12-11",
-    "excelStatus": "½P",
+    "excelStatus": "P",
     "checkIn": "10:55",
-    "checkOut": "20:25",
+    "checkOut": "",
     "shiftCode": "SHIFT A"
   },
   {
