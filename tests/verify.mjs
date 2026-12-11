@@ -100,7 +100,10 @@ import {
 } from '../js/storage.js';
 import {
   DEC2026_BIOMETRIC_USERS,
+  DEC2026_EXTRA_USERS,
   DEC2026_BIOMETRIC_ROWS,
+  DEC2026_EXTRA_ROWS,
+  DEC2026_APPROVED_LEAVES,
   mapDec2026BiometricRowToAttendance,
 } from '../js/dec2026-import.js';
 
@@ -663,7 +666,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v28'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v29'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1076,7 +1079,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=28"));
+  assert.ok(appJs.includes("./leave-engine.js?v=29"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1273,10 +1276,10 @@ function runTests() {
   assert.equal(weekdayCutZero.approvedAL, 1);
   assert.equal(weekdayCutZero.salaryCutDays, 0);
 
-  // Salary-Cut Leave (LOP / Unpaid) works with 0 paid leave balance (Full Day 1.0 + Half Day 0.5 in Regular & Special/Advance)
+  // Leave Without Pay (LWP) works with 0 paid leave balance (Full Day 1.0 + Half Day 0.5 in Regular & Special/Advance, no auto-EL split)
   const weekdayUser = loginStandard(occState, 'emp_occ2', 'Pass@123').user;
   const applyLopFull = applyLeave(occState, weekdayUser, {
-    type: 'LOP',
+    type: 'LWP',
     requestKind: 'REGULAR',
     durationMode: 'FULL',
     startDate: '2026-12-24',
@@ -1285,10 +1288,11 @@ function runTests() {
     reason: 'Personal unpaid full day',
   });
   assert.equal(applyLopFull.ok, true);
+  assert.equal(applyLopFull.leave.type, 'LWP');
   occState = reviewLeave(applyLopFull.state, occMgr, applyLopFull.leave.id, 'APPROVED').state;
 
   const applyLopHalf = applyLeave(occState, weekdayUser, {
-    type: 'LOP',
+    type: 'LWP',
     requestKind: 'SPECIAL_ADVANCE',
     durationMode: 'HALF',
     startDate: '2026-12-29',
@@ -1297,6 +1301,7 @@ function runTests() {
     reason: 'Personal unpaid half day',
   });
   assert.equal(applyLopHalf.ok, true);
+  assert.equal(applyLopHalf.leave.type, 'LWP');
   occState = reviewLeave(applyLopHalf.state, occMgr, applyLopHalf.leave.id, 'APPROVED').state;
 
   assert.equal(resolveLeaveDisplayCategory(applyLopFull.leave), 'LEAVE_OFF');
@@ -1310,17 +1315,17 @@ function runTests() {
     12,
     { holidays: occState.geofence.holidays, todayStr: '2026-11-30' }
   );
-  assert.equal(weekdayCutWithLop.approvedLOP, 1.5);
+  assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v28'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v29'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
-  assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LOP"'));
+  assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=28') && appJs.includes('./leave-engine.js?v=28'));
+  assert.ok(appJs.includes('./sw.js?v=29') && appJs.includes('./leave-engine.js?v=29'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1510,14 +1515,19 @@ function runTests() {
   assert.ok(appJs.includes('resolveDayAttendanceCell(') && appJs.includes('getLocalTodayYmd('));
   assert.ok(codeGs.includes('isFutureDate') && codeGs.includes('todayYmd'));
 
-  // 19. Dec 2026 Biometric Excel Import Dataset Verification (15 Employees x 11 Days = 165 Records)
+  // 19. Dec 2026 Biometric Excel Import + Corrections + Nil Pre-Joining + Manual LWP
   assert.equal(DEC2026_BIOMETRIC_USERS.length, 15);
-  assert.equal(DEC2026_BIOMETRIC_ROWS.length, 165);
+  assert.equal(DEC2026_BIOMETRIC_ROWS.length, 162); // 165 minus Sanchari Dec 1-3 Nil pre-joining
+  assert.equal(DEC2026_EXTRA_USERS.length, 1); // Neetika Bisht
+  assert.equal(DEC2026_EXTRA_ROWS.length, 2); // Neetika Dec 10-11
+  assert.equal(DEC2026_APPROVED_LEAVES.length, 5);
   const anitaSpec = DEC2026_BIOMETRIC_USERS.find((u) => u.id === 'anita@dermaredefined');
   assert.ok(anitaSpec && anitaSpec.name === 'Anita');
 
-  const mappedBio = DEC2026_BIOMETRIC_ROWS.map((r) => mapDec2026BiometricRowToAttendance(r, '2026-12-11'));
-  // Anita Dec 1..11 check: Dec 1 P (11:17-20:08), Dec 2 WO, Dec 5 A -> LEAVE_OFF, Dec 7 ½P -> HALF_DAY (19:48-20:02), Dec 11 P (11:08)
+  const mappedBio = [...DEC2026_BIOMETRIC_ROWS, ...DEC2026_EXTRA_ROWS].map((r) =>
+    mapDec2026BiometricRowToAttendance(r, '2026-12-11')
+  );
+  // Anita Dec 1..11 check
   const anitaDec1 = mappedBio.find((r) => r.empId === 'anita@dermaredefined' && r.date === '2026-12-01');
   const anitaDec2 = mappedBio.find((r) => r.empId === 'anita@dermaredefined' && r.date === '2026-12-02');
   const anitaDec5 = mappedBio.find((r) => r.empId === 'anita@dermaredefined' && r.date === '2026-12-05');
@@ -1534,21 +1544,79 @@ function runTests() {
   assert.equal(anitaDec11.checkIn, '11:08');
   assert.equal(resolveDayAttendanceCell(anitaSpec, '2026-12-12', null, null, { todayStr: '2026-12-11' }).empty, true);
 
-  // Rahul Dec 1 missed check-out resolves to LEAVE_OFF under v25; Rahul Dec 9 WOP -> +1 Comp-Off
+  // Rahul Dec 1 missed check-out -> L; Dec 2 -> EL; Dec 7 -> WO; Dec 9 -> P (no +CO)
+  const rahulSpec = DEC2026_BIOMETRIC_USERS.find((u) => u.id === 'rahul@dermaredefined');
   const rahulDec1 = mappedBio.find((r) => r.empId === 'rahul@dermaredefined' && r.date === '2026-12-01');
+  const rahulDec2 = mappedBio.find((r) => r.empId === 'rahul@dermaredefined' && r.date === '2026-12-02');
+  const rahulDec7 = mappedBio.find((r) => r.empId === 'rahul@dermaredefined' && r.date === '2026-12-07');
   const rahulDec9 = mappedBio.find((r) => r.empId === 'rahul@dermaredefined' && r.date === '2026-12-09');
   assert.equal(rahulDec1.status, 'LEAVE_OFF');
+  assert.equal(rahulDec7.status, 'WEEK_OFF');
   assert.equal(rahulDec9.status, 'PRESENT');
-  assert.equal(rahulDec9.workedOnWeekOff, true);
-  assert.equal(rahulDec9.compOffEarned, 1);
+  assert.equal(rahulDec9.workedOnWeekOff, false);
+  assert.equal(rahulDec9.compOffEarned, 0);
+  const rahulElLv = DEC2026_APPROVED_LEAVES.find((l) => l.empId === 'rahul@dermaredefined' && l.startDate === '2026-12-02');
+  assert.equal(resolveDayAttendanceCell(rahulSpec, '2026-12-02', rahulDec2, rahulElLv, { todayStr: '2026-12-11' }).category, 'EL');
 
-  // Anjali Dec 1 shift GS
+  // Sanchari Nil pre-joining Dec 1-3 blank + Dec 9 P (no +CO); Neetika Nil pre-joining Dec 1-9 blank + Dec 10 P + Dec 11 10:59-19:30 P
+  const sanchariSpec = DEC2026_BIOMETRIC_USERS.find((u) => u.id === 'sanchari@dermaredefined');
+  assert.equal(sanchariSpec.joinDate, '2026-12-04');
+  assert.equal(resolveDayAttendanceCell(sanchariSpec, '2026-12-01', null, null, { todayStr: '2026-12-11' }).empty, true);
+  assert.equal(resolveDayAttendanceCell(sanchariSpec, '2026-12-02', null, null, { todayStr: '2026-12-11' }).empty, true);
+  assert.equal(resolveDayAttendanceCell(sanchariSpec, '2026-12-03', null, null, { todayStr: '2026-12-11' }).empty, true);
+
+  const neetikaSpec = DEC2026_EXTRA_USERS.find((u) => u.id === 'neetika@dermaredefined');
+  assert.equal(neetikaSpec.joinDate, '2026-12-10');
+  for (let d = 1; d <= 9; d++) {
+    assert.equal(resolveDayAttendanceCell(neetikaSpec, `2026-12-0${d}`, null, null, { todayStr: '2026-12-11' }).empty, true);
+  }
+  const neetikaDec10 = mappedBio.find((r) => r.empId === 'neetika@dermaredefined' && r.date === '2026-12-10');
+  const neetikaDec11 = mappedBio.find((r) => r.empId === 'neetika@dermaredefined' && r.date === '2026-12-11');
+  assert.equal(neetikaDec10.status, 'PRESENT');
+  assert.equal(neetikaDec11.status, 'PRESENT');
+  assert.equal(neetikaDec11.checkIn, '10:59');
+  assert.equal(neetikaDec11.checkOut, '19:30');
+
+  // Vandana Dec 7 (Monday) P with explicit no +CO; Sawan Dec 1 WO, Dec 2 P (no +CO), Dec 8 WO, Dec 9 EL; Aarti Dec 2 CO, Dec 8 WO, Dec 9 P (no +CO); Satya Dec 2 P, Dec 4 CO, Dec 8 P (no +CO), Dec 9 WO
+  const vandanaDec7 = mappedBio.find((r) => r.empId === 'vandana@dermaredefined' && r.date === '2026-12-07');
+  assert.equal(vandanaDec7.workedOnWeekOff, false);
+  assert.equal(vandanaDec7.compOffEarned, 0);
+  const vandanaSpecCo = DEC2026_BIOMETRIC_USERS.find((u) => u.id === 'vandana@dermaredefined');
+  assert.equal(calculateCompOffSummary(vandanaSpecCo, [vandanaDec7], [], new Date(2026, 11, 11)).earnedCompOff, 0);
+
+  const sawanDec1 = mappedBio.find((r) => r.empId === 'sawan@dermaredefined' && r.date === '2026-12-01');
+  const sawanDec2 = mappedBio.find((r) => r.empId === 'sawan@dermaredefined' && r.date === '2026-12-02');
+  const sawanDec8 = mappedBio.find((r) => r.empId === 'sawan@dermaredefined' && r.date === '2026-12-08');
+  assert.equal(sawanDec1.status, 'WEEK_OFF');
+  assert.equal(sawanDec2.status, 'PRESENT');
+  assert.equal(sawanDec2.workedOnWeekOff, false);
+  assert.equal(sawanDec8.status, 'WEEK_OFF');
+
+  const aartiDec8 = mappedBio.find((r) => r.empId === 'aarti@dermaredefined' && r.date === '2026-12-08');
+  const aartiDec9 = mappedBio.find((r) => r.empId === 'aarti@dermaredefined' && r.date === '2026-12-09');
+  assert.equal(aartiDec8.status, 'WEEK_OFF');
+  assert.equal(aartiDec9.status, 'PRESENT');
+  assert.equal(aartiDec9.workedOnWeekOff, false);
+
+  const satyaDec2 = mappedBio.find((r) => r.empId === 'satya@dermaredefined' && r.date === '2026-12-02');
+  const satyaDec8 = mappedBio.find((r) => r.empId === 'satya@dermaredefined' && r.date === '2026-12-08');
+  const satyaDec9 = mappedBio.find((r) => r.empId === 'satya@dermaredefined' && r.date === '2026-12-09');
+  assert.equal(satyaDec2.status, 'PRESENT');
+  assert.equal(satyaDec2.workedOnWeekOff, false);
+  assert.equal(satyaDec8.status, 'PRESENT');
+  assert.equal(satyaDec8.checkIn, '09:07');
+  assert.equal(satyaDec8.checkOut, '19:44');
+  assert.equal(satyaDec8.workedOnWeekOff, false);
+  assert.equal(satyaDec9.status, 'WEEK_OFF');
+
+  // Anjali Dec 1 shift GS & Dec 8 EL
   const anjaliDec1 = mappedBio.find((r) => r.empId === 'anjali@dermaredefined' && r.date === '2026-12-01');
   assert.equal(anjaliDec1.shiftCode, 'GS');
   assert.equal(anjaliDec1.checkIn, '10:37');
   assert.equal(anjaliDec1.checkOut, '20:27');
 
   assert.ok(codeGs.includes('handleImportAttendanceBatch_') && codeGs.includes("'importAttendanceBatch'"));
+  assert.ok(appJs.includes('isExplicitNoCompOffRecord(') && appJs.includes('leaveTypeLWP'));
 
   // Jatin Khatri (2026-12-11) updated: Check-In 10:55, blank Check-Out, full PRESENT (P)
   const jatinDec11 = mappedBio.find((r) => r.empId === 'jatin@dermaredefined' && r.date === '2026-12-11');

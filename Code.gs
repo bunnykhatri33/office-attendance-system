@@ -1024,7 +1024,13 @@ function calcCompOffBalance_(emp, attendance, leaves, year, holidays) {
     if (a.status !== 'PRESENT' && a.status !== 'HALF_DAY') return;
     var ymd = normalizeYmd_(a.date);
     if (ymd.indexOf(String(year) + '-') !== 0) return;
-    var isWoHol = (
+    var explicitNoCo = (
+      String(a.manualOverrideStatus || '') === 'PRESENT' &&
+      a.workedOnWeekOff !== true &&
+      String(a.workedOnWeekOff || '').toUpperCase() !== 'TRUE' &&
+      Number(a.compOffEarned || 0) <= 0
+    );
+    var isWoHol = !explicitNoCo && (
       a.workedOnWeekOff === true ||
       String(a.workedOnWeekOff || '').toUpperCase() === 'TRUE' ||
       Number(a.compOffEarned || 0) > 0 ||
@@ -1162,7 +1168,8 @@ function handleApplyLeave_(body) {
       error: 'Birthday (BL) and Anniversary (AL) offs are automatic on DOB / Anniversary Date — manual leave application is not required.'
     };
   }
-  var type = (rawType === 'SL' || rawType === 'CO' || rawType === 'LOP') ? rawType : 'EL';
+  var parsedType = (rawType === 'SL' || rawType === 'CO' || rawType === 'LWP' || rawType === 'LOP') ? rawType : 'EL';
+  var type = parsedType === 'LOP' ? 'LWP' : parsedType;
   var durationMode = body.durationMode === 'HALF' ? 'HALF' : 'FULL';
   var days = Math.round(Number(body.days) * 2) / 2;
   if (!isFinite(days) || days <= 0) {
@@ -1191,8 +1198,8 @@ function handleApplyLeave_(body) {
   var allAtt = sheetToObjects_('Attendance');
   var cfg = getSettingsMap_();
   var bal = calcLeaveBalance_(actor, allLeaves, year, month, allAtt, cfg.holidays);
-  if (type === 'LOP') {
-    // Salary-Cut Leave (Unpaid): Full Day & Half Day allowed without paid leave balance
+  if (type === 'LWP') {
+    // Leave Without Pay (Unpaid): Full Day & Half Day allowed without paid leave balance
   } else if (type === 'CO') {
     if (bal.remainingCompOff <= 0) {
       return { ok: false, error: 'Comp-Off balance is 0. Work on a Week-Off or Holiday to accrue Comp-Off.' };
@@ -2259,7 +2266,7 @@ function handleImportAttendanceBatch_(body) {
       var rIdx = existingById[lowerId];
       var changed = false;
       var curJoin = normalizeYmd_(formatCellByHeader_('joinDate', uVals[rIdx - 1][uJoinCol !== -1 ? uJoinCol : 8]) || '');
-      if (!curJoin || (targetJoin && curJoin > targetJoin)) {
+      if (!curJoin || (u.forceJoinDate && targetJoin && curJoin !== targetJoin) || (targetJoin && curJoin > targetJoin)) {
         uSheet.getRange(rIdx, (uJoinCol !== -1 ? uJoinCol + 1 : 9)).setValue(targetJoin);
         changed = true;
       }
@@ -2352,11 +2359,59 @@ function handleImportAttendanceBatch_(body) {
     attSheet.getRange(attSheet.getLastRow() + 1, 1, rowsToAppend.length, attHeaders.length).setValues(rowsToAppend);
   }
 
+  var leavesWritten = 0;
+  if (Array.isArray(body.leaves) && body.leaves.length > 0) {
+    var lSheet = ss.getSheetByName('Leaves');
+    ensureLeavesRequestKindColumn_(lSheet);
+    var lVals = lSheet.getDataRange().getValues();
+    body.leaves.forEach(function(lv) {
+      var lEmp = String(lv.empId || '').trim().toLowerCase();
+      var lType = String(lv.type || 'EL').trim().toUpperCase();
+      var lStart = normalizeYmd_(lv.startDate || '');
+      var lEnd = normalizeYmd_(lv.endDate || lStart);
+      if (!lEmp || !lStart) return;
+      var lId = String(lv.id || ('LV-IMP-' + lEmp + '-' + lStart.replace(/-/g, '') + '-' + lType));
+      var exists = false;
+      for (var li = 1; li < lVals.length; li++) {
+        var rId = String(lVals[li][0] || '').trim();
+        var rEmp = String(lVals[li][1] || '').trim().toLowerCase();
+        var rType = String(lVals[li][2] || '').trim().toUpperCase();
+        var rStart = normalizeYmd_(lVals[li][4]);
+        var rEnd = normalizeYmd_(lVals[li][5] || lVals[li][4]);
+        var rStatus = String(lVals[li][9] || '').trim();
+        if (rId === lId || (rEmp === lEmp && rType === lType && rStart === lStart && rEnd === lEnd && rStatus === 'APPROVED')) {
+          exists = true;
+          break;
+        }
+      }
+      if (!exists) {
+        var yParts = lStart.split('-');
+        lSheet.appendRow([
+          lId,
+          lEmp,
+          lType,
+          Number(lv.days || 1),
+          lStart,
+          lEnd,
+          Number(lv.year || yParts[0]),
+          Number(lv.month || yParts[1]),
+          String(lv.reason || 'Approved Leave (Synced)'),
+          String(lv.status || 'APPROVED'),
+          String(lv.reviewedBy || 'Manager'),
+          String(lv.createdAt || lStart),
+          String(lv.requestKind || 'REGULAR')
+        ]);
+        leavesWritten += 1;
+      }
+    });
+  }
+
   return {
     ok: true,
     usersAdded: usersAdded,
     usersUpdated: usersUpdated,
-    recordsWritten: rowsToAppend.length
+    recordsWritten: rowsToAppend.length,
+    leavesWritten: leavesWritten
   };
 }
 

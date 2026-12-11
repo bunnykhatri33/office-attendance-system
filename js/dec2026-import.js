@@ -1,4 +1,4 @@
-// Auto-extracted biometric dataset from Dec 2026.xls (2026-12-01 to 2026-12-11)
+// Auto-extracted & corrected biometric dataset from Dec 2026.xls (2026-12-01 to 2026-12-11)
 export const DEC2026_BIOMETRIC_START = '2026-12-01';
 export const DEC2026_BIOMETRIC_END = '2026-12-11';
 
@@ -52,8 +52,9 @@ export const DEC2026_BIOMETRIC_USERS = [
     "shiftStart": "10:30",
     "shiftEnd": "19:30",
     "weekOffDay": "Sunday",
-    "joinDate": "2026-12-01",
-    "existing": true
+    "joinDate": "2026-12-04",
+    "existing": true,
+    "forceJoinDate": true
   },
   {
     "excelName": "5 : Komal Chander",
@@ -200,6 +201,23 @@ export const DEC2026_BIOMETRIC_USERS = [
   }
 ];
 
+export const DEC2026_EXTRA_USERS = [
+  {
+    "excelName": "16 : Neetika Bisht",
+    "id": "neetika@dermaredefined",
+    "displayId": "Neetika@dermaredefined",
+    "name": "Neetika Bisht",
+    "role": "Staff",
+    "department": "Therapist",
+    "shiftStart": "10:30",
+    "shiftEnd": "19:30",
+    "weekOffDay": "Monday",
+    "joinDate": "2026-12-10",
+    "forceJoinDate": true,
+    "existing": true
+  }
+];
+
 export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "anjali@dermaredefined",
@@ -260,7 +278,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "anjali@dermaredefined",
     "date": "2026-12-08",
-    "excelStatus": "A",
+    "excelStatus": "EL",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "GS"
@@ -292,7 +310,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "sawan@dermaredefined",
     "date": "2026-12-01",
-    "excelStatus": "A",
+    "excelStatus": "WO",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "SHIFT A"
@@ -300,7 +318,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "sawan@dermaredefined",
     "date": "2026-12-02",
-    "excelStatus": "WOP",
+    "excelStatus": "P",
     "checkIn": "10:48",
     "checkOut": "19:05",
     "shiftCode": "SHIFT A"
@@ -348,7 +366,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "sawan@dermaredefined",
     "date": "2026-12-08",
-    "excelStatus": "A",
+    "excelStatus": "WO",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "SHIFT A"
@@ -356,7 +374,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "sawan@dermaredefined",
     "date": "2026-12-09",
-    "excelStatus": "A",
+    "excelStatus": "EL",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "SHIFT A"
@@ -476,7 +494,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "satya@dermaredefined",
     "date": "2026-12-02",
-    "excelStatus": "WOP",
+    "excelStatus": "P",
     "checkIn": "08:48",
     "checkOut": "19:05",
     "shiftCode": "SHIFT A"
@@ -492,7 +510,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "satya@dermaredefined",
     "date": "2026-12-04",
-    "excelStatus": "A",
+    "excelStatus": "CO",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "SHIFT A"
@@ -525,16 +543,16 @@ export const DEC2026_BIOMETRIC_ROWS = [
     "empId": "satya@dermaredefined",
     "date": "2026-12-08",
     "excelStatus": "P",
-    "checkIn": "09:08",
-    "checkOut": "20:38",
+    "checkIn": "09:07",
+    "checkOut": "19:44",
     "shiftCode": "SHIFT A"
   },
   {
     "empId": "satya@dermaredefined",
     "date": "2026-12-09",
-    "excelStatus": "WOP",
-    "checkIn": "09:07",
-    "checkOut": "19:44",
+    "excelStatus": "WO",
+    "checkIn": "",
+    "checkOut": "",
     "shiftCode": "SHIFT A"
   },
   {
@@ -564,7 +582,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "rahul@dermaredefined",
     "date": "2026-12-02",
-    "excelStatus": "WO",
+    "excelStatus": "EL",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "SHIFT A"
@@ -604,7 +622,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "rahul@dermaredefined",
     "date": "2026-12-07",
-    "excelStatus": "A",
+    "excelStatus": "WO",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "SHIFT A"
@@ -620,7 +638,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "rahul@dermaredefined",
     "date": "2026-12-09",
-    "excelStatus": "WOP",
+    "excelStatus": "P",
     "checkIn": "10:41",
     "checkOut": "19:48",
     "shiftCode": "SHIFT A"
@@ -731,30 +749,6 @@ export const DEC2026_BIOMETRIC_ROWS = [
   },
   {
     "empId": "sanchari@dermaredefined",
-    "date": "2026-12-01",
-    "excelStatus": "A",
-    "checkIn": "",
-    "checkOut": "",
-    "shiftCode": "NS"
-  },
-  {
-    "empId": "sanchari@dermaredefined",
-    "date": "2026-12-02",
-    "excelStatus": "A",
-    "checkIn": "",
-    "checkOut": "",
-    "shiftCode": "NS"
-  },
-  {
-    "empId": "sanchari@dermaredefined",
-    "date": "2026-12-03",
-    "excelStatus": "A",
-    "checkIn": "",
-    "checkOut": "",
-    "shiftCode": "NS"
-  },
-  {
-    "empId": "sanchari@dermaredefined",
     "date": "2026-12-04",
     "excelStatus": "P",
     "checkIn": "10:42",
@@ -796,7 +790,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "sanchari@dermaredefined",
     "date": "2026-12-09",
-    "excelStatus": "WOP",
+    "excelStatus": "P",
     "checkIn": "10:49",
     "checkOut": "19:43",
     "shiftCode": "SHIFT A"
@@ -1444,7 +1438,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "aarti@dermaredefined",
     "date": "2026-12-02",
-    "excelStatus": "WO",
+    "excelStatus": "CO",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "SHIFT A"
@@ -1492,7 +1486,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "aarti@dermaredefined",
     "date": "2026-12-08",
-    "excelStatus": "A",
+    "excelStatus": "WO",
     "checkIn": "",
     "checkOut": "",
     "shiftCode": "SHIFT A"
@@ -1500,7 +1494,7 @@ export const DEC2026_BIOMETRIC_ROWS = [
   {
     "empId": "aarti@dermaredefined",
     "date": "2026-12-09",
-    "excelStatus": "WOP",
+    "excelStatus": "P",
     "checkIn": "11:14",
     "checkOut": "19:48",
     "shiftCode": "SHIFT A"
@@ -1523,6 +1517,104 @@ export const DEC2026_BIOMETRIC_ROWS = [
   }
 ];
 
+export const DEC2026_EXTRA_ROWS = [
+  {
+    "empId": "neetika@dermaredefined",
+    "date": "2026-12-10",
+    "excelStatus": "P",
+    "checkIn": "",
+    "checkOut": "",
+    "forcePresent": true,
+    "shiftCode": "SHIFT A"
+  },
+  {
+    "empId": "neetika@dermaredefined",
+    "date": "2026-12-11",
+    "excelStatus": "P",
+    "checkIn": "10:59",
+    "checkOut": "19:30",
+    "shiftCode": "SHIFT A"
+  }
+];
+
+export const DEC2026_APPROVED_LEAVES = [
+  {
+    "id": "LV-IMP-sawan-20261209-EL",
+    "empId": "sawan@dermaredefined",
+    "type": "EL",
+    "days": 1,
+    "startDate": "2026-12-09",
+    "endDate": "2026-12-09",
+    "year": 2026,
+    "month": 12,
+    "reason": "Approved Earned Leave (EL)",
+    "status": "APPROVED",
+    "reviewedBy": "Manager",
+    "createdAt": "2026-12-09",
+    "requestKind": "REGULAR"
+  },
+  {
+    "id": "LV-IMP-rahul-20261202-EL",
+    "empId": "rahul@dermaredefined",
+    "type": "EL",
+    "days": 1,
+    "startDate": "2026-12-02",
+    "endDate": "2026-12-02",
+    "year": 2026,
+    "month": 12,
+    "reason": "Approved Earned Leave (EL)",
+    "status": "APPROVED",
+    "reviewedBy": "Manager",
+    "createdAt": "2026-12-02",
+    "requestKind": "REGULAR"
+  },
+  {
+    "id": "LV-IMP-anjali-20261208-EL",
+    "empId": "anjali@dermaredefined",
+    "type": "EL",
+    "days": 1,
+    "startDate": "2026-12-08",
+    "endDate": "2026-12-08",
+    "year": 2026,
+    "month": 12,
+    "reason": "Earn Leave",
+    "status": "APPROVED",
+    "reviewedBy": "Manager",
+    "createdAt": "2026-12-08",
+    "requestKind": "REGULAR"
+  },
+  {
+    "id": "LV-IMP-aarti-20261202-CO",
+    "empId": "aarti@dermaredefined",
+    "type": "CO",
+    "days": 1,
+    "startDate": "2026-12-02",
+    "endDate": "2026-12-02",
+    "year": 2026,
+    "month": 12,
+    "reason": "Approved Comp-Off (CO)",
+    "status": "APPROVED",
+    "reviewedBy": "Manager",
+    "createdAt": "2026-12-02",
+    "requestKind": "REGULAR"
+  },
+  {
+    "id": "LV-IMP-satya-20261204-CO",
+    "empId": "satya@dermaredefined",
+    "type": "CO",
+    "days": 1,
+    "startDate": "2026-12-04",
+    "endDate": "2026-12-04",
+    "year": 2026,
+    "month": 12,
+    "reason": "Approved Comp-Off (CO)",
+    "status": "APPROVED",
+    "reviewedBy": "Manager",
+    "createdAt": "2026-12-04",
+    "requestKind": "REGULAR"
+  }
+];
+
 export function mapDec2026BiometricRowToAttendance(row, todayStr = '2026-12-11') {
   const empId = String(row?.empId || '').trim().toLowerCase();
   const date = String(row?.date || '').trim();
@@ -1539,7 +1631,17 @@ export function mapDec2026BiometricRowToAttendance(row, todayStr = '2026-12-11')
       offUnits: 0, durationUnits: 0, manualOverrideStatus: 'WEEK_OFF',
       workedOnWeekOff: false, compOffEarned: 0, shiftCode,
       antiSpoofStatus: 'VERIFIED',
-      antiSpoofNotes: `Dec 2026 Biometric (${shiftCode} • WO)`,
+      antiSpoofNotes: `Dec 2026 Sync (${shiftCode} • WO)`,
+      timestamp: ts,
+    };
+  }
+  if (excelStatus === 'EL' || excelStatus === 'CO') {
+    return {
+      id, empId, date, checkIn: '', checkOut: '', status: 'LEAVE_OFF',
+      offUnits: 1, durationUnits: 0, manualOverrideStatus: '',
+      workedOnWeekOff: false, compOffEarned: 0, shiftCode,
+      antiSpoofStatus: 'VERIFIED',
+      antiSpoofNotes: `Approved ${excelStatus} (Paid Leave)`,
       timestamp: ts,
     };
   }
@@ -1564,7 +1666,7 @@ export function mapDec2026BiometricRowToAttendance(row, todayStr = '2026-12-11')
     };
   }
   if (excelStatus === 'P') {
-    const isComplete = Boolean(checkIn && checkOut);
+    const isComplete = Boolean((checkIn && checkOut) || row?.forcePresent);
     const isTodayPendingOut = Boolean(checkIn && !checkOut && date === todayStr);
     const missedPastOut = Boolean(checkIn && !checkOut && date < todayStr);
     return {

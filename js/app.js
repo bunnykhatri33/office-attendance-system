@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=28';
+} from './config.js?v=29';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=28';
+} from './i18n.js?v=29';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -53,9 +53,10 @@ import {
   formatUiRoleLabel,
   formatUiDisplayName,
   formatReviewedByDisplay,
+  isExplicitNoCompOffRecord,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=28';
+} from './leave-engine.js?v=29';
 import {
   loadState,
   saveState,
@@ -91,7 +92,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=28';
+} from './storage.js?v=29';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -1233,6 +1234,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       }
       const earnedCompOff =
         (category === 'PRESENT' || category === 'HALF_DAY') &&
+        !isExplicitNoCompOffRecord(rec) &&
         (rec?.workedOnWeekOff === true || Number(rec?.compOffEarned || 0) > 0 || scheduledWo || isHoliday);
 
       return {
@@ -1761,8 +1763,8 @@ function buildLeaveTypeOptionsHtml(isSpecial, elAvail, slAvail, coAvail) {
           </option>`
         : ''
     }
-    <option value="LOP" ${selectFallbackLop ? 'selected' : ''}>
-      ${escapeHtml(tr('leaveTypeLOP'))}
+    <option value="LWP" ${selectFallbackLop ? 'selected' : ''}>
+      ${escapeHtml(tr('leaveTypeLWP'))}
     </option>
   `;
 }
@@ -1962,7 +1964,7 @@ function bindSelfLeaveFormEvent() {
 
     const syncDurationInputs = () => {
       const selectedType = typeEl?.value || 'EL';
-      const isUnpaidLop = selectedType === 'LOP';
+      const isUnpaidLop = selectedType === 'LWP' || selectedType === 'LOP';
       if (halfOpt) {
         const noHalf = selectedType === 'SL';
         halfOpt.disabled = noHalf;
@@ -4222,7 +4224,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=28', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=29', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

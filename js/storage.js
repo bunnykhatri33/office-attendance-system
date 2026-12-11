@@ -12,8 +12,8 @@ import {
   buildEmptyLiveState,
   buildDemoSeedState,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=28';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=28';
+} from './config.js?v=29';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=29';
 import {
   buildMonthlyGraceMap,
   calculateLeaveBalances,
@@ -29,7 +29,7 @@ import {
   normalizeDateToYmd,
   parseHolidayDates,
   validateFixedOccasionLeave,
-} from './leave-engine.js?v=28';
+} from './leave-engine.js?v=29';
 
 const memoryStorage = new Map();
 
@@ -642,7 +642,8 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
       error: 'Birthday (BL) and Anniversary (AL) offs are automatic on DOB / Anniversary Date — manual leave application is not required.',
     };
   }
-  const type = ['EL', 'SL', 'CO', 'LOP'].includes(rawType) ? rawType : 'EL';
+  const parsedType = ['EL', 'SL', 'CO', 'LWP', 'LOP'].includes(rawType) ? rawType : 'EL';
+  const type = parsedType === 'LOP' ? 'LWP' : parsedType;
   const durationMode = leaveInput.durationMode === 'HALF' ? 'HALF' : 'FULL';
   if (type === 'SL' && durationMode === 'HALF') {
     return {
@@ -691,8 +692,8 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
   }
 
   const holidays = state.geofence?.holidays || [];
-  if (type === 'LOP') {
-    // Salary-Cut Leave (Unpaid): always allowed for both Full Day (1.0+) and Half Day (0.5)
+  if (type === 'LWP') {
+    // Leave Without Pay (Unpaid): manual selection allowed for both Full Day (1.0+) and Half Day (0.5) without auto EL-to-unpaid split
   } else if (type === 'CO') {
     const coBalances = calculateLeaveBalances(employee, state.leaves, startObj, state.attendance, holidays);
     if (coBalances.remainingCompOff <= 0) {
