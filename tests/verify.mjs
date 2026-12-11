@@ -55,6 +55,7 @@ import {
   formatSlipPayPeriod,
   formatShplEmpId,
   formatSlipDesignation,
+  canActorViewTargetSalary,
   canEditPayrollControls,
   formatUiRoleLabel,
   formatUiDisplayName,
@@ -1379,6 +1380,70 @@ function runTests() {
   assert.equal(editDojRes.employee.joinDate, '2025-06-15');
   assert.ok(appJs.includes('manual-att-form') && appJs.includes('overrideAttendanceStatus'));
   assert.ok(codeGs.includes('handleOverrideAttendanceStatus_') && codeGs.includes('buildMonthlyGraceMap_'));
+
+  // 17. Manager Salary Visibility Rule (Higher roles masked/hidden; Lower roles visible & manageable)
+  const visState = buildDemoSeedState(new Date(2026, 11, 10));
+  const vStaff = visState.employees.find((e) => e.id === 'emp101');
+  const vCoord = visState.employees.find((e) => e.id === 'crd201');
+  const vMgr = visState.employees.find((e) => e.id === 'mgr301');
+  const vMgr2 = { id: 'mgr302', role: ROLES.MANAGER };
+  const vSmgr = visState.employees.find((e) => e.id === 'smg401');
+  const vOwner = visState.employees.find((e) => e.id === 'own501');
+  const vSadm = { id: visState.superAdminAuth.id, role: ROLES.SUPER_ADMIN };
+
+  // Manager sees Staff, Coordinator, and self; CANNOT see Senior Manager, Owner, Super Admin, or other Managers
+  assert.equal(canActorViewTargetSalary(vMgr, vStaff, true), true);
+  assert.equal(canActorViewTargetSalary(vMgr, vCoord, true), true);
+  assert.equal(canActorViewTargetSalary(vMgr, vMgr, true), true);
+  assert.equal(canActorViewTargetSalary(vMgr, vMgr2, true), false);
+  assert.equal(canActorViewTargetSalary(vMgr, vSmgr, true), false);
+  assert.equal(canActorViewTargetSalary(vMgr, vOwner, true), false);
+  assert.equal(canActorViewTargetSalary(vMgr, vSadm, true), false);
+
+  // Manager payroll edit controls: allowed ONLY for Staff & Coordinator, blocked for Manager/Senior Manager/Owner
+  assert.equal(canEditPayrollControls(ROLES.MANAGER, ROLES.STAFF), true);
+  assert.equal(canEditPayrollControls(ROLES.MANAGER, ROLES.COORDINATOR), true);
+  assert.equal(canEditPayrollControls(ROLES.MANAGER, ROLES.MANAGER), false);
+  assert.equal(canEditPayrollControls(ROLES.MANAGER, ROLES.SENIOR_MANAGER), false);
+  assert.equal(canEditPayrollControls(ROLES.MANAGER, ROLES.OWNER), false);
+
+  // Senior Manager sees Staff..Manager + self, NOT Owner/Super Admin
+  assert.equal(canActorViewTargetSalary(vSmgr, vMgr, true), true);
+  assert.equal(canActorViewTargetSalary(vSmgr, vSmgr, true), true);
+  assert.equal(canActorViewTargetSalary(vSmgr, vOwner, true), false);
+  assert.equal(canEditPayrollControls(ROLES.SENIOR_MANAGER, ROLES.MANAGER), true);
+  assert.equal(canEditPayrollControls(ROLES.SENIOR_MANAGER, ROLES.OWNER), false);
+
+  // Owner sees Staff..Senior Manager; Super Admin sees all normal roles
+  assert.equal(canActorViewTargetSalary(vOwner, vSmgr, true), true);
+  assert.equal(canActorViewTargetSalary(vOwner, vSadm, true), false);
+  assert.equal(canActorViewTargetSalary(vSadm, vOwner, true), true);
+  assert.equal(canActorViewTargetSalary(vSadm, vSmgr, true), true);
+
+  // Staff sees ONLY self
+  assert.equal(canActorViewTargetSalary(vStaff, vStaff, false), true);
+  assert.equal(canActorViewTargetSalary(vStaff, vCoord, true), false);
+
+  // Storage salary update blocked for Manager -> Senior Manager, allowed for Manager -> Staff/Coordinator
+  const mgrVisUser = loginStandard(visState, 'MGR301', 'Mgr@123').user;
+  assert.equal(updateUserSalary(visState, mgrVisUser, 'SMG401', 99000).ok, false);
+  assert.equal(updateUserSalary(visState, mgrVisUser, 'CRD201', 48000).ok, true);
+
+  // CSV salary masking when salaryRestricted is true
+  const maskedCsv = generateSalaryCutCsv(
+    [
+      { ...cut101Updated, role: ROLES.STAFF, salaryRestricted: false },
+      { ...cut101Updated, empCode: 'EMP005', name: 'Senior Mgr', role: ROLES.SENIOR_MANAGER, salaryRestricted: true },
+    ],
+    2026,
+    12,
+    true
+  );
+  assert.ok(maskedCsv.includes('EMP001,Rahul Verma,Staff'));
+  assert.ok(maskedCsv.includes('Senior Mgr,Senior Manager') && maskedCsv.includes('Restricted,Restricted,Restricted,Restricted'));
+
+  assert.ok(appJs.includes('canActorViewTargetSalary(') && appJs.includes('salaryRestricted'));
+  assert.ok(codeGs.includes('canViewTargetSalary_') && codeGs.includes('canEditTargetPayroll_'));
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal(/<[^>]*>[^<]*Super Admin/i.test(html), false);

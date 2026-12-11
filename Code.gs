@@ -42,6 +42,29 @@ var ROLE_TO_VIS_KEY = {
   'Owner': 'owner'
 };
 
+function canViewTargetSalary_(actorUser, targetUser, showSalaryCols) {
+  if (!actorUser || !targetUser) return false;
+  var actorRole = String(actorUser.role || '').trim();
+  var targetRole = String(targetUser.role || '').trim();
+  var actorId = String(actorUser.id || '').trim().toLowerCase();
+  var targetId = String(targetUser.id || targetUser.rawId || '').trim().toLowerCase();
+  var isSelf = Boolean(actorId && targetId && actorId === targetId);
+  if (actorRole === 'Super Admin') return targetRole !== 'Super Admin' || isSelf;
+  if (actorRole === 'Staff') return isSelf;
+  if (!showSalaryCols) return isSelf;
+  if (actorRole === 'Owner') return targetRole !== 'Super Admin';
+  return isSelf || ((ROLE_RANK[targetRole] || 0) < (ROLE_RANK[actorRole] || 0));
+}
+
+function canEditTargetPayroll_(actorRole, targetRole) {
+  var r = String(actorRole || '').trim();
+  if ((ROLE_RANK[r] || 0) < (ROLE_RANK['Manager'] || 3)) return false;
+  if (!targetRole) return true;
+  var trRole = String(targetRole || '').trim();
+  if (r === 'Super Admin') return trRole !== 'Super Admin';
+  return (ROLE_RANK[trRole] || 0) < (ROLE_RANK[r] || 0);
+}
+
 var DEFAULT_VISIBILITY = {
   staff: {
     showLeaveBalance: true,
@@ -1436,7 +1459,7 @@ function handleUpdateUserSalary_(body) {
   var values = sheet.getDataRange().getValues();
   for (var i = 1; i < values.length; i++) {
     if (String(values[i][0]).trim().toLowerCase() === targetLower) {
-      if (!canActorManageTargetRole_(actor.role, values[i][5])) {
+      if (!canActorManageTargetRole_(actor.role, values[i][5]) || !canEditTargetPayroll_(actor.role, values[i][5])) {
         return { ok: false, error: 'Insufficient role privilege.' };
       }
       sheet.getRange(i + 1, 8).setValue(Math.round(parsedSalary));
@@ -2090,12 +2113,14 @@ function handleGetSalaryCutReport_(body) {
       unpaidLeaveDays: salaryCutDays,
       salaryCutDays: salaryCutDays
     };
-    if (showSalaryCols) {
+    if (canViewTargetSalary_(actor, emp, showSalaryCols)) {
       row.monthlySalary = monthlySalary;
       row.periodSalary = periodSalary;
       row.perDaySalary = lastPerDay;
       row.deductionAmount = deductionAmount;
       row.netPayable = Math.max(0, periodSalary - deductionAmount);
+    } else {
+      row.salaryRestricted = true;
     }
     return row;
   });
@@ -2126,7 +2151,10 @@ function handleGetDashboardData_(body) {
     })
     .map(function(u) {
       var safe = sanitizeUser_(u);
-      if (!showSalaryCols) delete safe.monthlySalary;
+      if (!canViewTargetSalary_(actor, safe, showSalaryCols)) {
+        delete safe.monthlySalary;
+        safe.salaryRestricted = true;
+      }
       return safe;
     });
 

@@ -46,6 +46,7 @@ import {
   formatSlipPayPeriod,
   formatShplEmpId,
   formatSlipDesignation,
+  canActorViewTargetSalary,
   canEditPayrollControls,
   formatUiRoleLabel,
   formatUiDisplayName,
@@ -322,11 +323,9 @@ function openSalarySlipModal(empRawId) {
     activeReportPeriod,
     reportOpts
   );
-  const isOwnSlip = String(emp.id).toLowerCase() === String(sessionUser?.id || '').toLowerCase();
-  const showSlipSalary =
-    hasPermission(appState, sessionUser?.role, 'showSalaryColumns') ||
-    (isOwnSlip && sessionUser?.role === ROLES.STAFF);
-  const canEditPayroll = canEditPayrollControls(sessionUser?.role);
+  const showSalaryPerm = hasPermission(appState, sessionUser?.role, 'showSalaryColumns');
+  const showSlipSalary = canActorViewTargetSalary(sessionUser, emp, showSalaryPerm);
+  const canEditPayroll = showSlipSalary && canEditPayrollControls(sessionUser?.role, emp.role);
 
   const shplEmpId = formatShplEmpId(r.empCode || r.empId);
   const payPeriodText = formatSlipPayPeriod(r.year, r.month, r.periodKey, r.periodLabel);
@@ -2365,9 +2364,19 @@ function renderSalaryCutReportSection(allowExport) {
 
   const rows = getReportSubjectUsers()
     .filter((emp) => ATTENDANCE_TRACKED_ROLES.includes(emp.role))
-    .map((emp) =>
-      calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod, reportOpts)
-    );
+    .map((emp) => {
+      const rep = calculatePeriodSalaryReport(
+        emp,
+        appState.attendance,
+        appState.leaves,
+        year,
+        month,
+        activeReportPeriod,
+        reportOpts
+      );
+      const canViewSalary = canActorViewTargetSalary(sessionUser, emp, showSalaryCols);
+      return { ...rep, canViewSalary, salaryRestricted: !canViewSalary };
+    });
 
   const periodTotalDays = rows[0]?.daysInMonth ?? getDaysInMonth(year, month);
 
@@ -2384,9 +2393,11 @@ function renderSalaryCutReportSection(allowExport) {
       acc.cut += r.salaryCutDays;
       acc.expHours += r.presentExpectedHours;
       acc.workedHours += r.actualWorkedHours;
-      acc.gross += r.periodSalary;
-      acc.deduction += r.deductionAmount;
-      acc.net += r.netPayable;
+      if (r.canViewSalary) {
+        acc.gross += r.periodSalary;
+        acc.deduction += r.deductionAmount;
+        acc.net += r.netPayable;
+      }
       return acc;
     },
     { present: 0, wo: 0, late: 0, lateMinutesTotal: 0, offs: 0, el: 0, sl: 0, co: 0, cut: 0, expHours: 0, workedHours: 0, gross: 0, deduction: 0, net: 0 }
@@ -2500,7 +2511,8 @@ function renderSalaryCutReportSection(allowExport) {
                 <td>${formatHoursDiffHtml(r.diffHours)}</td>
                 ${
                   showSalaryCols
-                    ? `
+                    ? r.canViewSalary
+                      ? `
                   <td class="text-right">
                     ₹${r.periodSalary.toLocaleString('en-IN')}<br>
                     <small style="color:var(--text-muted)">${
@@ -2515,9 +2527,20 @@ function renderSalaryCutReportSection(allowExport) {
                   </td>
                   <td class="text-right"><strong>₹${r.netPayable.toLocaleString('en-IN')}</strong></td>
                 `
+                      : `
+                  <td class="text-right"><span class="badge badge-locked">Restricted</span></td>
+                  <td class="text-right"><span class="badge badge-locked">Restricted</span></td>
+                  <td class="text-right"><span class="badge badge-locked">Restricted</span></td>
+                `
                     : ''
                 }
-                <td class="no-print"><button type="button" class="btn btn-outline btn-sm" data-open-slip="${escapeHtml(r.rawId)}">${escapeHtml(tr('salarySlipBtn'))}</button></td>
+                <td class="no-print">
+                  ${
+                    r.canViewSalary
+                      ? `<button type="button" class="btn btn-outline btn-sm" data-open-slip="${escapeHtml(r.rawId)}">${escapeHtml(tr('salarySlipBtn'))}</button>`
+                      : `<span class="badge badge-locked">Restricted</span>`
+                  }
+                </td>
               </tr>
             `
               )
@@ -2900,8 +2923,11 @@ function renderUserManagementSection(allowManage) {
                 const empLower = String(emp.id).toLowerCase();
                 const isSelf = empLower === String(sessionUser.id).toLowerCase();
                 const canTouch = creatableRoles.includes(emp.role);
+                const canViewEmpSalary = canActorViewTargetSalary(sessionUser, emp, showSalaryCols);
+                const canEditEmpSalary =
+                  canEditSalary && canViewEmpSalary && canEditPayrollControls(sessionUser.role, emp.role) && canTouch;
                 const isEditingSalary =
-                  canEditSalary &&
+                  canEditEmpSalary &&
                   isAttendanceTracked &&
                   editingSalaryUserId &&
                   String(editingSalaryUserId).toLowerCase() === empLower;
@@ -2925,6 +2951,8 @@ function renderUserManagementSection(allowManage) {
                       ${
                         !isAttendanceTracked
                           ? `<span style="color:var(--text-muted)">—</span>`
+                          : !canViewEmpSalary
+                          ? `<span class="badge badge-locked">Restricted</span>`
                           : isEditingSalary
                           ? `
                         <div class="punch-actions">
@@ -2956,7 +2984,7 @@ function renderUserManagementSection(allowManage) {
                         ? `
                         <div class="punch-actions">
                           ${
-                            canEditSalary && isAttendanceTracked && !isEditingSalary
+                            canEditEmpSalary && isAttendanceTracked && !isEditingSalary
                               ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-salary="${escapeHtml(emp.id)}">${escapeHtml(tr('editSalaryBtn'))}</button>`
                               : ''
                           }
@@ -3313,13 +3341,14 @@ function bindSharedManagementEvents() {
     const periodLabel = formatPeriodLabel(monthsList, activeReportPeriod);
     const rows = getReportSubjectUsers()
       .filter((emp) => ATTENDANCE_TRACKED_ROLES.includes(emp.role))
-      .map((emp) =>
-        calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod, {
+      .map((emp) => {
+        const rep = calculatePeriodSalaryReport(emp, appState.attendance, appState.leaves, year, month, activeReportPeriod, {
           gracePeriodMinutes: Number(appState.geofence?.gracePeriodMinutes ?? 15),
           holidays: appState.geofence?.holidays || [],
           employees: appState.employees,
-        })
-      );
+        });
+        return { ...rep, salaryRestricted: !canActorViewTargetSalary(sessionUser, emp, showSalaryCols) };
+      });
     const csv = generateSalaryCutCsv(rows, year, month, showSalaryCols, periodLabel);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

@@ -17,6 +17,8 @@ import { hashPassword, verifyPasswordHash } from './crypto.js?v=24';
 import {
   buildMonthlyGraceMap,
   calculateLeaveBalances,
+  canActorViewTargetSalary,
+  canEditPayrollControls,
   ensureEmployeeCodes,
   evaluateGeofenceAndAntiSpoof,
   evaluateShiftAttendanceStatus,
@@ -1066,7 +1068,7 @@ export function editUser(state, sessionUser, originalId, updates) {
   if (updates.anniversaryDate !== undefined) {
     existing.anniversaryDate = normalizeDateToYmd(updates.anniversaryDate || '');
   }
-  if (updates.monthlySalary !== undefined && ROLE_RANK[sessionUser.role] >= ROLE_RANK[ROLES.MANAGER]) {
+  if (updates.monthlySalary !== undefined && canEditPayrollControls(sessionUser.role, newRole)) {
     existing.monthlySalary = Math.max(0, Number(updates.monthlySalary || 0));
   }
   if (updates.shiftStart) {
@@ -1106,7 +1108,7 @@ export function updateUserSalary(state, sessionUser, targetId, newSalary) {
   const next = clone(state);
   const existing = next.employees.find((e) => String(e.id).toLowerCase() === targetLower);
   if (!existing) return { ok: false, error: 'User not found.' };
-  if (!canActorManageTargetRole(sessionUser.role, existing.role)) {
+  if (!canActorManageTargetRole(sessionUser.role, existing.role) || !canEditPayrollControls(sessionUser.role, existing.role)) {
     return { ok: false, error: `Your role cannot update salary for ${existing.role}.` };
   }
 

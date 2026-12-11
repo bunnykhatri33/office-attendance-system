@@ -1,4 +1,43 @@
-import { LEAVE_POLICY, DEFAULT_SHIFT, DEFAULT_NATIONAL_HOLIDAY_SPECS } from './config.js?v=24';
+import {
+  ROLES,
+  LEAVE_POLICY,
+  DEFAULT_SHIFT,
+  DEFAULT_NATIONAL_HOLIDAY_SPECS,
+} from './config.js?v=24';
+
+const SALARY_ROLE_RANK = {
+  [ROLES.STAFF]: 1,
+  [ROLES.COORDINATOR]: 2,
+  [ROLES.MANAGER]: 3,
+  [ROLES.SENIOR_MANAGER]: 4,
+  [ROLES.OWNER]: 5,
+  [ROLES.SUPER_ADMIN]: 6,
+};
+
+export function canActorViewTargetSalary(actorUser, targetUser, hasShowSalaryPerm = false) {
+  if (!actorUser || !targetUser) return false;
+  const actorRole = String(actorUser.role || '').trim();
+  const targetRole = String(targetUser.role || '').trim();
+  const actorId = String(actorUser.id || '').trim().toLowerCase();
+  const targetId = String(targetUser.id || targetUser.rawId || '').trim().toLowerCase();
+  const isSelf = Boolean(actorId && targetId && actorId === targetId);
+
+  if (actorRole === ROLES.SUPER_ADMIN) {
+    return targetRole !== ROLES.SUPER_ADMIN || isSelf;
+  }
+  if (actorRole === ROLES.STAFF) {
+    return isSelf;
+  }
+  if (!hasShowSalaryPerm) {
+    return isSelf;
+  }
+  if (actorRole === ROLES.OWNER) {
+    return targetRole !== ROLES.SUPER_ADMIN;
+  }
+  const actorRank = SALARY_ROLE_RANK[actorRole] || 0;
+  const targetRank = SALARY_ROLE_RANK[targetRole] || 0;
+  return isSelf || targetRank < actorRank;
+}
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -1271,7 +1310,9 @@ export function generateSalaryCutCsv(rows, year, month, includeSalaryColumns = t
         r.actualWorkedHours ?? 0,
         diffLabel,
         ...(includeSalaryColumns
-          ? [r.periodSalary ?? r.monthlySalary, r.perDaySalary, r.deductionAmount, r.netPayable]
+          ? r.salaryRestricted
+            ? ['Restricted', 'Restricted', 'Restricted', 'Restricted']
+            : [r.periodSalary ?? r.monthlySalary, r.perDaySalary, r.deductionAmount, r.netPayable]
           : []),
       ]
         .map(csvEscape)
@@ -1430,9 +1471,18 @@ export function formatShplEmpId(codeOrId) {
   return raw ? `SHPL-${raw.replace(/[^A-Z0-9-]/g, '')}` : 'SHPL-EMP-001';
 }
 
-export function canEditPayrollControls(role) {
+export function canEditPayrollControls(role, targetRole = null) {
   const r = String(role || '').trim();
-  return r === 'Manager' || r === 'Senior Manager' || r === 'Owner' || r === 'Super Admin';
+  const hasRoleRight =
+    r === ROLES.MANAGER ||
+    r === ROLES.SENIOR_MANAGER ||
+    r === ROLES.OWNER ||
+    r === ROLES.SUPER_ADMIN;
+  if (!hasRoleRight) return false;
+  if (!targetRole) return true;
+  const trRole = String(targetRole || '').trim();
+  if (r === ROLES.SUPER_ADMIN) return trRole !== ROLES.SUPER_ADMIN;
+  return (SALARY_ROLE_RANK[trRole] || 0) < (SALARY_ROLE_RANK[r] || 0);
 }
 
 export function formatUiRoleLabel(role, superAdminFallback = '') {
