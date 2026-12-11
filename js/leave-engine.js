@@ -1,4 +1,4 @@
-import { LEAVE_POLICY, DEFAULT_SHIFT } from './config.js?v=19';
+import { LEAVE_POLICY, DEFAULT_SHIFT, DEFAULT_NATIONAL_HOLIDAY_SPECS } from './config.js?v=20';
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -154,6 +154,92 @@ export function isHolidayDate(dateStr, holidaysInput = []) {
   return parseHolidayDates(holidaysInput).includes(ymd);
 }
 
+export function getHolidayLabel(dateStr, customLabels = {}) {
+  const ymd = normalizeDateToYmd(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return 'National Holiday';
+  if (customLabels && typeof customLabels === 'object' && customLabels[ymd]) {
+    return String(customLabels[ymd]).trim() || 'National Holiday';
+  }
+  const mmdd = ymd.slice(5, 10);
+  const std = (DEFAULT_NATIONAL_HOLIDAY_SPECS || []).find((h) => h.mmdd === mmdd);
+  return std ? std.name : 'National Holiday';
+}
+
+export function getFixedOccasionTargetDateForYear(occasionDateStr, year) {
+  const norm = normalizeDateToYmd(occasionDateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(norm)) return '';
+  const y = Number(year);
+  if (!Number.isFinite(y) || y < 1900) return '';
+  let [, mStr, dStr] = norm.split('-');
+  if (mStr === '02' && dStr === '29') {
+    const isLeap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    if (!isLeap) dStr = '28';
+  }
+  return `${y}-${mStr}-${dStr}`;
+}
+
+export function isOccasionOnDate(occasionDateStr, dateStr, joinDateStr = '') {
+  const occYmd = normalizeDateToYmd(occasionDateStr);
+  const targetYmd = normalizeDateToYmd(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(occYmd) || !/^\d{4}-\d{2}-\d{2}$/.test(targetYmd)) {
+    return false;
+  }
+  const joinYmd = normalizeDateToYmd(joinDateStr);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(joinYmd) && targetYmd < joinYmd) {
+    return false;
+  }
+  const targetYear = Number(targetYmd.slice(0, 4));
+  return getFixedOccasionTargetDateForYear(occYmd, targetYear) === targetYmd;
+}
+
+export function isBirthdayOnDate(emp, dateStr) {
+  return isOccasionOnDate(emp?.dob, dateStr, emp?.joinDate);
+}
+
+export function isAnniversaryOnDate(emp, dateStr) {
+  return isOccasionOnDate(emp?.anniversaryDate, dateStr, emp?.joinDate);
+}
+
+export function validateFixedOccasionLeave(
+  employee,
+  type,
+  startDate,
+  endDate,
+  days,
+  durationMode = 'FULL',
+  existingLeaves = []
+) {
+  if (type !== 'BL' && type !== 'AL') return null;
+  const startYmd = normalizeDateToYmd(startDate);
+  const endYmd = normalizeDateToYmd(endDate || startDate);
+  if (durationMode === 'HALF' || Number(days) !== 1 || !startYmd || startYmd !== endYmd) {
+    return `${type === 'BL' ? 'Birthday' : 'Anniversary'} Leave is strictly 1 fixed full day (cannot be half-day, split, or multi-day).`;
+  }
+  const occRaw = type === 'BL' ? employee?.dob : employee?.anniversaryDate;
+  const occLabel = type === 'BL' ? 'Date of Birth (DOB)' : 'Anniversary Date';
+  const occNorm = normalizeDateToYmd(occRaw);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(occNorm)) {
+    return `${occLabel} is not set on your profile. Please ask your Manager/Admin to update it first.`;
+  }
+  const targetYear = Number(startYmd.slice(0, 4));
+  const fixedDateInYear = getFixedOccasionTargetDateForYear(occNorm, targetYear);
+  if (startYmd !== fixedDateInYear) {
+    return `${type === 'BL' ? 'Birthday' : 'Anniversary'} Leave is fixed strictly to ${fixedDateInYear} and cannot be shifted or carried forward (even if it falls on Week Off or National Holiday).`;
+  }
+  const empIdLower = String(employee?.id || '').toLowerCase();
+  const alreadyExists = (existingLeaves || []).some(
+    (lv) =>
+      String(lv.empId || '').toLowerCase() === empIdLower &&
+      lv.type === type &&
+      Number(lv.year) === targetYear &&
+      (lv.status === 'APPROVED' || lv.status === 'PENDING')
+  );
+  if (alreadyExists) {
+    return `${type === 'BL' ? 'Birthday' : 'Anniversary'} Leave for ${targetYear} is already applied or used (1 fixed day per year, no carry-forward).`;
+  }
+  return null;
+}
+
 export function isScheduledWeekOffDate(emp, dateStr) {
   const weekOffDay = String(emp?.weekOffDay || 'None').trim();
   if (!weekOffDay || weekOffDay === 'None') return false;
@@ -237,7 +323,8 @@ export function calculateCompOffSummary(
 }
 
 export function evaluateShiftAttendanceStatus(emp, rec, approvedLeave = null, todayStr = '') {
-  const resolveLeaveCode = (lv) => (lv.type === 'CO' ? 'CO' : lv.type === 'EL' ? 'EL' : 'SL');
+  const resolveLeaveCode = (lv) =>
+    lv.type === 'CO' ? 'CO' : lv.type === 'EL' ? 'EL' : lv.type === 'BL' ? 'BL' : lv.type === 'AL' ? 'AL' : 'SL';
   if (!rec) {
     if (approvedLeave) return resolveLeaveCode(approvedLeave);
     return 'LEAVE_OFF';
@@ -357,6 +444,11 @@ export function calculateLeaveBalances(
   const remainingSL = Math.max(0, round2(LEAVE_POLICY.SL_PER_YEAR - usedSLThisYear));
   const compOff = calculateCompOffSummary(employee, attendance, leaves, referenceDate, holidays);
 
+  const usedBLThisYear = empLeaves.some((lv) => Number(lv.year) === year && lv.type === 'BL') ? 1 : 0;
+  const usedALThisYear = empLeaves.some((lv) => Number(lv.year) === year && lv.type === 'AL') ? 1 : 0;
+  const hasDob = /^\d{4}-\d{2}-\d{2}$/.test(normalizeDateToYmd(employee?.dob));
+  const hasAnniv = /^\d{4}-\d{2}-\d{2}$/.test(normalizeDateToYmd(employee?.anniversaryDate));
+
   return {
     year,
     month,
@@ -373,6 +465,12 @@ export function calculateLeaveBalances(
     earnedCompOff: compOff.earnedCompOff,
     usedCompOff: compOff.usedCompOff,
     remainingCompOff: compOff.remainingCompOff,
+    dob: normalizeDateToYmd(employee?.dob || ''),
+    anniversaryDate: normalizeDateToYmd(employee?.anniversaryDate || ''),
+    usedBL: usedBLThisYear,
+    remainingBL: hasDob && !usedBLThisYear ? 1 : 0,
+    usedAL: usedALThisYear,
+    remainingAL: hasAnniv && !usedALThisYear ? 1 : 0,
     cycleLabel: `${year}-01-01 to ${year}-12-31`,
   };
 }
@@ -471,6 +569,8 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
   let approvedEL = 0;
   let approvedSL = 0;
   let approvedCO = 0;
+  let approvedBL = 0;
+  let approvedAL = 0;
   let advanceELConsumed = 0;
   let uncoveredLeaveOffs = 0;
 
@@ -482,6 +582,8 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     }
     if (lv.type === 'SL') approvedSL += days;
     if (lv.type === 'CO') approvedCO += days;
+    if (lv.type === 'BL') approvedBL += days;
+    if (lv.type === 'AL') approvedAL += days;
 
     let recordedInSpan = 0;
     for (const [dateStr, units] of offByDate.entries()) {
@@ -496,14 +598,18 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
 
   const daysInMonth = getDaysInMonth(year, month); // Exact 28 / 29 / 30 / 31
   let autoWeekOffDays = 0;
+  let nationalHolidayDays = 0;
   for (let d = 1; d <= daysInMonth; d++) {
     const dateStr = `${ym}-${String(d).padStart(2, '0')}`;
     if (attByDate.has(dateStr)) continue;
     const hasApprovedLv = approvedLeavesInMonth.some(
       (lv) => normalizeDateToYmd(lv.startDate) <= dateStr && normalizeDateToYmd(lv.endDate || lv.startDate) >= dateStr
     );
-    if (!hasApprovedLv && (isScheduledWeekOffDate(employee, dateStr) || holidays.includes(dateStr))) {
+    const isHol = holidays.includes(dateStr);
+    const isWo = isScheduledWeekOffDate(employee, dateStr);
+    if (!hasApprovedLv && (isWo || isHol)) {
       autoWeekOffDays += 1;
+      if (isHol) nationalHolidayDays += 1;
     }
   }
 
@@ -511,10 +617,12 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
   approvedEL = round2(approvedEL);
   approvedSL = round2(approvedSL);
   approvedCO = round2(approvedCO);
+  approvedBL = round2(approvedBL);
+  approvedAL = round2(approvedAL);
   advanceELConsumed = round2(advanceELConsumed);
   compOffEarnedInMonth = round2(compOffEarnedInMonth);
 
-  const totalApprovedPaidLeaves = round2(approvedEL + approvedSL + approvedCO);
+  const totalApprovedPaidLeaves = round2(approvedEL + approvedSL + approvedCO + approvedBL + approvedAL);
   const salaryCutDays = Math.max(0, round2(totalOffs - totalApprovedPaidLeaves));
   const halfDayOffUnits = round2(halfDays * 0.5);
   const monthlySalary = Number(employee.monthlySalary || 0);
@@ -557,6 +665,7 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     halfDays,
     halfDayOffUnits,
     weekOffDays: explicitWeekOffDays + autoWeekOffDays,
+    nationalHolidayDays,
     lateDays,
     totalLateMinutes,
     compOffEarnedInMonth,
@@ -564,6 +673,8 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     approvedEL,
     approvedSL,
     approvedCO,
+    approvedBL,
+    approvedAL,
     totalApprovedPaidLeaves,
     advanceELConsumed,
     advanceDebtEL: balAtMonthEnd.advanceDebtEL,
@@ -635,7 +746,10 @@ export function calculatePeriodSalaryReport(
   const approvedEL = round2(monthlyStats.reduce((s, r) => s + r.approvedEL, 0));
   const approvedSL = round2(monthlyStats.reduce((s, r) => s + r.approvedSL, 0));
   const approvedCO = round2(monthlyStats.reduce((s, r) => s + (r.approvedCO || 0), 0));
-  const totalApprovedPaidLeaves = round2(approvedEL + approvedSL + approvedCO);
+  const approvedBL = round2(monthlyStats.reduce((s, r) => s + (r.approvedBL || 0), 0));
+  const approvedAL = round2(monthlyStats.reduce((s, r) => s + (r.approvedAL || 0), 0));
+  const nationalHolidayDays = monthlyStats.reduce((s, r) => s + (r.nationalHolidayDays || 0), 0);
+  const totalApprovedPaidLeaves = round2(approvedEL + approvedSL + approvedCO + approvedBL + approvedAL);
   const advanceELConsumed = round2(monthlyStats.reduce((s, r) => s + (r.advanceELConsumed || 0), 0));
   const salaryCutDays = round2(monthlyStats.reduce((s, r) => s + r.salaryCutDays, 0));
   const presentExpectedHours = round2(monthlyStats.reduce((s, r) => s + r.presentExpectedHours, 0));
@@ -673,6 +787,7 @@ export function calculatePeriodSalaryReport(
     halfDays,
     halfDayOffUnits,
     weekOffDays,
+    nationalHolidayDays,
     lateDays,
     totalLateMinutes,
     compOffEarnedInMonth,
@@ -680,6 +795,8 @@ export function calculatePeriodSalaryReport(
     approvedEL,
     approvedSL,
     approvedCO,
+    approvedBL,
+    approvedAL,
     totalApprovedPaidLeaves,
     advanceELConsumed,
     advanceDebtEL: lastStat.advanceDebtEL || 0,
@@ -720,6 +837,8 @@ export function resolveAttendanceStatusCategory(rec, leavesForEmployee = []) {
   );
   if (matchingApproved) {
     if (matchingApproved.type === 'CO') return 'CO';
+    if (matchingApproved.type === 'BL') return 'BL';
+    if (matchingApproved.type === 'AL') return 'AL';
     return matchingApproved.type === 'EL' ? 'EL' : 'SL';
   }
   return 'LEAVE_OFF';
@@ -955,6 +1074,10 @@ export function buildLeaveShareSummary(leave, employee = null, clinicName = 'Der
   const typeLabel =
     leave?.type === 'CO'
       ? 'Comp-Off (CO)'
+      : leave?.type === 'BL'
+      ? 'Birthday Leave (BL)'
+      : leave?.type === 'AL'
+      ? 'Anniversary Leave (AL)'
       : leave?.type === 'SL'
       ? 'Sick Leave (SL)'
       : 'Earned Leave (EL)';

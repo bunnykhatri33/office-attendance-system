@@ -163,6 +163,8 @@ function doPost(e) {
         return jsonResponse_(handleDeleteUser_(body));
       case 'updateSettings':
         return jsonResponse_(handleUpdateSettings_(body));
+      case 'updateHolidays':
+        return jsonResponse_(handleUpdateHolidays_(body));
       case 'updateSuperAdminCredentials':
         return jsonResponse_(handleUpdateSuperAdminCredentials_(body));
       case 'changePassword':
@@ -343,9 +345,32 @@ function ensureInitialized_() {
     sSheet.appendRow(['maxTravelSpeedKmh', '120']);
     sSheet.appendRow(['maxTimestampAgeMs', '120000']);
     sSheet.appendRow(['gracePeriodMinutes', '15']);
-    sSheet.appendRow(['holidays', '']);
+    sSheet.appendRow(['holidays', getDefaultNationalHolidays_(new Date().getFullYear()).join(',')]);
+    sSheet.appendRow(['holidayLabels', JSON.stringify(getDefaultHolidayLabelsMap_(new Date().getFullYear()))]);
     sSheet.appendRow(['polygonPoints', JSON.stringify(DEFAULT_POLYGON)]);
   }
+}
+
+var DEFAULT_NATIONAL_HOLIDAY_SPECS_ = [
+  { mmdd: '01-01', name: "New Year's Day" },
+  { mmdd: '01-26', name: 'Republic Day' },
+  { mmdd: '08-15', name: 'Independence Day' },
+  { mmdd: '10-02', name: 'Gandhi Jayanti' },
+  { mmdd: '12-25', name: 'Christmas Day' }
+];
+
+function getDefaultNationalHolidays_(year) {
+  var y = Number(year || new Date().getFullYear());
+  return DEFAULT_NATIONAL_HOLIDAY_SPECS_.map(function(h) { return y + '-' + h.mmdd; });
+}
+
+function getDefaultHolidayLabelsMap_(year) {
+  var y = Number(year || new Date().getFullYear());
+  var map = {};
+  DEFAULT_NATIONAL_HOLIDAY_SPECS_.forEach(function(h) {
+    map[y + '-' + h.mmdd] = h.name;
+  });
+  return map;
 }
 
 function ensureUsersShiftColumns_(uSheet) {
@@ -353,21 +378,12 @@ function ensureUsersShiftColumns_(uSheet) {
   var headers = uSheet.getRange(1, 1, 1, uSheet.getLastColumn()).getValues()[0].map(function(h) {
     return String(h || '').trim();
   });
-  if (headers.indexOf('shiftStart') === -1) {
-    uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('shiftStart');
-    headers.push('shiftStart');
-  }
-  if (headers.indexOf('shiftEnd') === -1) {
-    uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('shiftEnd');
-    headers.push('shiftEnd');
-  }
-  if (headers.indexOf('weekOffDay') === -1) {
-    uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('weekOffDay');
-    headers.push('weekOffDay');
-  }
-  if (headers.indexOf('empCode') === -1) {
-    uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue('empCode');
-  }
+  ['shiftStart', 'shiftEnd', 'weekOffDay', 'empCode', 'dob', 'anniversaryDate'].forEach(function(colName) {
+    if (headers.indexOf(colName) === -1) {
+      uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue(colName);
+      headers.push(colName);
+    }
+  });
 }
 
 function formatEmpCode_(num) {
@@ -509,7 +525,9 @@ function sanitizeUser_(u) {
     shiftStart: String(u.shiftStart || '09:30').trim() || '09:30',
     shiftEnd: String(u.shiftEnd || '18:30').trim() || '18:30',
     weekOffDay: String(u.weekOffDay || 'None').trim() || 'None',
-    joinDate: String(u.joinDate || '').trim()
+    joinDate: String(u.joinDate || '').trim(),
+    dob: normalizeYmd_(u.dob || ''),
+    anniversaryDate: normalizeYmd_(u.anniversaryDate || '')
   };
 }
 
@@ -695,6 +713,18 @@ function getSettingsMap_() {
     if (map.polygonPoints) poly = JSON.parse(map.polygonPoints);
   } catch (e) {}
   var graceVal = Number(map.gracePeriodMinutes);
+  var defaultY = new Date().getFullYear();
+  var holidayLabels = getDefaultHolidayLabelsMap_(defaultY);
+  try {
+    if (map.holidayLabels) {
+      var parsedLabels = JSON.parse(map.holidayLabels);
+      if (parsedLabels && typeof parsedLabels === 'object') {
+        Object.keys(parsedLabels).forEach(function(k) { holidayLabels[k] = parsedLabels[k]; });
+      }
+    }
+  } catch (e) {}
+  var hasHolidaysKey = Object.prototype.hasOwnProperty.call(map, 'holidays');
+  var holidaysList = hasHolidaysKey ? parseHolidays_(map.holidays) : getDefaultNationalHolidays_(defaultY);
   return {
     officeName: String(map.officeName || 'Derma Redefined by Dr. Sampoorna'),
     officeAddress: String(map.officeAddress || ''),
@@ -705,7 +735,8 @@ function getSettingsMap_() {
     maxTravelSpeedKmh: Number(map.maxTravelSpeedKmh || 120),
     maxTimestampAgeMs: Number(map.maxTimestampAgeMs || 120000),
     gracePeriodMinutes: isFinite(graceVal) && map.gracePeriodMinutes !== '' && map.gracePeriodMinutes !== undefined ? graceVal : 15,
-    holidays: parseHolidays_(map.holidays),
+    holidays: holidaysList,
+    holidayLabels: holidayLabels,
     polygonPoints: poly
   };
 }
@@ -991,14 +1022,14 @@ function handleApplyLeave_(body) {
   }
 
   var requestKind = body.requestKind === 'SPECIAL_ADVANCE' ? 'SPECIAL_ADVANCE' : 'REGULAR';
-  var type = (body.type === 'SL' || body.type === 'CO') ? body.type : 'EL';
+  var type = (body.type === 'SL' || body.type === 'CO' || body.type === 'BL' || body.type === 'AL') ? body.type : 'EL';
   var durationMode = body.durationMode === 'HALF' ? 'HALF' : 'FULL';
   var days = Math.round(Number(body.days) * 2) / 2;
   if (!isFinite(days) || days <= 0) {
     return { ok: false, error: 'Invalid leave days.' };
   }
-  if (type === 'SL' && days % 1 !== 0) {
-    return { ok: false, error: 'Sick Leave (SL) is Full Day (1.0) only. Half Day is not allowed.' };
+  if ((type === 'SL' || type === 'BL' || type === 'AL') && days % 1 !== 0) {
+    return { ok: false, error: 'Sick / Birthday / Anniversary Leave is Full Day (1.0) only. Half Day is not allowed.' };
   }
 
   var startDate = normalizeYmd_(body.startDate || '');
@@ -1020,7 +1051,12 @@ function handleApplyLeave_(body) {
   var allAtt = sheetToObjects_('Attendance');
   var cfg = getSettingsMap_();
   var bal = calcLeaveBalance_(actor, allLeaves, year, month, allAtt, cfg.holidays);
-  if (type === 'CO') {
+  if (type === 'BL' || type === 'AL') {
+    var occErr = validateFixedOccasionLeave_(actor, type, startDate, endDate, days, durationMode, allLeaves, '');
+    if (occErr) {
+      return { ok: false, error: occErr };
+    }
+  } else if (type === 'CO') {
     if (bal.remainingCompOff <= 0) {
       return { ok: false, error: 'Comp-Off balance is 0. Work on a Week-Off or Holiday to accrue Comp-Off.' };
     }
@@ -1090,7 +1126,23 @@ function handleReviewLeave_(body) {
         return { ok: false, error: requester.role + ' leave can only be approved by an upper role.' };
       }
       var status = body.decision === 'APPROVED' ? 'APPROVED' : 'REJECTED';
-      if (status === 'APPROVED' && String(values[i][2]) === 'CO') {
+      var lvTypeStr = String(values[i][2]);
+      if (status === 'APPROVED' && (lvTypeStr === 'BL' || lvTypeStr === 'AL')) {
+        var occApproveErr = validateFixedOccasionLeave_(
+          requester,
+          lvTypeStr,
+          normalizeYmd_(values[i][4]),
+          normalizeYmd_(values[i][5] || values[i][4]),
+          Number(values[i][3] || 0),
+          'FULL',
+          sheetToObjects_('Leaves'),
+          values[i][0]
+        );
+        if (occApproveErr) {
+          return { ok: false, error: occApproveErr };
+        }
+      }
+      if (status === 'APPROVED' && lvTypeStr === 'CO') {
         var lvYear = Number(values[i][6] || new Date().getFullYear());
         var lvDays = Number(values[i][3] || 0);
         var coBal = calcLeaveBalance_(requester, sheetToObjects_('Leaves'), lvYear, 12, sheetToObjects_('Attendance'), getSettingsMap_().holidays);
@@ -1136,6 +1188,8 @@ function handleAddUser_(body) {
   var weekOffDay = String(body.weekOffDay || 'None').trim();
   var joinDate = String(body.joinDate || new Date().toISOString().slice(0, 10));
   var empCode = String(body.empCode || '').trim().toUpperCase() || generateNextEmpCode_(uSheet);
+  var dob = normalizeYmd_(body.dob || '');
+  var anniversaryDate = normalizeYmd_(body.anniversaryDate || '');
   var canAssignSalary = (ROLE_RANK[actor.role] || 0) >= (ROLE_RANK['Manager'] || 3);
   var initialSalary = canAssignSalary ? Number(body.monthlySalary || 0) : 0;
   uSheet.appendRow([
@@ -1151,7 +1205,9 @@ function handleAddUser_(body) {
     shiftStart,
     shiftEnd,
     weekOffDay,
-    empCode
+    empCode,
+    dob,
+    anniversaryDate
   ]);
   return {
     ok: true,
@@ -1166,7 +1222,9 @@ function handleAddUser_(body) {
       joinDate: joinDate,
       shiftStart: shiftStart,
       shiftEnd: shiftEnd,
-      weekOffDay: weekOffDay
+      weekOffDay: weekOffDay,
+      dob: dob,
+      anniversaryDate: anniversaryDate
     })
   };
 }
@@ -1208,6 +1266,10 @@ function handleEditUser_(body) {
       var finalWeekOffDay = body.weekOffDay !== undefined ? String(body.weekOffDay || 'None').trim() : String(values[i][11] || 'None');
       var existingCode = codeCol !== -1 ? String(values[i][codeCol] || '').trim().toUpperCase() : '';
       var finalEmpCode = (body.empCode && String(body.empCode).trim()) ? String(body.empCode).trim().toUpperCase() : (existingCode || generateNextEmpCode_(sheet));
+      var dobCol = headers.indexOf('dob');
+      var annivCol = headers.indexOf('anniversaryDate');
+      var finalDob = body.dob !== undefined ? normalizeYmd_(body.dob || '') : (dobCol !== -1 ? normalizeYmd_(values[i][dobCol] || '') : '');
+      var finalAnniv = body.anniversaryDate !== undefined ? normalizeYmd_(body.anniversaryDate || '') : (annivCol !== -1 ? normalizeYmd_(values[i][annivCol] || '') : '');
       sheet.getRange(i + 1, 5).setValue(finalName);
       sheet.getRange(i + 1, 6).setValue(newRole);
       sheet.getRange(i + 1, 7).setValue(finalDept);
@@ -1217,6 +1279,12 @@ function handleEditUser_(body) {
       sheet.getRange(i + 1, 12).setValue(finalWeekOffDay);
       if (codeCol !== -1) {
         sheet.getRange(i + 1, codeCol + 1).setValue(finalEmpCode);
+      }
+      if (dobCol !== -1) {
+        sheet.getRange(i + 1, dobCol + 1).setValue(finalDob);
+      }
+      if (annivCol !== -1) {
+        sheet.getRange(i + 1, annivCol + 1).setValue(finalAnniv);
       }
       return {
         ok: true,
@@ -1231,7 +1299,9 @@ function handleEditUser_(body) {
           joinDate: formatCellByHeader_('joinDate', values[i][8]),
           shiftStart: finalShiftStart,
           shiftEnd: finalShiftEnd,
-          weekOffDay: finalWeekOffDay
+          weekOffDay: finalWeekOffDay,
+          dob: finalDob,
+          anniversaryDate: finalAnniv
         })
       };
     }
@@ -1298,6 +1368,8 @@ function handleUpdateSettings_(body) {
       val = JSON.stringify(updates[k]);
     } else if (k === 'holidays') {
       val = parseHolidays_(updates[k]).join(',');
+    } else if (k === 'holidayLabels' && typeof updates[k] !== 'string') {
+      val = JSON.stringify(updates[k] || {});
     } else {
       val = String(updates[k]);
     }
@@ -1310,6 +1382,72 @@ function handleUpdateSettings_(body) {
       }
     }
     if (!updated) sheet.appendRow([k, val]);
+  });
+  return { ok: true, settings: getSettingsMap_() };
+}
+
+function validateFixedOccasionLeave_(employee, type, startDate, endDate, days, durationMode, existingLeaves, ignoreLeaveId) {
+  if (type !== 'BL' && type !== 'AL') return null;
+  var sYmd = normalizeYmd_(startDate);
+  var eYmd = normalizeYmd_(endDate || startDate);
+  if (durationMode === 'HALF' || Number(days) !== 1 || !sYmd || sYmd !== eYmd) {
+    return (type === 'BL' ? 'Birthday' : 'Anniversary') + ' Leave is strictly 1 fixed full day (cannot be half-day, split, or multi-day).';
+  }
+  var occRaw = type === 'BL' ? (employee && employee.dob) : (employee && employee.anniversaryDate);
+  var occYmd = normalizeYmd_(occRaw || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(occYmd)) {
+    return (type === 'BL' ? 'DOB' : 'Anniversary Date') + ' is not set on profile.';
+  }
+  var yr = Number(sYmd.split('-')[0]);
+  var parts = occYmd.split('-');
+  var mm = parts[1];
+  var dd = parts[2];
+  if (mm === '02' && dd === '29') {
+    var isLeap = (yr % 4 === 0 && yr % 100 !== 0) || (yr % 400 === 0);
+    if (!isLeap) dd = '28';
+  }
+  var fixedYmd = yr + '-' + mm + '-' + dd;
+  if (sYmd !== fixedYmd) {
+    return (type === 'BL' ? 'Birthday' : 'Anniversary') + ' Leave is fixed strictly to ' + fixedYmd + ' and cannot be shifted or carried forward.';
+  }
+  var empLower = String((employee && employee.id) || '').toLowerCase();
+  var dup = (existingLeaves || []).some(function(lv) {
+    if (ignoreLeaveId && lv.id === ignoreLeaveId) return false;
+    return String(lv.empId || '').toLowerCase() === empLower &&
+      lv.type === type &&
+      Number(lv.year) === yr &&
+      (lv.status === 'APPROVED' || lv.status === 'PENDING');
+  });
+  if (dup) {
+    return (type === 'BL' ? 'Birthday' : 'Anniversary') + ' Leave already applied or used in ' + yr + '.';
+  }
+  return null;
+}
+
+function handleUpdateHolidays_(body) {
+  var actor = resolveActor_(body.actorId);
+  var canManage = actor && (
+    actor.role === 'Super Admin' ||
+    (actor.role === 'Owner' && (hasRolePermission_(actor.role, 'canEditGeofence') || hasRolePermission_(actor.role, 'canManageEmployees') || hasRolePermission_(actor.role, 'canManageUnlockedVisibility'))) ||
+    ((ROLE_RANK[actor.role] || 0) >= (ROLE_RANK['Manager'] || 3) && hasRolePermission_(actor.role, 'canManageEmployees'))
+  );
+  if (!canManage) {
+    return { ok: false, error: 'Holiday management is restricted to authorized Manager / Owner / Admin roles.' };
+  }
+  var sheet = getSs_().getSheetByName('Settings');
+  var values = sheet.getDataRange().getValues();
+  var holStr = parseHolidays_(body.holidays).join(',');
+  var labelsStr = typeof body.holidayLabels === 'string' ? body.holidayLabels : JSON.stringify(body.holidayLabels || {});
+  [['holidays', holStr], ['holidayLabels', labelsStr]].forEach(function(pair) {
+    var updated = false;
+    for (var i = 1; i < values.length; i++) {
+      if (values[i][0] === pair[0]) {
+        sheet.getRange(i + 1, 2).setValue(pair[1]);
+        updated = true;
+        break;
+      }
+    }
+    if (!updated) sheet.appendRow(pair);
   });
   return { ok: true, settings: getSettingsMap_() };
 }
@@ -1646,13 +1784,17 @@ function handleGetSalaryCutReport_(body) {
         .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
       var mCO = approved.filter(function(l) { return l.type === 'CO'; })
         .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+      var mBL = approved.filter(function(l) { return l.type === 'BL'; })
+        .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+      var mAL = approved.filter(function(l) { return l.type === 'AL'; })
+        .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
       for (var dNum = 1; dNum <= daysInM; dNum++) {
         var dStr = ymStr + '-' + (dNum < 10 ? '0' + dNum : String(dNum));
         if (!attByDate[dStr] && (isScheduledWeekOffDate_(emp, dStr) || isHolidayDate_(dStr, cfg.holidays))) {
           weekOffDays += 1;
         }
       }
-      var mCut = Math.max(0, mOffs - (mEL + mSL + mCO));
+      var mCut = Math.max(0, mOffs - (mEL + mSL + mCO + mBL + mAL));
       var perDay = daysInM > 0 ? monthlySalary / daysInM : 0;
       lastPerDay = Math.round(perDay * 100) / 100;
 

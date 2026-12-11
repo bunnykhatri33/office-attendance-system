@@ -3,12 +3,14 @@ import {
   NORMAL_LOGIN_ROLES,
   ATTENDANCE_TRACKED_ROLES,
   VISIBILITY_CONTROL_META,
-} from './config.js?v=19';
+  buildDefaultNationalHolidaysForYear,
+  buildDefaultHolidayLabelsMap,
+} from './config.js?v=20';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=19';
+} from './i18n.js?v=20';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -22,6 +24,9 @@ import {
   evaluateShiftAttendanceStatus,
   evaluateShiftLateInfo,
   isHolidayDate,
+  getHolidayLabel,
+  getFixedOccasionTargetDateForYear,
+  validateFixedOccasionLeave,
   isScheduledWeekOffDate,
   parseHolidayDates,
   normalizeDateToYmd,
@@ -45,7 +50,7 @@ import {
   formatUiDisplayName,
   formatReviewedByDisplay,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=19';
+} from './leave-engine.js?v=20';
 import {
   loadState,
   saveState,
@@ -71,6 +76,8 @@ import {
   updateUserSalary,
   deleteUser,
   updateGeofenceConfig,
+  canActorManageHolidays,
+  updateHolidaysConfig,
   updateSuperAdminCredentials,
   changeOwnPassword,
   updateBackendSettings,
@@ -78,7 +85,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=19';
+} from './storage.js?v=20';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -929,7 +936,7 @@ function renderAttendancePunchSection() {
             isWoToday
               ? `<span class="badge badge-role" style="margin-top:6px;display:inline-flex">${escapeHtml(tr('weekOffTodayBadge'))}</span>`
               : isHolidayToday
-              ? `<span class="badge badge-role" style="margin-top:6px;display:inline-flex">${escapeHtml(tr('holidayTodayBadge'))}</span>`
+              ? `<span class="code-pill code-nh" style="margin-top:6px;display:inline-flex">NH • ${escapeHtml(getHolidayLabel(todayStr, g.holidayLabels))}</span>`
               : ''
           }
         </div>
@@ -1083,7 +1090,10 @@ function bindAttendancePunchEvents() {
 /* ==================== TWO SEPARATE LOG SECTIONS ==================== */
 function formatCleanStatusBadge(cat) {
   if (cat === 'PRESENT') return `<span class="badge badge-success">${escapeHtml(tr('statusPresent'))}</span>`;
+  if (cat === 'NH') return `<span class="code-pill code-nh">NH</span>`;
   if (cat === 'CO') return `<span class="badge badge-role">Comp-Off (CO)</span>`;
+  if (cat === 'BL') return `<span class="code-pill code-bl">BL (Birthday)</span>`;
+  if (cat === 'AL') return `<span class="code-pill code-al">AL (Anniv)</span>`;
   if (cat === 'EL') return `<span class="badge badge-role">${escapeHtml(tr('statusEL'))}</span>`;
   if (cat === 'SL') return `<span class="badge badge-warning">${escapeHtml(tr('statusSL'))}</span>`;
   return `<span class="badge badge-danger">${escapeHtml(tr('statusLeaveOff'))}</span>`;
@@ -1093,7 +1103,10 @@ function formatMatrixCodeBadge(cat) {
   if (cat === 'PRESENT') return `<span class="code-pill code-p">P</span>`;
   if (cat === 'HALF_DAY') return `<span class="code-pill code-hd">HD</span>`;
   if (cat === 'WEEK_OFF') return `<span class="code-pill code-wo">WO</span>`;
+  if (cat === 'NH') return `<span class="code-pill code-nh">NH</span>`;
   if (cat === 'CO') return `<span class="code-pill code-co">CO</span>`;
+  if (cat === 'BL') return `<span class="code-pill code-bl">BL</span>`;
+  if (cat === 'AL') return `<span class="code-pill code-al">AL</span>`;
   if (cat === 'EL') return `<span class="code-pill code-el">EL</span>`;
   if (cat === 'SL') return `<span class="code-pill code-sl">SL</span>`;
   return `<span class="code-pill code-l">L</span>`;
@@ -1107,6 +1120,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
   const todayStr = new Date().toISOString().slice(0, 10);
   const graceMinutes = Number(appState.geofence?.gracePeriodMinutes ?? 15);
   const holidays = parseHolidayDates(appState.geofence?.holidays);
+  const holidayLabels = appState.geofence?.holidayLabels || {};
   const allSubjects = getReportSubjectUsers();
   const subjects = onlySelf
     ? allSubjects.filter((e) => String(e.id).toLowerCase() === empLower)
@@ -1136,10 +1150,13 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
     let countP = 0;
     let countHD = 0;
     let countWO = 0;
+    let countNH = 0;
     let countL = 0;
     let countEL = 0;
     let countSL = 0;
     let countCO = 0;
+    let countBL = 0;
+    let countAL = 0;
     let countLate = 0;
     let totalLateMinutes = 0;
 
@@ -1154,12 +1171,15 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
 
       if (!rec && !approvedLeave) {
         if (scheduledWo || isHoliday) {
-          countWO += 1;
+          if (isHoliday) countNH += 1;
+          else countWO += 1;
+          const holTitle = isHoliday ? getHolidayLabel(dateStr, holidayLabels) : '';
           return {
             dateStr,
             empty: false,
-            category: 'WEEK_OFF',
-            unitLabel: isHoliday ? 'HOL' : '',
+            category: isHoliday ? 'NH' : 'WEEK_OFF',
+            unitLabel: '',
+            titleText: holTitle,
             inTime: '',
             outTime: '',
             isLate: false,
@@ -1184,7 +1204,10 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       if (category === 'PRESENT') countP += unitWeight;
       else if (category === 'HALF_DAY') countHD += 1;
       else if (category === 'WEEK_OFF') countWO += 1;
+      else if (category === 'NH') countNH += 1;
       else if (category === 'CO') countCO += unitWeight;
+      else if (category === 'BL') countBL += unitWeight;
+      else if (category === 'AL') countAL += unitWeight;
       else if (category === 'EL') countEL += unitWeight;
       else if (category === 'SL') countSL += unitWeight;
       else countL += unitWeight;
@@ -1223,10 +1246,13 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       countP,
       countHD,
       countWO,
+      countNH,
       countL,
       countEL,
       countSL,
       countCO,
+      countBL,
+      countAL,
       countLate,
       totalLateMinutes,
       dayCells,
@@ -1251,7 +1277,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       <div class="card-header">
         <div>
           <h2 class="card-title">${escapeHtml(tr('attendanceStatusLogTitle'))} (${escapeHtml(activeMonthStr)})</h2>
-          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, HD = Half Day, WO = Week Off (Auto), CO = Comp-Off, L = Leave/Off, EL = Earn Leave, SL = Sick Leave • Grace: ${graceMinutes}m</p>
+          <p class="card-subtitle">${escapeHtml(tr('attendanceStatusLogSub'))} • P = Present, HD = Half Day, WO = Week Off (Auto), NH = National Holiday, CO = Comp-Off, BL/AL = Birthday/Anniv (Fixed Paid), L = Leave/Off, EL = Earn Leave, SL = Sick Leave • Grace: ${graceMinutes}m</p>
         </div>
         <div class="card-header-actions">
           ${renderCollapseToggleBtn(secId)}
@@ -1276,7 +1302,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                       <span class="mono" style="font-size:0.74rem;color:var(--text-muted)">${escapeHtml(row.emp.shiftStart || '09:30')}–${escapeHtml(row.emp.shiftEnd || '18:30')} • WO: ${escapeHtml(row.emp.weekOffDay || 'None')}</span>
                     </div>
                     <div class="att-mobile-card-bottom">
-                      <span><span class="code-pill code-p">P ${row.countP}</span> <span class="code-pill code-hd">HD ${row.countHD}</span> <span class="code-pill code-wo">WO ${row.countWO}</span> <span class="code-pill code-l">L ${row.countL}</span> <span class="code-pill code-el">EL ${row.countEL}</span> <span class="code-pill code-sl">SL ${row.countSL}</span>${row.countCO ? ` <span class="code-pill code-co">CO ${row.countCO}</span>` : ''}${row.countLate ? ` <span class="late-pill">${tr('lateLabel')} ${row.countLate}</span>` : ''}</span>
+                      <span><span class="code-pill code-p">P ${row.countP}</span> <span class="code-pill code-hd">HD ${row.countHD}</span> <span class="code-pill code-wo">WO ${row.countWO}</span>${row.countNH ? ` <span class="code-pill code-nh">NH ${row.countNH}</span>` : ''} <span class="code-pill code-l">L ${row.countL}</span> <span class="code-pill code-el">EL ${row.countEL}</span> <span class="code-pill code-sl">SL ${row.countSL}</span>${row.countCO ? ` <span class="code-pill code-co">CO ${row.countCO}</span>` : ''}${row.countBL ? ` <span class="code-pill code-bl">BL ${row.countBL}</span>` : ''}${row.countAL ? ` <span class="code-pill code-al">AL ${row.countAL}</span>` : ''}${row.countLate ? ` <span class="late-pill">${tr('lateLabel')} ${row.countLate}</span>` : ''}</span>
                     </div>
                     ${
                       recentMarked.length
@@ -1352,7 +1378,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
                               }
                               const inCompact = cell.inTime ? formatCompactAmPm(cell.inTime) : '-';
                               const outCompact = cell.outTime ? formatCompactAmPm(cell.outTime) : '-';
-                              const lateTitle = cell.isLate ? ` title="Late"` : '';
+                              const lateTitle = cell.isLate ? ` title="Late"` : cell.titleText ? ` title="${escapeHtml(cell.titleText)}"` : '';
                               return `
                                 <td class="matrix-cell"${lateTitle}>
                                   <div>${formatMatrixCodeBadge(cell.category)} ${cell.unitLabel ? `<span class="matrix-unit">${escapeHtml(cell.unitLabel)}</span>` : ''}${cell.earnedCompOff ? `<span class="compoff-pill">+CO</span>` : ''}</div>
@@ -1620,6 +1646,12 @@ function renderLeaveBalanceSection(balances) {
             <div class="stat-note">${escapeHtml(tr('compOffNote', { earned: balances.earnedCompOff ?? 0, used: balances.usedCompOff ?? 0 }))}</div>
           </div>
         </div>
+        <div class="notice-banner" style="margin-top:12px">
+          <strong>Fixed Birthday &amp; Anniversary Leave (Paid, No Salary Cut, Non-Shiftable):</strong>
+          DOB Leave: <strong>${balances.dob ? escapeHtml(balances.dob.slice(5, 10)) : 'Not Set'}</strong> (${balances.usedBL ? 'Used' : balances.remainingBL ? 'Available (1)' : 'N/A'}) •
+          Anniversary Leave: <strong>${balances.anniversaryDate ? escapeHtml(balances.anniversaryDate.slice(5, 10)) : 'Not Set'}</strong> (${balances.usedAL ? 'Used' : balances.remainingAL ? 'Available (1)' : 'N/A'}).
+          Strictly fixed on that exact date; never shifts/carries forward even on Week Off (WO) or National Holiday (NH).
+        </div>
       </div>
     </section>
   `;
@@ -1642,7 +1674,11 @@ function renderApplyLeaveSection(myLeaves) {
   const elAvail = isSpecial ? bal.annualRemainingEL : bal.remainingEL;
   const slAvail = bal.remainingSL;
   const coAvail = bal.remainingCompOff ?? 0;
-  const bothExhausted = isSpecial ? elAvail <= 0 : elAvail <= 0 && slAvail <= 0 && coAvail <= 0;
+  const blAvail = bal.remainingBL ?? 0;
+  const alAvail = bal.remainingAL ?? 0;
+  const bothExhausted = isSpecial
+    ? elAvail <= 0
+    : elAvail <= 0 && slAvail <= 0 && coAvail <= 0 && blAvail <= 0 && alAvail <= 0;
   const secId = 'apply-leave';
   const navCls = getSectionNavClass('leaves');
 
@@ -1682,7 +1718,7 @@ function renderApplyLeaveSection(myLeaves) {
         ${escapeHtml(elAvail <= 0 ? tr('elExhaustedMsg') : tr('slExhaustedMsg'))}
       </div>
       <div id="leave-conflict-alert" class="alert alert-error hidden" style="margin-bottom:12px"></div>
-      <form id="staff-leave-form" class="form-grid" data-el-avail="${elAvail}" data-sl-avail="${slAvail}" data-co-avail="${coAvail}">
+      <form id="staff-leave-form" class="form-grid" data-el-avail="${elAvail}" data-sl-avail="${slAvail}" data-co-avail="${coAvail}" data-bl-avail="${blAvail}" data-al-avail="${alAvail}" data-dob="${escapeHtml(bal.dob || '')}" data-anniv="${escapeHtml(bal.anniversaryDate || '')}">
         <input id="leave-request-kind" type="hidden" value="${escapeHtml(activeLeaveTab)}" />
         <div class="form-group" style="margin-bottom:0">
           <label for="leave-type">${escapeHtml(tr('leaveTypeLabel'))}</label>
@@ -1697,6 +1733,12 @@ function renderApplyLeaveSection(myLeaves) {
                   </option>
                   <option value="CO" ${coAvail <= 0 ? 'disabled' : ''} ${elAvail <= 0 && slAvail <= 0 && coAvail > 0 ? 'selected' : ''}>
                     ${escapeHtml(tr('leaveTypeCO'))} (${coAvail})
+                  </option>
+                  <option value="BL" ${blAvail <= 0 ? 'disabled' : ''}>
+                    Birthday Leave — Fixed DOB (${bal.dob ? bal.dob.slice(5, 10) : 'Not Set'}) (${blAvail})
+                  </option>
+                  <option value="AL" ${alAvail <= 0 ? 'disabled' : ''}>
+                    Anniversary Leave — Fixed Date (${bal.anniversaryDate ? bal.anniversaryDate.slice(5, 10) : 'Not Set'}) (${alAvail})
                   </option>`
                 : ''
             }
@@ -1829,20 +1871,42 @@ function bindSelfLeaveFormEvent() {
     const elAvail = Number(leaveForm.getAttribute('data-el-avail') || 0);
     const slAvail = Number(leaveForm.getAttribute('data-sl-avail') || 0);
     const coAvail = Number(leaveForm.getAttribute('data-co-avail') || 0);
+    const blAvail = Number(leaveForm.getAttribute('data-bl-avail') || 0);
+    const alAvail = Number(leaveForm.getAttribute('data-al-avail') || 0);
+    const empDob = leaveForm.getAttribute('data-dob') || '';
+    const empAnniv = leaveForm.getAttribute('data-anniv') || '';
 
     const syncDurationInputs = () => {
       const selectedType = typeEl?.value || 'EL';
+      const isOccasion = selectedType === 'BL' || selectedType === 'AL';
       if (halfOpt) {
-        const isSL = selectedType === 'SL';
-        halfOpt.disabled = isSL;
-        halfOpt.hidden = isSL;
-        if (isSL && durSel?.value === 'HALF') {
+        const noHalf = selectedType === 'SL' || isOccasion;
+        halfOpt.disabled = noHalf;
+        halfOpt.hidden = noHalf;
+        if (noHalf && durSel?.value === 'HALF') {
           durSel.value = 'FULL';
         }
       }
 
       const mode = durSel?.value || 'FULL';
-      if (mode === 'HALF') {
+      if (isOccasion) {
+        const occSrc = selectedType === 'BL' ? empDob : empAnniv;
+        const yr = Number((startEl?.value || activeMonthStr).slice(0, 4)) || new Date().getFullYear();
+        const fixedYmd = occSrc ? getFixedOccasionTargetDateForYear(occSrc, yr) : '';
+        if (startEl) {
+          if (fixedYmd) startEl.value = fixedYmd;
+          startEl.readOnly = true;
+        }
+        if (endEl) {
+          if (fixedYmd) endEl.value = fixedYmd;
+          endEl.readOnly = true;
+        }
+        if (daysEl) {
+          daysEl.value = '1';
+          daysEl.readOnly = true;
+        }
+      } else if (mode === 'HALF') {
+        if (startEl) startEl.readOnly = false;
         if (endEl && startEl) endEl.value = startEl.value;
         if (endEl) endEl.readOnly = true;
         if (daysEl) {
@@ -1850,6 +1914,7 @@ function bindSelfLeaveFormEvent() {
           daysEl.readOnly = true;
         }
       } else {
+        if (startEl) startEl.readOnly = false;
         if (endEl) endEl.readOnly = false;
         if (daysEl) daysEl.readOnly = false;
         if (startEl?.value && endEl?.value) {
@@ -1869,14 +1934,39 @@ function bindSelfLeaveFormEvent() {
       if (daysEl && activeLeaveTab === 'REGULAR') {
         if (selectedType === 'EL') daysEl.max = '6';
         else if (selectedType === 'CO') daysEl.max = String(Math.max(1, coAvail));
+        else if (isOccasion) daysEl.max = '1';
         else daysEl.max = '4';
       } else if (daysEl) {
         daysEl.max = '18';
       }
 
-      const activeAvail = selectedType === 'SL' ? slAvail : selectedType === 'CO' ? coAvail : elAvail;
+      const activeAvail =
+        selectedType === 'SL'
+          ? slAvail
+          : selectedType === 'CO'
+          ? coAvail
+          : selectedType === 'BL'
+          ? blAvail
+          : selectedType === 'AL'
+          ? alAvail
+          : elAvail;
       const exhausted = activeAvail <= 0;
-      const conflictMsg =
+      const activeEmp = appState.employees.find(
+        (e) => String(e.id).toLowerCase() === String(sessionUser?.id || '').toLowerCase()
+      );
+      const occErr =
+        isOccasion && activeEmp && startEl?.value
+          ? validateFixedOccasionLeave(
+              activeEmp,
+              selectedType,
+              startEl.value,
+              endEl?.value || startEl.value,
+              daysEl?.value || 1,
+              mode,
+              appState.leaves
+            )
+          : null;
+      const dupErr =
         startEl?.value && sessionUser
           ? findDuplicateOrConflictingLeave(
               appState,
@@ -1886,6 +1976,7 @@ function bindSelfLeaveFormEvent() {
               mode
             )
           : null;
+      const conflictMsg = occErr || dupErr;
       if (conflictAlertEl) {
         if (conflictMsg) {
           conflictAlertEl.textContent = conflictMsg;
@@ -2643,6 +2734,14 @@ function renderUserManagementSection(allowManage) {
               .join('')}
           </select>
         </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-dob">DOB (Birthday Leave)</label>
+          <input id="new-emp-dob" type="date" value="${escapeHtml(editingTarget?.dob || '')}" />
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label for="new-emp-anniversary">Anniversary Date</label>
+          <input id="new-emp-anniversary" type="date" value="${escapeHtml(editingTarget?.anniversaryDate || '')}" />
+        </div>
         ${
           canEditSalary
             ? `
@@ -2722,7 +2821,7 @@ function renderUserManagementSection(allowManage) {
                   <td><strong>${escapeHtml(emp.name)}</strong></td>
                   <td><span class="badge badge-role">${escapeHtml(formatUiRoleLabel(emp.role, 'Owner') || emp.role)}</span></td>
                   <td>${escapeHtml(emp.department)}</td>
-                  <td class="mono">${escapeHtml(emp.shiftStart || '09:30')}–${escapeHtml(emp.shiftEnd || '18:30')}</td>
+                  <td class="mono">${escapeHtml(emp.shiftStart || '09:30')}–${escapeHtml(emp.shiftEnd || '18:30')}${emp.dob || emp.anniversaryDate ? `<br><small style="color:var(--text-muted)">${emp.dob ? `DOB: ${escapeHtml(emp.dob.slice(5, 10))}` : ''}${emp.dob && emp.anniversaryDate ? ' • ' : ''}${emp.anniversaryDate ? `Anniv: ${escapeHtml(emp.anniversaryDate.slice(5, 10))}` : ''}</small>` : ''}</td>
                   <td>${bal ? `${bal.remainingEL} / ${bal.accruedEL}` : '—'}</td>
                   <td>${bal ? `${bal.remainingSL} / ${bal.slQuota}` : '—'}</td>
                   <td>${bal ? `${bal.remainingCompOff ?? 0}` : '—'}</td>
@@ -2891,6 +2990,62 @@ function renderVisibilityControlsSection(isSuperAdmin) {
           })
           .join('')}
       </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderHolidayManagerSection(isSuperAdmin = false) {
+  if (!canActorManageHolidays(appState, sessionUser)) return '';
+  const g = appState.geofence || {};
+  const holidayList = parseHolidayDates(g.holidays);
+  const holidayLabels = g.holidayLabels || {};
+  const activeYear = parseActiveYearMonth().year;
+  const secId = 'holiday-manager';
+  const navCls = isSuperAdmin ? '' : getSectionNavClass('controls');
+
+  return `
+    <section class="card no-print ${navCls}" ${isSuperAdmin ? '' : 'data-nav-group="controls"'} data-section-id="${secId}">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">National &amp; Manual Holidays (NH)</h2>
+          <p class="card-subtitle">Gazetted national holidays &amp; manually added holidays. Marked as <strong>NH</strong> in Attendance Log; never shift fixed Birthday/Anniversary leaves.</p>
+        </div>
+        ${!isSuperAdmin ? `<div class="card-header-actions">${renderCollapseToggleBtn(secId)}</div>` : ''}
+      </div>
+      <div class="card-body ${!isSuperAdmin && isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
+        <div class="holiday-chips-wrap">
+          ${
+            holidayList.length
+              ? holidayList
+                  .map(
+                    (hDate) => `
+                  <span class="holiday-chip">
+                    <span class="code-pill code-nh">NH</span>
+                    <span class="mono">${escapeHtml(hDate)}</span>
+                    <span>${escapeHtml(getHolidayLabel(hDate, holidayLabels))}</span>
+                    <button type="button" class="holiday-chip-remove" data-remove-holiday="${escapeHtml(hDate)}" title="Remove Holiday" aria-label="Remove ${escapeHtml(hDate)}">×</button>
+                  </span>
+                `
+                  )
+                  .join('')
+              : `<span style="color:var(--text-muted);font-size:0.85rem">No holidays configured yet.</span>`
+          }
+        </div>
+        <div class="form-grid">
+          <div class="form-group" style="margin-bottom:0">
+            <label for="manual-holiday-date">Holiday Date</label>
+            <input id="manual-holiday-date" type="date" value="${activeMonthStr}-26" />
+          </div>
+          <div class="form-group" style="margin-bottom:0">
+            <label for="manual-holiday-label">Holiday Name</label>
+            <input id="manual-holiday-label" type="text" placeholder="e.g. Holi / Diwali / Republic Day" />
+          </div>
+          <div class="punch-actions">
+            <button id="btn-add-holiday" type="button" class="btn btn-primary">Add Holiday</button>
+            <button id="btn-load-default-holidays" type="button" class="btn btn-outline">Load National Holidays (${activeYear})</button>
+          </div>
+        </div>
       </div>
     </section>
   `;
@@ -3166,6 +3321,8 @@ function bindSharedManagementEvents() {
       shiftStart: document.getElementById('new-emp-shift-start').value,
       shiftEnd: document.getElementById('new-emp-shift-end').value,
       weekOffDay: document.getElementById('new-emp-weekoff')?.value || 'None',
+      dob: document.getElementById('new-emp-dob')?.value || '',
+      anniversaryDate: document.getElementById('new-emp-anniversary')?.value || '',
       monthlySalary: document.getElementById('new-emp-salary').value,
       password: document.getElementById('new-emp-password').value,
     };
@@ -3361,6 +3518,83 @@ function bindSharedManagementEvents() {
     renderRoot();
   });
 
+  document.getElementById('btn-add-holiday')?.addEventListener('click', () => {
+    const hDate = normalizeDateToYmd(document.getElementById('manual-holiday-date')?.value || '');
+    const hLabel = String(document.getElementById('manual-holiday-label')?.value || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(hDate)) {
+      showToast('Please select a valid holiday date.', 'error');
+      return;
+    }
+    const existing = parseHolidayDates(appState.geofence?.holidays);
+    const nextList = [...new Set([...existing, hDate])].sort();
+    const nextLabels = {
+      ...(appState.geofence?.holidayLabels || {}),
+      [hDate]: hLabel || getHolidayLabel(hDate, appState.geofence?.holidayLabels),
+    };
+    const res = updateHolidaysConfig(appState, sessionUser, nextList, nextLabels);
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    syncLiveAction('updateHolidays', {
+      actorId: sessionUser.id,
+      holidays: res.state.geofence.holidays,
+      holidayLabels: res.state.geofence.holidayLabels,
+    });
+    showToast(`Holiday added: ${hDate} (${nextLabels[hDate]})`, 'success');
+    renderRoot({ preserveScroll: true });
+  });
+
+  document.getElementById('btn-load-default-holidays')?.addEventListener('click', () => {
+    const activeYr = parseActiveYearMonth().year;
+    const stdDates = buildDefaultNationalHolidaysForYear(activeYr);
+    const stdLabels = buildDefaultHolidayLabelsMap(activeYr);
+    const existing = parseHolidayDates(appState.geofence?.holidays);
+    const nextList = [...new Set([...existing, ...stdDates])].sort();
+    const nextLabels = {
+      ...stdLabels,
+      ...(appState.geofence?.holidayLabels || {}),
+    };
+    const res = updateHolidaysConfig(appState, sessionUser, nextList, nextLabels);
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    syncLiveAction('updateHolidays', {
+      actorId: sessionUser.id,
+      holidays: res.state.geofence.holidays,
+      holidayLabels: res.state.geofence.holidayLabels,
+    });
+    showToast(`Loaded main National Holidays for ${activeYr}.`, 'success');
+    renderRoot({ preserveScroll: true });
+  });
+
+  document.querySelectorAll('[data-remove-holiday]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const remDate = btn.getAttribute('data-remove-holiday');
+      if (!remDate) return;
+      const existing = parseHolidayDates(appState.geofence?.holidays);
+      const nextList = existing.filter((d) => d !== remDate);
+      const nextLabels = { ...(appState.geofence?.holidayLabels || {}) };
+      delete nextLabels[remDate];
+      const res = updateHolidaysConfig(appState, sessionUser, nextList, nextLabels);
+      if (!res.ok) {
+        showToast(res.error, 'error');
+        return;
+      }
+      appState = res.state;
+      syncLiveAction('updateHolidays', {
+        actorId: sessionUser.id,
+        holidays: res.state.geofence.holidays,
+        holidayLabels: res.state.geofence.holidayLabels,
+      });
+      showToast(`Removed holiday ${remDate}.`, 'info');
+      renderRoot({ preserveScroll: true });
+    });
+  });
+
   document.getElementById('btn-run-zone-test')?.addEventListener('click', () => {
     const lat = Number(document.getElementById('zone-test-lat').value);
     const lng = Number(document.getElementById('zone-test-lng').value);
@@ -3409,6 +3643,7 @@ function renderManagementDashboard(role) {
   const allowOwnerVis =
     isOwner && hasPermission(appState, ROLES.OWNER, 'canManageUnlockedVisibility');
   const allowGeofence = isOwner && hasPermission(appState, ROLES.OWNER, 'canEditGeofence');
+  const allowHolidays = canActorManageHolidays(appState, sessionUser);
 
   const noneEnabled =
     !allowExport &&
@@ -3417,8 +3652,9 @@ function renderManagementDashboard(role) {
     !allowStatusLog &&
     !allowAntiSpoof &&
     !allowOwnerVis &&
-    !allowGeofence;
-  const navTabs = getMobileNavTabs(role, allowOwnerVis || allowGeofence);
+    !allowGeofence &&
+    !allowHolidays;
+  const navTabs = getMobileNavTabs(role, allowOwnerVis || allowGeofence || allowHolidays);
 
   return `
     ${renderMobileNavBar(navTabs)}
@@ -3433,6 +3669,7 @@ function renderManagementDashboard(role) {
     }
 
     ${allowOwnerVis ? renderVisibilityControlsSection(false) : ''}
+    ${allowHolidays ? renderHolidayManagerSection(false) : ''}
     ${allowGeofence ? renderGeofenceEditorSection(true, false) : ''}
     ${renderLeaveApprovalSection(allowApprove)}
     ${renderSalaryCutReportSection(allowExport)}
@@ -3483,7 +3720,7 @@ function renderSuperAdminDashboard() {
   } else if (activeTab === 'antiSpoof') {
     bodyHtml = renderAntiSpoofAuditLogSection(true, false);
   } else if (activeTab === 'settings') {
-    bodyHtml = renderGeofenceEditorSection(true, true);
+    bodyHtml = `${renderHolidayManagerSection(true)}${renderGeofenceEditorSection(true, true)}`;
   } else if (activeTab === 'all') {
     bodyHtml = `
       ${renderVisibilityControlsSection(true)}
@@ -3492,6 +3729,7 @@ function renderSuperAdminDashboard() {
       ${renderUserManagementSection(true)}
       ${renderAttendanceStatusLogSection(true, false)}
       ${renderAntiSpoofAuditLogSection(true, false)}
+      ${renderHolidayManagerSection(true)}
       ${renderGeofenceEditorSection(true, true)}
     `;
   }

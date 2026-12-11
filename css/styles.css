@@ -1120,10 +1120,53 @@ th {
 .code-p { background: #dcfce7; color: #166534; }
 .code-hd { background: #ffedd5; color: #c2410c; }
 .code-wo { background: #e0f2fe; color: #0369a1; }
+.code-nh { background: #fef9c3; color: #854d0e; border: 1px solid #fde047; }
 .code-co { background: #ede9fe; color: #5b21b6; }
+.code-bl { background: #fce7f3; color: #9d174d; }
+.code-al { background: #ccfbf1; color: #115e59; }
 .code-l { background: #fee2e2; color: #991b1b; }
 .code-el { background: #dbeafe; color: #1e40af; }
 .code-sl { background: #fef3c7; color: #92400e; }
+
+.holiday-chips-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.holiday-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.holiday-chip-remove {
+  border: none;
+  background: #fee2e2;
+  color: #991b1b;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.holiday-chip-remove:hover {
+  background: #fecaca;
+}
 
 /* Mobile & Tablet Navigation Bar + Collapsible Cards */
 .mobile-nav-bar {

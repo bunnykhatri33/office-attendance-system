@@ -11,8 +11,9 @@ import {
   DEFAULT_APPS_SCRIPT_URL,
   buildEmptyLiveState,
   buildDemoSeedState,
-} from './config.js?v=19';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=19';
+  buildDefaultHolidayLabelsMap,
+} from './config.js?v=20';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=20';
 import {
   calculateLeaveBalances,
   ensureEmployeeCodes,
@@ -24,7 +25,8 @@ import {
   isScheduledWeekOffDate,
   normalizeDateToYmd,
   parseHolidayDates,
-} from './leave-engine.js?v=19';
+  validateFixedOccasionLeave,
+} from './leave-engine.js?v=20';
 
 const memoryStorage = new Map();
 
@@ -598,22 +600,25 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
   }
 
   const requestKind = leaveInput.requestKind === 'SPECIAL_ADVANCE' ? 'SPECIAL_ADVANCE' : 'REGULAR';
-  const type = ['EL', 'SL', 'CO'].includes(leaveInput.type) ? leaveInput.type : 'EL';
+  const type = ['EL', 'SL', 'CO', 'BL', 'AL'].includes(leaveInput.type) ? leaveInput.type : 'EL';
   const durationMode = leaveInput.durationMode === 'HALF' ? 'HALF' : 'FULL';
-  if (type === 'SL' && durationMode === 'HALF') {
+  if ((type === 'SL' || type === 'BL' || type === 'AL') && durationMode === 'HALF') {
     return {
       ok: false,
-      error: 'Sick Leave (SL) is Full Day (1.0) only. Half Day is not allowed.',
+      error: `${type === 'SL' ? 'Sick Leave (SL)' : type === 'BL' ? 'Birthday Leave (BL)' : 'Anniversary Leave (AL)'} is Full Day (1.0) only. Half Day is not allowed.`,
     };
   }
   const startDate = String(leaveInput.startDate || '').trim();
-  const endDate = durationMode === 'HALF' ? startDate : String(leaveInput.endDate || startDate).trim();
-  const rawDays = durationMode === 'HALF' ? 0.5 : Number(leaveInput.days);
+  const endDate =
+    durationMode === 'HALF' || type === 'BL' || type === 'AL'
+      ? startDate
+      : String(leaveInput.endDate || startDate).trim();
+  const rawDays = durationMode === 'HALF' ? 0.5 : type === 'BL' || type === 'AL' ? 1 : Number(leaveInput.days);
   const days = Math.round(rawDays * 2) / 2;
-  if (type === 'SL' && days % 1 !== 0) {
+  if ((type === 'SL' || type === 'BL' || type === 'AL') && days % 1 !== 0) {
     return {
       ok: false,
-      error: 'Sick Leave (SL) is Full Day (1.0) only. Half Day is not allowed.',
+      error: `${type === 'SL' ? 'Sick Leave (SL)' : type === 'BL' ? 'Birthday Leave (BL)' : 'Anniversary Leave (AL)'} is Full Day (1.0) only. Half Day is not allowed.`,
     };
   }
   const reason = String(leaveInput.reason || '').trim();
@@ -644,7 +649,20 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
   }
 
   const holidays = state.geofence?.holidays || [];
-  if (type === 'CO') {
+  if (type === 'BL' || type === 'AL') {
+    const occErr = validateFixedOccasionLeave(
+      employee,
+      type,
+      startDate,
+      endDate,
+      days,
+      durationMode,
+      state.leaves
+    );
+    if (occErr) {
+      return { ok: false, error: occErr };
+    }
+  } else if (type === 'CO') {
     const coBalances = calculateLeaveBalances(employee, state.leaves, startObj, state.attendance, holidays);
     if (coBalances.remainingCompOff <= 0) {
       return {
@@ -814,7 +832,20 @@ export function reviewLeave(state, sessionUser, leaveId, decision) {
       next.geofence?.holidays || []
     );
     const isSpecial = lv.requestKind === 'SPECIAL_ADVANCE';
-    if (lv.type === 'CO') {
+    if (lv.type === 'BL' || lv.type === 'AL') {
+      const occCheck = validateFixedOccasionLeave(
+        emp,
+        lv.type,
+        lv.startDate,
+        lv.endDate,
+        lv.days,
+        lv.durationMode || 'FULL',
+        next.leaves.filter((other) => other.id !== lv.id && other.status === 'APPROVED')
+      );
+      if (occCheck) {
+        return { ok: false, error: occCheck };
+      }
+    } else if (lv.type === 'CO') {
       if (lv.days > balances.remainingCompOff) {
         return {
           ok: false,
@@ -895,6 +926,8 @@ export function addUser(state, sessionUser, userInput) {
   const shiftEnd = String(userInput.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim() || DEFAULT_SHIFT.shiftEnd;
   const weekOffDay = String(userInput.weekOffDay || 'None').trim() || 'None';
   const joinDate = String(userInput.joinDate || new Date().toISOString().slice(0, 10));
+  const dob = normalizeDateToYmd(userInput.dob || '');
+  const anniversaryDate = normalizeDateToYmd(userInput.anniversaryDate || '');
 
   if (!normalizedId || !name || !exactPassword) {
     return { ok: false, error: 'User ID, Name, and exact Password are required.' };
@@ -929,6 +962,8 @@ export function addUser(state, sessionUser, userInput) {
     shiftEnd,
     weekOffDay,
     joinDate,
+    dob,
+    anniversaryDate,
   };
   next.employees.push(created);
   saveState(next);
@@ -992,6 +1027,12 @@ export function editUser(state, sessionUser, originalId, updates) {
   existing.department = String(updates.department || existing.department).trim();
   if (updates.weekOffDay !== undefined) {
     existing.weekOffDay = String(updates.weekOffDay || 'None').trim() || 'None';
+  }
+  if (updates.dob !== undefined) {
+    existing.dob = normalizeDateToYmd(updates.dob || '');
+  }
+  if (updates.anniversaryDate !== undefined) {
+    existing.anniversaryDate = normalizeDateToYmd(updates.anniversaryDate || '');
   }
   if (updates.monthlySalary !== undefined && ROLE_RANK[sessionUser.role] >= ROLE_RANK[ROLES.MANAGER]) {
     existing.monthlySalary = Math.max(0, Number(updates.monthlySalary || 0));
@@ -1083,6 +1124,14 @@ export function updateGeofenceConfig(state, sessionUser, geofenceInput) {
 
   const graceRaw = geofenceInput.gracePeriodMinutes ?? next.geofence?.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes;
   const holidaysRaw = geofenceInput.holidays !== undefined ? geofenceInput.holidays : next.geofence?.holidays;
+  const parsedHolidays = parseHolidayDates(holidaysRaw);
+  const existingLabels = (next.geofence?.holidayLabels && typeof next.geofence.holidayLabels === 'object') ? next.geofence.holidayLabels : {};
+  const inputLabels = (geofenceInput.holidayLabels && typeof geofenceInput.holidayLabels === 'object') ? geofenceInput.holidayLabels : {};
+  const nextLabels = { ...buildDefaultHolidayLabelsMap(), ...existingLabels, ...inputLabels };
+  const prunedLabels = {};
+  for (const hDate of parsedHolidays) {
+    if (nextLabels[hDate]) prunedLabels[hDate] = nextLabels[hDate];
+  }
 
   next.geofence = {
     officeName: String(geofenceInput.officeName || next.geofence.officeName),
@@ -1094,8 +1143,55 @@ export function updateGeofenceConfig(state, sessionUser, geofenceInput) {
     maxTravelSpeedKmh: Math.max(20, Number(geofenceInput.maxTravelSpeedKmh || 120)),
     maxTimestampAgeMs: Math.max(10000, Number(geofenceInput.maxTimestampAgeMs || 120000)),
     gracePeriodMinutes: Math.max(0, Math.min(180, Number.isFinite(Number(graceRaw)) ? Number(graceRaw) : 15)),
-    holidays: parseHolidayDates(holidaysRaw),
+    holidays: parsedHolidays,
+    holidayLabels: prunedLabels,
     polygonPoints,
+  };
+  saveState(next);
+  return { ok: true, state: next };
+}
+
+export function canActorManageHolidays(state, sessionUser) {
+  if (!sessionUser) return false;
+  if (sessionUser.role === ROLES.SUPER_ADMIN) return true;
+  if (sessionUser.role === ROLES.OWNER) {
+    return (
+      hasPermission(state, ROLES.OWNER, 'canEditGeofence') ||
+      hasPermission(state, ROLES.OWNER, 'canManageEmployees') ||
+      hasPermission(state, ROLES.OWNER, 'canManageUnlockedVisibility')
+    );
+  }
+  if ((ROLE_RANK[sessionUser.role] || 0) >= ROLE_RANK[ROLES.MANAGER]) {
+    return hasPermission(state, sessionUser.role, 'canManageEmployees');
+  }
+  return false;
+}
+
+export function updateHolidaysConfig(state, sessionUser, holidaysInput, holidayLabelsInput = null) {
+  if (!sessionUser) return { ok: false, error: 'Not authenticated.' };
+  if (!canActorManageHolidays(state, sessionUser)) {
+    return { ok: false, error: 'Holiday management is restricted to authorized Manager / Owner / Admin roles.' };
+  }
+  const next = clone(state);
+  const parsedHolidays = parseHolidayDates(holidaysInput);
+  const existingLabels =
+    next.geofence?.holidayLabels && typeof next.geofence.holidayLabels === 'object'
+      ? next.geofence.holidayLabels
+      : {};
+  const nextLabels = {
+    ...buildDefaultHolidayLabelsMap(),
+    ...existingLabels,
+    ...(holidayLabelsInput && typeof holidayLabelsInput === 'object' ? holidayLabelsInput : {}),
+  };
+  const prunedLabels = {};
+  for (const hDate of parsedHolidays) {
+    if (nextLabels[hDate]) prunedLabels[hDate] = String(nextLabels[hDate]).trim();
+  }
+  next.geofence = {
+    ...DEFAULT_GEOFENCE_CONFIG,
+    ...(next.geofence || {}),
+    holidays: parsedHolidays,
+    holidayLabels: prunedLabels,
   };
   saveState(next);
   return { ok: true, state: next };
@@ -1222,7 +1318,14 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
       ...DEFAULT_GEOFENCE_CONFIG,
       ...snapshot.geofence,
       gracePeriodMinutes: Number(snapshot.geofence.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes ?? 15),
-      holidays: parseHolidayDates(snapshot.geofence.holidays),
+      holidays:
+        snapshot.geofence.holidays !== undefined
+          ? parseHolidayDates(snapshot.geofence.holidays)
+          : DEFAULT_GEOFENCE_CONFIG.holidays,
+      holidayLabels:
+        snapshot.geofence.holidayLabels && typeof snapshot.geofence.holidayLabels === 'object'
+          ? snapshot.geofence.holidayLabels
+          : DEFAULT_GEOFENCE_CONFIG.holidayLabels,
     };
   }
   if (Array.isArray(snapshot.employees)) {
@@ -1249,6 +1352,10 @@ export function applyLiveDashboardSnapshot(state, snapshot) {
         shiftStart: String(rawEmp.shiftStart || prev?.shiftStart || DEFAULT_SHIFT.shiftStart).trim(),
         shiftEnd: String(rawEmp.shiftEnd || prev?.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim(),
         weekOffDay: String(rawEmp.weekOffDay || prev?.weekOffDay || 'None').trim() || 'None',
+        dob: normalizeDateToYmd(rawEmp.dob !== undefined ? rawEmp.dob : prev?.dob || ''),
+        anniversaryDate: normalizeDateToYmd(
+          rawEmp.anniversaryDate !== undefined ? rawEmp.anniversaryDate : prev?.anniversaryDate || ''
+        ),
         ...(prev?.passwordHash ? { passwordHash: prev.passwordHash, salt: prev.salt } : {}),
       });
     }

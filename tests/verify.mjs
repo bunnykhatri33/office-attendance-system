@@ -4,7 +4,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ROLES, ATTENDANCE_TRACKED_ROLES, DEFAULT_VISIBILITY_CONFIG, buildDemoSeedState } from '../js/config.js';
+import {
+  ROLES,
+  ATTENDANCE_TRACKED_ROLES,
+  DEFAULT_VISIBILITY_CONFIG,
+  DEFAULT_GEOFENCE_CONFIG,
+  buildDefaultNationalHolidaysForYear,
+  buildDemoSeedState,
+} from '../js/config.js';
 import { sha256Hex } from '../js/crypto.js';
 import {
   t,
@@ -23,6 +30,9 @@ import {
   evaluateShiftLateInfo,
   isScheduledWeekOffDate,
   isHolidayDate,
+  getHolidayLabel,
+  getFixedOccasionTargetDateForYear,
+  validateFixedOccasionLeave,
   calculateCompOffSummary,
   normalizeDateToYmd,
   isPointInPolygon,
@@ -74,6 +84,8 @@ import {
   deleteUser,
   punchAttendance,
   updateGeofenceConfig,
+  canActorManageHolidays,
+  updateHolidaysConfig,
   updateSuperAdminCredentials,
   changeOwnPassword,
   updateBackendSettings,
@@ -631,7 +643,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v19'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v20'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1043,7 +1055,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=19"));
+  assert.ok(appJs.includes("./leave-engine.js?v=20"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1112,6 +1124,157 @@ function runTests() {
   assert.ok(appJs.includes('formatReviewedByDisplay('));
   assert.ok(codeGs.includes("actor.role === 'Super Admin' ? 'Manager'"));
   assert.ok(codeGs.includes("(ROLE_RANK[actor.role] || 0) < (ROLE_RANK['Manager'] || 3)"));
+
+  // 15. Fixed Birthday/Anniversary Leave (BL/AL) & Main National Holidays (NH) + Manual Holiday Add/Remove
+  const nat2026 = buildDefaultNationalHolidaysForYear(2026);
+  assert.ok(nat2026.includes('2026-01-26') && nat2026.includes('2026-08-15') && nat2026.includes('2026-10-02'));
+  assert.equal(getHolidayLabel('2026-01-26'), 'Republic Day');
+  assert.equal(getHolidayLabel('2026-08-15'), 'Independence Day');
+  assert.equal(getHolidayLabel('2026-10-02'), 'Gandhi Jayanti');
+  assert.equal(isHolidayDate('2026-08-15', DEFAULT_GEOFENCE_CONFIG.holidays), true);
+  assert.equal(getFixedOccasionTargetDateForYear('1996-02-29', 2026), '2026-02-28');
+
+  let occState = buildDemoSeedState(new Date(2026, 11, 10));
+  const occSadm = loginAdminEntry(occState, 'jatinkhatri119@gmail.com', 'Komal@1201').user;
+  const occMgr = loginStandard(occState, 'MGR301', 'Mgr@123').user;
+  const occCoord = loginStandard(occState, 'CRD201', 'Coord@123').user;
+  const occStaff = loginStandard(occState, 'EMP101', 'Staff@123').user;
+
+  // Holiday permission guard: Staff/Coord blocked, Manager/Owner/Admin allowed
+  assert.equal(canActorManageHolidays(occState, occStaff), false);
+  assert.equal(canActorManageHolidays(occState, occCoord), false);
+  assert.equal(canActorManageHolidays(occState, occMgr), true);
+  assert.equal(canActorManageHolidays(occState, occSadm), true);
+  assert.equal(updateHolidaysConfig(occState, occStaff, ['2026-03-04']).ok, false);
+
+  // Manager adds custom Holi holiday & verifies NH label, then removes it
+  const addHolRes = updateHolidaysConfig(
+    occState,
+    occMgr,
+    [...occState.geofence.holidays, '2026-03-04'],
+    { ...(occState.geofence.holidayLabels || {}), '2026-03-04': 'Holi' }
+  );
+  assert.equal(addHolRes.ok, true);
+  assert.equal(isHolidayDate('2026-03-04', addHolRes.state.geofence.holidays), true);
+  assert.equal(getHolidayLabel('2026-03-04', addHolRes.state.geofence.holidayLabels), 'Holi');
+
+  // Create test employee whose DOB falls on Christmas (2026-12-25 NH) & Anniversary falls on Sunday WO (2026-12-27)
+  const occEmpAdd = addUser(addHolRes.state, occMgr, {
+    id: 'emp_occ1',
+    name: 'Occasion Staff',
+    role: ROLES.STAFF,
+    department: 'Front Desk',
+    weekOffDay: 'Sunday',
+    dob: '1994-12-25',
+    anniversaryDate: '2021-12-27',
+    monthlySalary: 31000,
+    joinDate: '2026-01-01',
+    password: 'Pass@123',
+  });
+  assert.equal(occEmpAdd.ok, true);
+  occState = occEmpAdd.state;
+  const occEmpUser = loginStandard(occState, 'emp_occ1', 'Pass@123').user;
+
+  // Shifted date (2026-12-26 instead of DOB 12-25, or 2026-12-28 instead of Anniv 12-27) MUST BE BLOCKED
+  assert.equal(
+    applyLeave(occState, occEmpUser, {
+      type: 'BL',
+      durationMode: 'FULL',
+      startDate: '2026-12-26',
+      endDate: '2026-12-26',
+      days: 1,
+      reason: 'Shifted birthday leave',
+    }).ok,
+    false
+  );
+  assert.equal(
+    applyLeave(occState, occEmpUser, {
+      type: 'AL',
+      durationMode: 'FULL',
+      startDate: '2026-12-28',
+      endDate: '2026-12-28',
+      days: 1,
+      reason: 'Shifted anniversary leave',
+    }).ok,
+    false
+  );
+  // Half-day BL blocked
+  assert.equal(
+    applyLeave(occState, occEmpUser, {
+      type: 'BL',
+      durationMode: 'HALF',
+      startDate: '2026-12-25',
+      endDate: '2026-12-25',
+      days: 0.5,
+      reason: 'Half day birthday',
+    }).ok,
+    false
+  );
+
+  // Exact DOB (12-25) & exact Anniversary (12-27) succeed, approve cleanly, zero salary cut & zero Comp-Off generated
+  const applyBl = applyLeave(occState, occEmpUser, {
+    type: 'BL',
+    durationMode: 'FULL',
+    startDate: '2026-12-25',
+    endDate: '2026-12-25',
+    days: 1,
+    reason: 'Birthday Leave',
+  });
+  assert.equal(applyBl.ok, true);
+  occState = reviewLeave(applyBl.state, occMgr, applyBl.leave.id, 'APPROVED').state;
+
+  // Duplicate BL in same year blocked
+  assert.equal(
+    applyLeave(occState, occEmpUser, {
+      type: 'BL',
+      durationMode: 'FULL',
+      startDate: '2026-12-25',
+      endDate: '2026-12-25',
+      days: 1,
+      reason: 'Second birthday leave',
+    }).ok,
+    false
+  );
+
+  const applyAl = applyLeave(occState, occEmpUser, {
+    type: 'AL',
+    durationMode: 'FULL',
+    startDate: '2026-12-27',
+    endDate: '2026-12-27',
+    days: 1,
+    reason: 'Anniversary Leave',
+  });
+  assert.equal(applyAl.ok, true);
+  occState = reviewLeave(applyAl.state, occMgr, applyAl.leave.id, 'APPROVED').state;
+
+  const occCut = calculateMonthlySalaryCut(
+    occState.employees.find((e) => e.id === 'emp_occ1'),
+    occState.attendance,
+    occState.leaves,
+    2026,
+    12,
+    { holidays: occState.geofence.holidays }
+  );
+  assert.equal(occCut.approvedBL, 1);
+  assert.equal(occCut.approvedAL, 1);
+  assert.equal(occCut.salaryCutDays, 0);
+  assert.equal(occCut.compOffEarnedInMonth, 0);
+  const occBalAfter = calculateLeaveBalances(
+    occState.employees.find((e) => e.id === 'emp_occ1'),
+    occState.leaves,
+    new Date(2026, 11, 31),
+    occState.attendance,
+    occState.geofence.holidays
+  );
+  assert.equal(occBalAfter.usedBL, 1);
+  assert.equal(occBalAfter.remainingBL, 0);
+  assert.equal(occBalAfter.usedAL, 1);
+  assert.equal(occBalAfter.remainingAL, 0);
+
+  assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
+  assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary'));
+  assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
+  assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('validateFixedOccasionLeave_'));
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal(/<[^>]*>[^<]*Super Admin/i.test(html), false);

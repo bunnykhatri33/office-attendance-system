@@ -44,7 +44,31 @@ export const LEAVE_POLICY = {
   EL_PER_MONTH: 1.5,
   SL_PER_YEAR: 4,
   MAX_REGULAR_EL_PER_REQUEST: 6,
+  BIRTHDAY_LEAVE_DAYS: 1,
+  ANNIVERSARY_LEAVE_DAYS: 1,
 };
+
+export const DEFAULT_NATIONAL_HOLIDAY_SPECS = [
+  { mmdd: '01-01', name: "New Year's Day" },
+  { mmdd: '01-26', name: 'Republic Day' },
+  { mmdd: '08-15', name: 'Independence Day' },
+  { mmdd: '10-02', name: 'Gandhi Jayanti' },
+  { mmdd: '12-25', name: 'Christmas Day' },
+];
+
+export function buildDefaultNationalHolidaysForYear(year = new Date().getFullYear()) {
+  const y = Number(year) || new Date().getFullYear();
+  return DEFAULT_NATIONAL_HOLIDAY_SPECS.map((h) => `${y}-${h.mmdd}`);
+}
+
+export function buildDefaultHolidayLabelsMap(year = new Date().getFullYear()) {
+  const y = Number(year) || new Date().getFullYear();
+  const map = {};
+  for (const h of DEFAULT_NATIONAL_HOLIDAY_SPECS) {
+    map[`${y}-${h.mmdd}`] = h.name;
+  }
+  return map;
+}
 
 export const DEFAULT_SHIFT = {
   shiftStart: '09:30',
@@ -63,7 +87,8 @@ export const DEFAULT_GEOFENCE_CONFIG = {
   maxTravelSpeedKmh: 120,
   maxTimestampAgeMs: 120000,
   gracePeriodMinutes: 15,
-  holidays: [],
+  holidays: buildDefaultNationalHolidaysForYear(2026),
+  holidayLabels: buildDefaultHolidayLabelsMap(2026),
   // Marked boundary polygon enclosing clinic building & entrance near Ramprastha Rd / Maharana Pratap Marg
   polygonPoints: [
     [28.65878, 77.32318],
@@ -508,6 +533,8 @@ export function buildDemoSeedState(referenceDate = new Date()) {
       shiftStart: '09:30',
       shiftEnd: '18:30',
       joinDate: `${prevYear}-01-10`,
+      dob: '1995-12-28',
+      anniversaryDate: '2022-11-18',
     },
     {
       id: 'emp102',
@@ -522,6 +549,8 @@ export function buildDemoSeedState(referenceDate = new Date()) {
       shiftStart: '09:30',
       shiftEnd: '18:30',
       joinDate: `${prevYear}-03-01`,
+      dob: '1997-04-12',
+      anniversaryDate: '2023-12-30',
     },
     {
       id: 'emp103',
