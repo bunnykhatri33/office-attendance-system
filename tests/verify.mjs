@@ -59,6 +59,10 @@ import {
   formatSlipDesignation,
   canActorViewTargetSalary,
   canEditPayrollControls,
+  canActorIssueOfferLetter,
+  buildOfferLetterData,
+  formatIndianNumberWords,
+  formatOrdinalLongDate,
   formatUiRoleLabel,
   formatUiDisplayName,
   formatReviewedByDisplay,
@@ -667,7 +671,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v30'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v31'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1084,7 +1088,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=30"));
+  assert.ok(appJs.includes("./leave-engine.js?v=31"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1323,14 +1327,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v30'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v31'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=30') && appJs.includes('./leave-engine.js?v=30'));
+  assert.ok(appJs.includes('./sw.js?v=31') && appJs.includes('./leave-engine.js?v=31'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1752,10 +1756,47 @@ function runTests() {
   assert.ok(html.includes('id="login-install-btn"') && html.includes('id="app-install-btn"'));
   assert.ok(html.includes('id="install-modal"'));
   assert.ok(html.includes('id="salary-slip-modal"') && html.includes('id="btn-print-salary-slip"'));
+  assert.ok(html.includes('id="offer-letter-modal"') && html.includes('id="btn-print-offer-letter"'));
   assert.ok(html.includes('data-toggle-pw="normal-password"'));
   assert.ok(html.includes('data-toggle-pw="admin-password"'));
   assert.ok(html.includes('>Reset</button>'));
   assert.ok(html.includes('id="app-change-pw-btn"') && html.includes('id="change-pw-modal"'));
+
+  // 20. Offer Letter Onboarding Feature & Role Access (Coordinator & Above Only, v31)
+  assert.equal(canActorIssueOfferLetter(ROLES.STAFF), false);
+  assert.equal(canActorIssueOfferLetter(ROLES.COORDINATOR), true);
+  assert.equal(canActorIssueOfferLetter(ROLES.MANAGER), true);
+  assert.equal(canActorIssueOfferLetter(ROLES.SENIOR_MANAGER), true);
+  assert.equal(canActorIssueOfferLetter(ROLES.OWNER), true);
+  assert.equal(canActorIssueOfferLetter(ROLES.SUPER_ADMIN), true);
+
+  assert.equal(formatIndianNumberWords(20000), 'Rupees Twenty Thousand Only');
+  assert.equal(formatIndianNumberWords(25500), 'Rupees Twenty Five Thousand Five Hundred Only');
+  assert.equal(formatIndianNumberWords(125000), 'Rupees One Lakh Twenty Five Thousand Only');
+  assert.equal(formatOrdinalLongDate('2025-08-01'), '1st August 2025');
+  assert.equal(formatOrdinalLongDate('2026-12-11'), '11th December 2026');
+  assert.equal(formatOrdinalLongDate('2026-12-22'), '22nd December 2026');
+
+  const offerSample = buildOfferLetterData({
+    name: 'Anita',
+    role: ROLES.STAFF,
+    department: 'Staff / Nurse',
+    joinDate: '2025-08-01',
+    monthlySalary: 20000,
+  });
+  assert.equal(offerSample.name, 'Anita');
+  assert.equal(offerSample.designation, 'Nurse');
+  assert.equal(offerSample.reportingTo, 'Medical Director / Clinic Manager');
+  assert.equal(offerSample.joinDateFormatted, '1st August 2025');
+  assert.equal(offerSample.salaryFormatted, '20,000/-');
+  assert.equal(offerSample.salaryWords, 'Rupees Twenty Thousand Only');
+  assert.equal(offerSample.clinicHeaderUpper, 'DERMA REDEFINED BY DR SAMPURNA');
+  assert.equal(offerSample.signatoryName, 'Dr. Sampurna Verma');
+
+  assert.ok(appJs.includes('openOfferLetterModal') && appJs.includes('new-emp-open-offer-letter') && appJs.includes('btn-preview-offer-from-form'));
+  assert.ok(appJs.includes('new-emp-offer-banner') && appJs.includes('data-open-offer'));
+  assert.ok(css.includes('.offer-letter-sheet') && css.includes('body.printing-offer-letter') && css.includes('@page offer-letter'));
+  assert.ok(codeGs.includes('handleIssueOfferLetter_') && codeGs.includes("'issueOfferLetter'") && codeGs.includes('canActorIssueOfferLetter_'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
     const content = fs.readFileSync(path.join(rootDir, 'js', jsFile), 'utf8');

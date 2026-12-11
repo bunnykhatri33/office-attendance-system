@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=30';
+} from './config.js?v=31';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=30';
+} from './i18n.js?v=31';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -50,13 +50,17 @@ import {
   formatSlipDesignation,
   canActorViewTargetSalary,
   canEditPayrollControls,
+  canActorIssueOfferLetter,
+  buildOfferLetterData,
+  formatIndianNumberWords,
+  formatOrdinalLongDate,
   formatUiRoleLabel,
   formatUiDisplayName,
   formatReviewedByDisplay,
   isExplicitNoCompOffRecord,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=30';
+} from './leave-engine.js?v=31';
 import {
   loadState,
   saveState,
@@ -92,7 +96,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=30';
+} from './storage.js?v=31';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -183,6 +187,8 @@ let activeReportPeriod = '1m';
 let activeLeaveTab = 'REGULAR';
 let editingUserId = null;
 let editingSalaryUserId = null;
+let lastAddedOfferEmpId = null;
+let activeOfferMeta = { empId: '', name: '', designation: '', joinDate: '' };
 let deferredInstallPrompt = null;
 
 const COLLAPSED_SECTIONS_KEY = 'oas_collapsed_sections_v1';
@@ -540,6 +546,177 @@ function openSalarySlipModal(empRawId) {
   modal.classList.remove('hidden');
 }
 
+function renderOfferLetterSheetHtml(offer) {
+  return `
+    <div class="offer-watermark-wrap" aria-hidden="true">
+      <img src="icons/logo.png?v=17" alt="" class="offer-watermark-logo" />
+    </div>
+    <div class="offer-letter-content">
+      <h2 class="offer-clinic-title">${escapeHtml(offer.clinicHeaderUpper)}</h2>
+      <div class="offer-clinic-address">${escapeHtml(offer.clinicAddress)}</div>
+      <h3 class="offer-letter-heading">Offer Letter</h3>
+
+      <p>Dear ${escapeHtml(offer.name)},</p>
+
+      <p>We are pleased to extend to you an offer of employment with <strong>${escapeHtml(offer.clinicName)}</strong> for the position of <strong>${escapeHtml(offer.designation)}</strong>. After considering your qualifications, experience, and professional demeanor, we are confident that you will be a valuable addition to our clinical team.</p>
+
+      <p class="offer-section-title">Position Details:</p>
+      <ul class="offer-bullets">
+        <li><strong>Designation:</strong> ${escapeHtml(offer.designation)}</li>
+        <li><strong>Reporting To:</strong> ${escapeHtml(offer.reportingTo)}</li>
+        <li><strong>Date of Joining:</strong> ${escapeHtml(offer.joinDateFormatted)}</li>
+      </ul>
+
+      <p class="offer-section-title">Compensation:</p>
+      <p>You will be offered a <strong>monthly salary of INR ${escapeHtml(offer.salaryFormatted)} (${escapeHtml(offer.salaryWords)})</strong>, along with performance-based incentives as per clinic policy.</p>
+
+      <p>${escapeHtml(offer.roleDuties)}</p>
+
+      <p>Please note that all policies related to attendance, leave, code of conduct, human resources, and other operational guidelines will be shared with you in detail. You will be required to adhere strictly to these policies as part of your employment.</p>
+
+      <p class="offer-section-title">This offer is subject to:</p>
+      <ul class="offer-bullets">
+        <li>Verification of your credentials and previous employment details.</li>
+        <li>Submission of required documentation.</li>
+        <li>Your acceptance of the terms and conditions outlined by the clinic.</li>
+      </ul>
+
+      <p>Kindly confirm your acceptance of this offer by signing and returning a copy of this letter within 7 days of receipt.</p>
+
+      <p>We look forward to having you as part of our team and wish you a successful and fulfilling career with <strong>${escapeHtml(offer.clinicName)}</strong>.</p>
+
+      <div class="offer-signoff">
+        <p style="margin-bottom:8px">Warm regards,</p>
+        <div><strong>${escapeHtml(offer.signatoryName)}</strong></div>
+        <div>${escapeHtml(offer.signatoryTitle)}</div>
+        <div>${escapeHtml(offer.clinicName)}</div>
+      </div>
+
+      <hr class="offer-divider" />
+
+      <p class="offer-acceptance-title">Employee Acceptance</p>
+      <p>I, ${escapeHtml(offer.name)}, hereby accept the above offer of employment and agree to the terms and conditions mentioned in this letter.</p>
+      <div class="offer-accept-sign-row">
+        <span>Employee Signature: _________________________</span>
+        <span>Date: _________________________</span>
+      </div>
+    </div>
+  `;
+}
+
+function openOfferLetterModal(empOrDraft) {
+  if (!sessionUser || !canActorIssueOfferLetter(sessionUser.role)) {
+    showToast('Restricted: Offer Letter access is only for Coordinator and above.', 'error');
+    return;
+  }
+  const modal = document.getElementById('offer-letter-modal');
+  const editorEl = document.getElementById('offer-letter-editor');
+  const bodyEl = document.getElementById('offer-letter-body');
+  const titleEl = document.getElementById('offer-letter-title');
+  if (!modal || !editorEl || !bodyEl) return;
+
+  const targetEmp =
+    typeof empOrDraft === 'string'
+      ? appState.employees.find((e) => String(e.id).toLowerCase() === String(empOrDraft).toLowerCase())
+      : empOrDraft;
+  if (!targetEmp) return;
+
+  const isExistingEmp = Boolean(
+    targetEmp.id &&
+      appState.employees.some((e) => String(e.id).toLowerCase() === String(targetEmp.id).toLowerCase())
+  );
+  if (isExistingEmp) {
+    const allowedTargetRoles = getAllowedCreatableRolesForActor(sessionUser.role);
+    const canSuperOrOwner =
+      (sessionUser.role === ROLES.SUPER_ADMIN || sessionUser.role === ROLES.OWNER) &&
+      targetEmp.role !== ROLES.SUPER_ADMIN &&
+      targetEmp.role !== ROLES.OWNER;
+    if (!allowedTargetRoles.includes(targetEmp.role) && !canSuperOrOwner) {
+      showToast(`Restricted: Your role cannot issue Offer Letter for ${targetEmp.role}.`, 'error');
+      return;
+    }
+  }
+
+  const showSalaryPerm = hasPermission(appState, sessionUser.role, 'showSalaryColumns');
+  const canViewTargetSal = !isExistingEmp || canActorViewTargetSalary(sessionUser, targetEmp, showSalaryPerm);
+  const initialSalary = canViewTargetSal ? Number(targetEmp.monthlySalary || 0) || 20000 : 20000;
+  const offerBase = buildOfferLetterData(targetEmp, { monthlySalary: initialSalary });
+  activeOfferMeta = {
+    empId: String(targetEmp.id || ''),
+    name: offerBase.name,
+    designation: offerBase.designation,
+    joinDate: offerBase.joinDateRaw,
+  };
+
+  if (titleEl) {
+    titleEl.textContent = `Offer Letter — ${offerBase.name} (${offerBase.designation})`;
+  }
+
+  editorEl.innerHTML = `
+    <div class="offer-editor-grid">
+      <div>
+        <label for="offer-input-name">Candidate Name</label>
+        <input id="offer-input-name" type="text" value="${escapeHtml(offerBase.name)}" />
+      </div>
+      <div>
+        <label for="offer-input-designation">Designation</label>
+        <input id="offer-input-designation" type="text" value="${escapeHtml(offerBase.designation)}" />
+      </div>
+      <div>
+        <label for="offer-input-reporting-to">Reporting To</label>
+        <input id="offer-input-reporting-to" type="text" value="${escapeHtml(offerBase.reportingTo)}" />
+      </div>
+      <div>
+        <label for="offer-input-doj">Date of Joining</label>
+        <input id="offer-input-doj" type="date" value="${escapeHtml(offerBase.joinDateRaw)}" />
+      </div>
+      <div>
+        <label for="offer-input-salary">Monthly Salary (INR)</label>
+        <input id="offer-input-salary" type="number" min="0" step="100" value="${escapeHtml(String(offerBase.monthlySalary))}" />
+      </div>
+      <div style="grid-column:1 / -1">
+        <label for="offer-input-duties">Role Responsibilities Paragraph</label>
+        <textarea id="offer-input-duties" rows="2">${escapeHtml(offerBase.roleDuties)}</textarea>
+      </div>
+    </div>
+  `;
+
+  const syncOfferPreview = () => {
+    const updated = buildOfferLetterData(targetEmp, {
+      name: document.getElementById('offer-input-name')?.value,
+      designation: document.getElementById('offer-input-designation')?.value,
+      reportingTo: document.getElementById('offer-input-reporting-to')?.value,
+      joinDate: document.getElementById('offer-input-doj')?.value,
+      monthlySalary: document.getElementById('offer-input-salary')?.value,
+      roleDuties: document.getElementById('offer-input-duties')?.value,
+    });
+    activeOfferMeta = {
+      empId: String(targetEmp.id || ''),
+      name: updated.name,
+      designation: updated.designation,
+      joinDate: updated.joinDateRaw,
+    };
+    if (titleEl) {
+      titleEl.textContent = `Offer Letter — ${updated.name} (${updated.designation})`;
+    }
+    bodyEl.innerHTML = renderOfferLetterSheetHtml(updated);
+  };
+
+  [
+    'offer-input-name',
+    'offer-input-designation',
+    'offer-input-reporting-to',
+    'offer-input-doj',
+    'offer-input-salary',
+    'offer-input-duties',
+  ].forEach((inputId) => {
+    document.getElementById(inputId)?.addEventListener('input', syncOfferPreview);
+  });
+
+  syncOfferPreview();
+  modal.classList.remove('hidden');
+}
+
 function bindDashboardCommonEvents() {
   document.querySelectorAll('[data-mobile-tab]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -567,6 +744,12 @@ function bindDashboardCommonEvents() {
     btn.addEventListener('click', () => {
       const empId = btn.getAttribute('data-open-slip');
       if (empId) openSalarySlipModal(empId);
+    });
+  });
+  document.querySelectorAll('[data-open-offer]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const empId = btn.getAttribute('data-open-offer');
+      if (empId) openOfferLetterModal(empId);
     });
   });
 }
@@ -2847,12 +3030,38 @@ function renderUserManagementSection(allowManage) {
           <span class="badge badge-role mono" title="Auto-assigned Employee ID">${escapeHtml(editingTarget ? getEmployeeDisplayCode(editingTarget, appState.employees) : generateNextEmpCode(appState.employees))}</span>
           <button type="submit" class="btn btn-primary">${escapeHtml(editingTarget ? tr('saveUserBtn') : tr('addUserBtn'))}</button>
           ${
+            !editingTarget && canActorIssueOfferLetter(sessionUser.role)
+              ? `<button id="btn-preview-offer-from-form" type="button" class="btn btn-outline">Preview Offer Letter</button>
+                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--text-muted);cursor:pointer"><input id="new-emp-open-offer-letter" type="checkbox" /> Open Offer Letter after Add</label>`
+              : ''
+          }
+          ${
             editingTarget
               ? `<button id="cancel-edit-user-btn" type="button" class="btn btn-secondary">${escapeHtml(tr('cancelEditBtn'))}</button>`
               : ''
           }
         </div>
       </form>
+      ${
+        (() => {
+          if (!lastAddedOfferEmpId || !canActorIssueOfferLetter(sessionUser.role)) return '';
+          const addedEmp = appState.employees.find(
+            (e) => String(e.id).toLowerCase() === String(lastAddedOfferEmpId).toLowerCase()
+          );
+          if (!addedEmp) return '';
+          return `
+            <div id="new-emp-offer-banner" class="offer-banner">
+              <div>
+                <strong>New Employee Added:</strong> ${escapeHtml(addedEmp.name)} (${escapeHtml(getEmployeeDisplayCode(addedEmp, appState.employees))}) — ${escapeHtml(addedEmp.department || addedEmp.role)}
+              </div>
+              <div class="punch-actions">
+                <button type="button" class="btn btn-primary btn-sm" data-open-offer="${escapeHtml(addedEmp.id)}">Generate / Print Offer Letter</button>
+                <button id="btn-dismiss-offer-banner" type="button" class="btn btn-secondary btn-sm">Dismiss</button>
+              </div>
+            </div>
+          `;
+        })()
+      }
 
       <div class="table-wrap">
         <table>
@@ -2947,6 +3156,13 @@ function renderUserManagementSection(allowManage) {
                         ? `
                         <div class="punch-actions">
                           ${
+                            canActorIssueOfferLetter(sessionUser.role) &&
+                            emp.role !== ROLES.OWNER &&
+                            emp.role !== ROLES.SUPER_ADMIN
+                              ? `<button type="button" class="btn btn-outline btn-sm" data-open-offer="${escapeHtml(emp.id)}">Offer Letter</button>`
+                              : ''
+                          }
+                          ${
                             canEditEmpSalary && isAttendanceTracked && !isEditingSalary
                               ? `<button type="button" class="btn btn-secondary btn-sm" data-edit-salary="${escapeHtml(emp.id)}">${escapeHtml(tr('editSalaryBtn'))}</button>`
                               : ''
@@ -2955,6 +3171,11 @@ function renderUserManagementSection(allowManage) {
                           <button type="button" class="btn btn-danger btn-sm" data-delete-emp="${escapeHtml(emp.id)}">${escapeHtml(tr('deleteBtn'))}</button>
                         </div>
                       `
+                        : canActorIssueOfferLetter(sessionUser.role) &&
+                          (sessionUser.role === ROLES.SUPER_ADMIN || sessionUser.role === ROLES.OWNER) &&
+                          emp.role !== ROLES.SUPER_ADMIN &&
+                          emp.role !== ROLES.OWNER
+                        ? `<div class="punch-actions"><button type="button" class="btn btn-outline btn-sm" data-open-offer="${escapeHtml(emp.id)}">Offer Letter</button></div>`
                         : `<span style="color:var(--text-muted)">Restricted</span>`
                     }
                   </td>
@@ -3328,6 +3549,7 @@ function bindSharedManagementEvents() {
 
   document.getElementById('btn-print-report')?.addEventListener('click', () => {
     document.body.classList.remove('printing-salary-slip');
+    document.body.classList.remove('printing-offer-letter');
     window.print();
   });
 
@@ -3461,14 +3683,44 @@ function bindSharedManagementEvents() {
       showToast(res.error, 'error');
       return;
     }
+    const shouldOpenOffer = !isEditing && Boolean(document.getElementById('new-emp-open-offer-letter')?.checked);
+    const createdEmp = !isEditing ? res.employee : null;
     appState = res.state;
     const msgKey = isEditing ? 'userUpdatedToast' : 'userAddedToast';
     editingUserId = null;
+    lastAddedOfferEmpId = createdEmp && canActorIssueOfferLetter(sessionUser.role) ? createdEmp.id : null;
     showToast(tr(msgKey, { name: res.employee.name, id: getEmployeeDisplayCode(res.employee, appState.employees) }), 'success');
     renderRoot();
+    if (shouldOpenOffer && createdEmp) {
+      openOfferLetterModal(createdEmp);
+    }
     if (syncedOnLive) {
       refreshFromLiveBackend(true);
     }
+  });
+
+  document.getElementById('btn-preview-offer-from-form')?.addEventListener('click', () => {
+    if (!canActorIssueOfferLetter(sessionUser?.role)) {
+      showToast('Restricted: Offer Letter access is only for Coordinator and above.', 'error');
+      return;
+    }
+    const draftName = document.getElementById('new-emp-name')?.value?.trim();
+    if (!draftName) {
+      showToast('Please enter employee Full Name first to preview Offer Letter.', 'error');
+      return;
+    }
+    openOfferLetterModal({
+      name: draftName,
+      role: document.getElementById('new-emp-role')?.value || ROLES.STAFF,
+      department: document.getElementById('new-emp-dept')?.value?.trim() || '',
+      joinDate: document.getElementById('new-emp-doj')?.value || getLocalTodayYmd(),
+      monthlySalary: Number(document.getElementById('new-emp-salary')?.value || 0) || 20000,
+    });
+  });
+
+  document.getElementById('btn-dismiss-offer-banner')?.addEventListener('click', () => {
+    lastAddedOfferEmpId = null;
+    renderRoot({ preserveScroll: true });
   });
 
   document.getElementById('cancel-edit-user-btn')?.addEventListener('click', () => {
@@ -3541,6 +3793,7 @@ function bindSharedManagementEvents() {
       }
       if (editingUserId === empId) editingUserId = null;
       if (editingSalaryUserId === empId) editingSalaryUserId = null;
+      if (lastAddedOfferEmpId === empId) lastAddedOfferEmpId = null;
       appState = res.state;
       syncLiveAction('deleteUser', { actorId: sessionUser.id, targetId: empId });
       showToast(tr('userDeletedToast', { id: targetCode }), 'info');
@@ -4045,6 +4298,7 @@ function initApp() {
     sessionUser = null;
     editingUserId = null;
     editingSalaryUserId = null;
+    lastAddedOfferEmpId = null;
     activeMobileTab = 'all';
     saveSession(null);
     document.getElementById('normal-password').value = '';
@@ -4102,6 +4356,7 @@ function initApp() {
     const slipModal = document.getElementById('salary-slip-modal');
     const slipSheet = document.getElementById('salary-slip-body');
     if (!slipModal || slipModal.classList.contains('hidden') || !slipSheet) return false;
+    document.body.classList.remove('printing-offer-letter');
     document.body.classList.add('printing-salary-slip');
     slipSheet.style.removeProperty('--slip-auto-zoom');
     const h = slipSheet.scrollHeight || 0;
@@ -4119,10 +4374,35 @@ function initApp() {
     if (slipSheet) slipSheet.style.removeProperty('--slip-auto-zoom');
   };
 
+  const prepareOfferLetterPrintFit = () => {
+    const offerModal = document.getElementById('offer-letter-modal');
+    const offerSheet = document.getElementById('offer-letter-body');
+    if (!offerModal || offerModal.classList.contains('hidden') || !offerSheet) return false;
+    document.body.classList.remove('printing-salary-slip');
+    document.body.classList.add('printing-offer-letter');
+    offerSheet.style.removeProperty('--offer-auto-zoom');
+    const h = offerSheet.scrollHeight || 0;
+    const heightScale = h > 960 ? 960 / h : 1;
+    const autoScale = Math.max(0.78, Math.min(1, heightScale));
+    offerSheet.style.setProperty('--offer-auto-zoom', autoScale.toFixed(3));
+    return true;
+  };
+
+  const cleanupOfferLetterPrint = () => {
+    document.body.classList.remove('printing-offer-letter');
+    const offerSheet = document.getElementById('offer-letter-body');
+    if (offerSheet) offerSheet.style.removeProperty('--offer-auto-zoom');
+  };
+
   window.addEventListener('beforeprint', () => {
-    prepareSalarySlipPrintFit();
+    if (!prepareOfferLetterPrintFit()) {
+      prepareSalarySlipPrintFit();
+    }
   });
-  window.addEventListener('afterprint', cleanupSalarySlipPrint);
+  window.addEventListener('afterprint', () => {
+    cleanupSalarySlipPrint();
+    cleanupOfferLetterPrint();
+  });
 
   document.getElementById('salary-slip-close-btn')?.addEventListener('click', () => {
     cleanupSalarySlipPrint();
@@ -4130,6 +4410,27 @@ function initApp() {
   });
   document.getElementById('btn-print-salary-slip')?.addEventListener('click', () => {
     prepareSalarySlipPrintFit();
+    window.print();
+  });
+  document.getElementById('offer-letter-close-btn')?.addEventListener('click', () => {
+    cleanupOfferLetterPrint();
+    document.getElementById('offer-letter-modal')?.classList.add('hidden');
+  });
+  document.getElementById('btn-print-offer-letter')?.addEventListener('click', () => {
+    if (!canActorIssueOfferLetter(sessionUser?.role)) {
+      showToast('Restricted: Offer Letter access is only for Coordinator and above.', 'error');
+      return;
+    }
+    if (resolveEffectiveMode(appState) === 'live' && sessionUser) {
+      syncLiveAction('issueOfferLetter', {
+        actorId: sessionUser.id,
+        empId: activeOfferMeta.empId,
+        candidateName: activeOfferMeta.name,
+        designation: activeOfferMeta.designation,
+        joinDate: activeOfferMeta.joinDate,
+      });
+    }
+    prepareOfferLetterPrintFit();
     window.print();
   });
 
@@ -4224,7 +4525,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=30', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=31', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

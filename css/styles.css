@@ -1703,6 +1703,166 @@ th {
   margin-bottom: 5px;
 }
 
+.offer-letter-modal-card {
+  max-width: 840px !important;
+  width: min(96vw, 840px) !important;
+}
+
+.offer-editor-panel {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.offer-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.offer-editor-grid label {
+  display: block;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+}
+
+.offer-editor-grid input,
+.offer-editor-grid textarea {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.82rem;
+  background: #ffffff;
+  color: #0f172a;
+}
+
+.offer-letter-sheet {
+  position: relative;
+  border: 1.5px solid #132a4a;
+  background: #ffffff;
+  color: #111827;
+  padding: 28px 34px 24px;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 0.88rem;
+  line-height: 1.44;
+  overflow: hidden;
+}
+
+.offer-watermark-wrap {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.offer-watermark-logo {
+  width: 320px;
+  max-width: 65%;
+  opacity: 0.12;
+  filter: grayscale(100%);
+}
+
+.offer-letter-content {
+  position: relative;
+  z-index: 1;
+}
+
+.offer-clinic-title {
+  margin: 0;
+  text-align: center;
+  font-size: 1.42rem;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  color: #0f172a;
+}
+
+.offer-clinic-address {
+  text-align: center;
+  font-size: 0.84rem;
+  color: #1f2937;
+  margin: 4px 0 12px;
+}
+
+.offer-letter-heading {
+  margin: 0 0 14px;
+  text-align: center;
+  font-size: 1.15rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: #0f172a;
+}
+
+.offer-letter-sheet p {
+  margin: 0 0 10px;
+}
+
+.offer-section-title {
+  font-weight: 700;
+  margin: 10px 0 6px !important;
+  color: #0f172a;
+}
+
+.offer-bullets {
+  margin: 0 0 10px 24px;
+  padding: 0;
+}
+
+.offer-bullets li {
+  margin-bottom: 3px;
+}
+
+.offer-signoff {
+  margin-top: 12px;
+  margin-bottom: 12px;
+}
+
+.offer-divider {
+  border: none;
+  border-top: 1.5px solid #9ca3af;
+  margin: 12px 0;
+}
+
+.offer-acceptance-title {
+  font-weight: 700;
+  margin-bottom: 6px !important;
+}
+
+.offer-accept-sign-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 16px;
+  font-size: 0.88rem;
+}
+
+.offer-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: #ecfdf5;
+  border: 1px solid #6ee7b7;
+  color: #065f46;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 0.86rem;
+}
+
 @media (max-width: 640px) {
   .slip-corp-header {
     grid-template-columns: 1fr;
@@ -1746,6 +1906,11 @@ th {
   margin: 6mm;
 }
 
+@page offer-letter {
+  size: A4 portrait;
+  margin: 8mm;
+}
+
 @media print {
   html,
   body {
@@ -1765,18 +1930,59 @@ th {
   .btn,
   .sim-box,
   .toast-container,
-  body:not(.printing-salary-slip) .modal-backdrop,
+  body:not(.printing-salary-slip):not(.printing-offer-letter) .modal-backdrop,
   .printable-report-card > .card-header {
     display: none !important;
   }
-  body.printing-salary-slip {
+  body.printing-salary-slip,
+  body.printing-offer-letter {
     height: auto !important;
     overflow: visible !important;
   }
   body.printing-salary-slip .app-shell,
   body.printing-salary-slip .login-shell,
-  body.printing-salary-slip .modal-backdrop:not(#salary-slip-modal) {
+  body.printing-salary-slip .modal-backdrop:not(#salary-slip-modal),
+  body.printing-offer-letter .app-shell,
+  body.printing-offer-letter .login-shell,
+  body.printing-offer-letter .modal-backdrop:not(#offer-letter-modal) {
     display: none !important;
+  }
+  body.printing-offer-letter #offer-letter-modal {
+    page: offer-letter;
+    position: static !important;
+    display: block !important;
+    background: #fff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  body.printing-offer-letter .offer-letter-modal-card {
+    box-shadow: none !important;
+    border: none !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    max-height: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+  }
+  body.printing-offer-letter .offer-letter-sheet {
+    border: 1px solid #64748b !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 20px 26px 18px !important;
+    font-size: 0.84rem !important;
+    line-height: 1.4 !important;
+    zoom: var(--offer-auto-zoom, 1);
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    page-break-after: avoid !important;
+    break-after: avoid !important;
   }
   body.printing-salary-slip #salary-slip-modal {
     page: salary-slip;

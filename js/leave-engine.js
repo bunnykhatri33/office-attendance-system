@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=30';
+} from './config.js?v=31';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -1728,5 +1728,141 @@ export function calculateSalarySlipBreakdown(reportRow, overrides = {}) {
     otherDeductions,
     totalDeductionsB,
     netPayableSalary,
+  };
+}
+
+export const DEFAULT_OFFER_LETTER_DUTIES =
+  'Your role will involve assisting in clinical procedures, supporting the doctor and treatment team, maintaining patient records, ensuring proper hygiene and sterilisation protocols, handling clinical equipment, and providing appropriate patient care in accordance with the standards of our clinic.';
+
+export function canActorIssueOfferLetter(actorOrRole) {
+  const role =
+    typeof actorOrRole === 'string'
+      ? actorOrRole.trim()
+      : String(actorOrRole?.role || '').trim();
+  return (SALARY_ROLE_RANK[role] || 0) >= (SALARY_ROLE_RANK[ROLES.COORDINATOR] || 2);
+}
+
+const ONES_WORDS = [
+  '',
+  'One',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
+  'Ten',
+  'Eleven',
+  'Twelve',
+  'Thirteen',
+  'Fourteen',
+  'Fifteen',
+  'Sixteen',
+  'Seventeen',
+  'Eighteen',
+  'Nineteen',
+];
+const TENS_WORDS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+
+function twoDigitsToWords(n) {
+  if (n < 20) return ONES_WORDS[n];
+  const tens = Math.floor(n / 10);
+  const ones = n % 10;
+  return ones ? `${TENS_WORDS[tens]} ${ONES_WORDS[ones]}` : TENS_WORDS[tens];
+}
+
+function threeDigitsToWords(n) {
+  const hundreds = Math.floor(n / 100);
+  const rem = n % 100;
+  const parts = [];
+  if (hundreds > 0) parts.push(`${ONES_WORDS[hundreds]} Hundred`);
+  if (rem > 0) parts.push(twoDigitsToWords(rem));
+  return parts.join(' ');
+}
+
+export function formatIndianNumberWords(amount) {
+  const num = Math.max(0, Math.round(Number(amount) || 0));
+  if (num === 0) return 'Rupees Zero Only';
+  const crores = Math.floor(num / 10000000);
+  const lakhs = Math.floor((num % 10000000) / 100000);
+  const thousands = Math.floor((num % 100000) / 1000);
+  const rest = num % 1000;
+  const parts = [];
+  if (crores > 0) parts.push(`${threeDigitsToWords(crores)} Crore`);
+  if (lakhs > 0) parts.push(`${twoDigitsToWords(lakhs)} Lakh`);
+  if (thousands > 0) parts.push(`${twoDigitsToWords(thousands)} Thousand`);
+  if (rest > 0) parts.push(threeDigitsToWords(rest));
+  return `Rupees ${parts.join(' ')} Only`;
+}
+
+const LONG_MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function formatOrdinalLongDate(dateStr) {
+  const ymd = normalizeDateToYmd(dateStr);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '-';
+  const [y, m, d] = ymd.split('-').map(Number);
+  const mod100 = d % 100;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13
+      ? 'th'
+      : d % 10 === 1
+      ? 'st'
+      : d % 10 === 2
+      ? 'nd'
+      : d % 10 === 3
+      ? 'rd'
+      : 'th';
+  const monthName = LONG_MONTH_NAMES[(m || 1) - 1] || 'January';
+  return `${d}${suffix} ${monthName} ${y}`;
+}
+
+export function buildOfferLetterData(empOrInput = {}, overrides = {}) {
+  const name = String(overrides.name ?? empOrInput?.name ?? '').trim() || 'Employee';
+  const designationRaw =
+    overrides.designation !== undefined
+      ? String(overrides.designation || '').trim()
+      : formatSlipDesignation(empOrInput?.role, empOrInput?.department);
+  const designation = designationRaw && designationRaw !== '-' ? designationRaw : String(empOrInput?.role || 'Staff').trim();
+  const reportingTo = String(overrides.reportingTo || 'Medical Director / Clinic Manager').trim() || 'Medical Director / Clinic Manager';
+  const joinDateRaw = normalizeDateToYmd(overrides.joinDate ?? empOrInput?.joinDate) || getLocalTodayYmd();
+  const joinDateFormatted = formatOrdinalLongDate(joinDateRaw);
+  const salarySource = overrides.monthlySalary !== undefined ? overrides.monthlySalary : empOrInput?.monthlySalary;
+  const monthlySalary = Math.max(0, Math.round(Number(salarySource) || 0));
+  const salaryFormatted = `${toAsciiDigits(monthlySalary.toLocaleString('en-IN-u-nu-latn'))}/-`;
+  const salaryWords = formatIndianNumberWords(monthlySalary);
+  const roleDuties = String(overrides.roleDuties || DEFAULT_OFFER_LETTER_DUTIES).trim() || DEFAULT_OFFER_LETTER_DUTIES;
+  const signatoryName = String(overrides.signatoryName || 'Dr. Sampurna Verma').trim() || 'Dr. Sampurna Verma';
+  const signatoryTitle = String(overrides.signatoryTitle || 'Medical Director').trim() || 'Medical Director';
+
+  return {
+    name,
+    designation,
+    reportingTo,
+    joinDateRaw,
+    joinDateFormatted,
+    monthlySalary,
+    salaryFormatted,
+    salaryWords,
+    roleDuties,
+    signatoryName,
+    signatoryTitle,
+    clinicHeaderUpper: 'DERMA REDEFINED BY DR SAMPURNA',
+    clinicName: 'Derma Redefined By Dr. Sampurna',
+    clinicAddress: 'A64, G2, Ramprastha Colony, Ghaziabad, Uttar Pradesh – 201011, India',
   };
 }

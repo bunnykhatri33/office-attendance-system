@@ -200,6 +200,8 @@ function doPost(e) {
         return jsonResponse_(handleGetSalaryCutReport_(body));
       case 'importAttendanceBatch':
         return jsonResponse_(handleImportAttendanceBatch_(body));
+      case 'issueOfferLetter':
+        return jsonResponse_(handleIssueOfferLetter_(body));
       case 'sendNotificationEmail':
         return jsonResponse_(handleSendNotificationEmail_(body));
       default:
@@ -1308,6 +1310,10 @@ function canActorManageTargetRole_(actorRole, targetRole) {
   if (actorRole === 'Super Admin') return NORMAL_LOGIN_ROLES.indexOf(targetRole) !== -1;
   if (actorRole === 'Owner') return NORMAL_LOGIN_ROLES.indexOf(targetRole) !== -1 && targetRole !== 'Owner';
   return NORMAL_LOGIN_ROLES.indexOf(targetRole) !== -1 && ROLE_RANK[targetRole] < ROLE_RANK[actorRole];
+}
+
+function canActorIssueOfferLetter_(actorRole) {
+  return (ROLE_RANK[String(actorRole || '').trim()] || 0) >= (ROLE_RANK['Coordinator'] || 2);
 }
 
 function handleAddUser_(body) {
@@ -2464,6 +2470,46 @@ function handleImportAttendanceBatch_(body) {
     usersRemoved: usersRemoved,
     recordsWritten: rowsToAppend.length,
     leavesWritten: leavesWritten
+  };
+}
+
+function handleIssueOfferLetter_(body) {
+  var actor = resolveActor_(body.actorId);
+  if (!actor || !canActorIssueOfferLetter_(actor.role)) {
+    return { ok: false, error: 'Restricted: Offer Letter access is only permitted for Coordinator and above.' };
+  }
+  var candidateName = String(body.candidateName || body.name || '').trim();
+  var designation = String(body.designation || '').trim();
+  var joinDate = normalizeYmd_(body.joinDate || '');
+  var targetEmpId = String(body.empId || '').trim().toLowerCase();
+  if (!candidateName) {
+    return { ok: false, error: 'Candidate name is required to issue Offer Letter.' };
+  }
+  var nowMs = Date.now();
+  var todayStr = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+  var auditSheet = getSs_().getSheetByName('AuditLogs');
+  if (auditSheet) {
+    auditSheet.appendRow([
+      'AUD-OFFER-' + nowMs + '-' + Math.floor(Math.random() * 1000),
+      targetEmpId || String(actor.id || '').toLowerCase(),
+      joinDate || todayStr,
+      'OFFER_LETTER',
+      '',
+      '',
+      '',
+      0,
+      true,
+      'ISSUED',
+      'Offer Letter generated for ' + candidateName + (designation ? ' (' + designation + ')' : '') + ' by ' + (actor.role === 'Super Admin' ? 'Manager' : (actor.displayId || actor.id)),
+      nowMs
+    ]);
+  }
+  return {
+    ok: true,
+    issuedBy: actor.role === 'Super Admin' ? 'Manager' : (actor.name || actor.displayId || actor.id),
+    candidateName: candidateName,
+    designation: designation,
+    joinDate: joinDate
   };
 }
 
