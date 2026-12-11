@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=29';
+} from './config.js?v=30';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=29';
+} from './i18n.js?v=30';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -56,7 +56,7 @@ import {
   isExplicitNoCompOffRecord,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=29';
+} from './leave-engine.js?v=30';
 import {
   loadState,
   saveState,
@@ -92,7 +92,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=29';
+} from './storage.js?v=30';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -4224,7 +4224,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=29', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=30', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

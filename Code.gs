@@ -2029,17 +2029,21 @@ function handleGetSalaryCutReport_(body) {
         if (effStatus === 'WEEK_OFF') weekOffDays += 1;
         if (unit > 0) {
           mPresent += unit;
-          mExpectedHrs += dailyShiftHrs * unit;
           var inM = parseTimeMinutes_(a.checkIn);
           var outM = parseTimeMinutes_(a.checkOut);
           if (!a.manualOverrideStatus && !a.approvedTimingAdjustment && inM !== null && sMin !== null && gEntry && (gEntry.exceedGrace || gEntry.graceExhausted)) {
             lateDays += 1;
             totalLateMinutes += (inM - sMin);
           }
-          if (inM !== null && outM !== null && outM > inM) {
-            mWorkedHrs += (outM - inM) / 60;
-          } else {
-            mWorkedHrs += dailyShiftHrs * unit;
+          if (effStatus === 'PRESENT') {
+            mExpectedHrs += dailyShiftHrs;
+            if (inM !== null && outM !== null) {
+              var diffM = outM - inM;
+              if (diffM < 0) diffM += 24 * 60;
+              mWorkedHrs += diffM / 60;
+            } else {
+              mWorkedHrs += dailyShiftHrs;
+            }
           }
         }
         var u = effStatus === 'LEAVE_OFF' && a.status !== 'LEAVE_OFF'
@@ -2088,7 +2092,8 @@ function handleGetSalaryCutReport_(body) {
         var isAfterJoin = !joinYmd || dStr >= joinYmd;
         var bDayMatch = isAfterJoin && dobYmd && dobYmd.slice(5, 10) === dStr.slice(5, 10);
         var annivMatch = isAfterJoin && annivYmd && annivYmd.slice(5, 10) === dStr.slice(5, 10);
-        if ((bDayMatch || annivMatch) && (offByDate[dStr] || 0) > 0) {
+        var occasionActiveToday = Boolean(bDayMatch || annivMatch);
+        if (occasionActiveToday && (offByDate[dStr] || 0) > 0) {
           autoOccasionCovered += Math.min(1, offByDate[dStr]);
         }
         if (!attByDate[dStr]) {
@@ -2247,7 +2252,39 @@ function handleImportAttendanceBatch_(body) {
   var uVals = uSheet.getDataRange().getValues();
   var uHeaders = uVals[0].map(function(h) { return String(h || '').trim(); });
   var uJoinCol = uHeaders.indexOf('joinDate');
+  var uShiftStartCol = uHeaders.indexOf('shiftStart');
+  var uShiftEndCol = uHeaders.indexOf('shiftEnd');
   var uWoCol = uHeaders.indexOf('weekOffDay');
+  var removeMap = {};
+  (body.removeEmpIds || []).forEach(function(rid) {
+    var rl = String(rid || '').trim().toLowerCase();
+    if (rl) removeMap[rl] = true;
+  });
+  var usersRemoved = 0;
+  if (Object.keys(removeMap).length > 0) {
+    for (var ri = uVals.length - 1; ri >= 1; ri--) {
+      var rUid = String(uVals[ri][0] || '').trim().toLowerCase();
+      if (removeMap[rUid]) {
+        uSheet.deleteRow(ri + 1);
+        usersRemoved += 1;
+      }
+    }
+    ['Attendance', 'AuditLogs', 'Leaves', 'AttendanceRequests'].forEach(function(shName) {
+      var sh = ss.getSheetByName(shName);
+      if (!sh || sh.getLastRow() < 2) return;
+      var sVals = sh.getDataRange().getValues();
+      var sHdr = sVals[0].map(function(h) { return String(h || '').trim(); });
+      var eCol = sHdr.indexOf('empId');
+      if (eCol === -1) eCol = 1;
+      for (var si = sVals.length - 1; si >= 1; si--) {
+        var rEmpId = String(sVals[si][eCol] || '').trim().toLowerCase();
+        if (removeMap[rEmpId]) {
+          sh.deleteRow(si + 1);
+        }
+      }
+    });
+    uVals = uSheet.getDataRange().getValues();
+  }
   var existingById = {};
   for (var ui = 1; ui < uVals.length; ui++) {
     var uidLower = String(uVals[ui][0] || '').trim().toLowerCase();
@@ -2258,9 +2295,11 @@ function handleImportAttendanceBatch_(body) {
   var usersUpdated = 0;
   (body.users || []).forEach(function(u) {
     var lowerId = String(u.id || '').trim().toLowerCase();
-    if (!lowerId) return;
+    if (!lowerId || removeMap[lowerId]) return;
     var dispId = String(u.displayId || u.id || lowerId).trim();
     var targetJoin = normalizeYmd_(u.joinDate || '') || '2026-12-01';
+    var targetShiftStart = String(u.shiftStart || '').trim();
+    var targetShiftEnd = String(u.shiftEnd || '').trim();
     var targetWo = String(u.weekOffDay || '').trim();
     if (existingById[lowerId]) {
       var rIdx = existingById[lowerId];
@@ -2269,6 +2308,18 @@ function handleImportAttendanceBatch_(body) {
       if (!curJoin || (u.forceJoinDate && targetJoin && curJoin !== targetJoin) || (targetJoin && curJoin > targetJoin)) {
         uSheet.getRange(rIdx, (uJoinCol !== -1 ? uJoinCol + 1 : 9)).setValue(targetJoin);
         changed = true;
+      }
+      if (u.forceShift && targetShiftStart && targetShiftEnd) {
+        var curStart = String(formatCellByHeader_('shiftStart', uVals[rIdx - 1][uShiftStartCol !== -1 ? uShiftStartCol : 9]) || '').trim();
+        var curEnd = String(formatCellByHeader_('shiftEnd', uVals[rIdx - 1][uShiftEndCol !== -1 ? uShiftEndCol : 10]) || '').trim();
+        if (curStart !== targetShiftStart) {
+          uSheet.getRange(rIdx, (uShiftStartCol !== -1 ? uShiftStartCol + 1 : 10)).setValue(targetShiftStart);
+          changed = true;
+        }
+        if (curEnd !== targetShiftEnd) {
+          uSheet.getRange(rIdx, (uShiftEndCol !== -1 ? uShiftEndCol + 1 : 11)).setValue(targetShiftEnd);
+          changed = true;
+        }
       }
       if (targetWo) {
         var curWo = String(uVals[rIdx - 1][uWoCol !== -1 ? uWoCol : 11] || '').trim();
@@ -2410,6 +2461,7 @@ function handleImportAttendanceBatch_(body) {
     ok: true,
     usersAdded: usersAdded,
     usersUpdated: usersUpdated,
+    usersRemoved: usersRemoved,
     recordsWritten: rowsToAppend.length,
     leavesWritten: leavesWritten
   };

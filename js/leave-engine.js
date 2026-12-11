@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=29';
+} from './config.js?v=30';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -809,8 +809,8 @@ export function calculateLeaveBalances(
  * Salary Cut Formula:
  *   Salary Cut = max(0, Total Offs - (Approved EL + Approved SL))
  * Working Hours:
- *   Present Expected Hours = sum of daily shift hours ONLY on PRESENT/HALF_DAY days (Leave/Off/EL/SL excluded)
- *   Actual Worked Hours = sum of (Check-Out - Check-In) hours on PRESENT/HALF_DAY days
+ *   Present Expected Hours = sum of daily shift hours ONLY on PRESENT (P) days (WO/L/EL/SL/CO/HD/BL/AL/NH excluded)
+ *   Actual Worked Hours = sum of (Check-Out - Check-In) hours ONLY on PRESENT (P) days (including early arrival & late departure)
  *   Hours Difference = Actual Worked Hours - Present Expected Hours
  */
 export function calculateMonthlySalaryCut(employee, attendance, leaves, year, month, options = {}) {
@@ -884,12 +884,15 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
       fullPresentDays += 1;
       presentDays += 1;
       presentExpectedHours += dailyShiftHours;
-      actualWorkedHours += calculateWorkedHours(rec.checkIn, rec.checkOut);
+      const hasBothPunches =
+        parseTimeToMinutes(rec.checkIn) !== null && parseTimeToMinutes(rec.checkOut) !== null;
+      actualWorkedHours += hasBothPunches
+        ? calculateWorkedHours(rec.checkIn, rec.checkOut)
+        : dailyShiftHours;
     } else if (effectiveStatus === 'HALF_DAY') {
       halfDays += 1;
       presentDays += 0.5;
-      presentExpectedHours += 0.5 * dailyShiftHours;
-      actualWorkedHours += calculateWorkedHours(rec.checkIn, rec.checkOut);
+      // Non-P days (including HD) contribute 0 expected & 0 actual worked hours
     } else if (effectiveStatus === 'WEEK_OFF') {
       explicitWeekOffDays += 1;
     }
