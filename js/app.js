@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=25';
+} from './config.js?v=26';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=25';
+} from './i18n.js?v=26';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -55,7 +55,7 @@ import {
   formatReviewedByDisplay,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=25';
+} from './leave-engine.js?v=26';
 import {
   loadState,
   saveState,
@@ -91,7 +91,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=25';
+} from './storage.js?v=26';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -1220,6 +1220,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
 
       const inTime = rec?.checkIn || '';
       const outTime = rec?.checkOut || '';
+      const shiftHint = rec?.shiftCode ? `Shift: ${rec.shiftCode}` : '';
       const lateInfo = evaluateShiftLateInfo(
         emp,
         { ...(rec || {}), status: category, checkIn: inTime },
@@ -1239,6 +1240,7 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
         empty: false,
         category,
         unitLabel: isHalf && category !== 'HALF_DAY' ? '0.5d' : '',
+        titleText: shiftHint,
         inTime,
         outTime,
         isLate: lateInfo.isLate,
@@ -4220,7 +4222,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=25', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=26', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

@@ -198,6 +198,8 @@ function doPost(e) {
         return jsonResponse_(handleResetAllData_(body));
       case 'getSalaryCutReport':
         return jsonResponse_(handleGetSalaryCutReport_(body));
+      case 'importAttendanceBatch':
+        return jsonResponse_(handleImportAttendanceBatch_(body));
       case 'sendNotificationEmail':
         return jsonResponse_(handleSendNotificationEmail_(body));
       default:
@@ -322,7 +324,7 @@ function ensureInitialized_() {
     attShInit.appendRow([
       'id', 'empId', 'date', 'checkIn', 'checkOut', 'status', 'offUnits',
       'lat', 'lng', 'accuracy', 'distanceMeters', 'insidePolygon', 'antiSpoofStatus', 'antiSpoofNotes', 'timestamp',
-      'manualOverrideStatus', 'overrideReason', 'overriddenBy', 'overriddenAt'
+      'manualOverrideStatus', 'overrideReason', 'overriddenBy', 'overriddenAt', 'workedOnWeekOff', 'compOffEarned', 'shiftCode'
     ]);
   } else {
     ensureAttendanceOverrideColumns_(attShInit);
@@ -408,7 +410,7 @@ function ensureAttendanceOverrideColumns_(attSheet) {
   var headers = attSheet.getRange(1, 1, 1, attSheet.getLastColumn()).getValues()[0].map(function(h) {
     return String(h || '').trim();
   });
-  ['manualOverrideStatus', 'overrideReason', 'overriddenBy', 'overriddenAt'].forEach(function(colName) {
+  ['manualOverrideStatus', 'overrideReason', 'overriddenBy', 'overriddenAt', 'workedOnWeekOff', 'compOffEarned', 'shiftCode'].forEach(function(colName) {
     if (headers.indexOf(colName) === -1) {
       attSheet.getRange(1, attSheet.getLastColumn() + 1).setValue(colName);
       headers.push(colName);
@@ -1022,8 +1024,15 @@ function calcCompOffBalance_(emp, attendance, leaves, year, holidays) {
     if (a.status !== 'PRESENT' && a.status !== 'HALF_DAY') return;
     var ymd = normalizeYmd_(a.date);
     if (ymd.indexOf(String(year) + '-') !== 0) return;
-    if (isScheduledWeekOffDate_(emp, ymd) || isHolidayDate_(ymd, holidays)) {
-      earned += (a.status === 'HALF_DAY' ? 0.5 : 1);
+    var isWoHol = (
+      a.workedOnWeekOff === true ||
+      String(a.workedOnWeekOff || '').toUpperCase() === 'TRUE' ||
+      Number(a.compOffEarned || 0) > 0 ||
+      isScheduledWeekOffDate_(emp, ymd) ||
+      isHolidayDate_(ymd, holidays)
+    );
+    if (isWoHol) {
+      earned += (Number(a.compOffEarned || 0) > 0 ? Number(a.compOffEarned) : (a.status === 'HALF_DAY' ? 0.5 : 1));
     }
   });
   var used = (leaves || []).filter(function(l) {
@@ -2198,16 +2207,145 @@ function handleGetDashboardData_(body) {
     return l;
   });
 
+  var attendanceRows = filterByActor(sheetToObjects_('Attendance')).map(function(a) {
+    a.workedOnWeekOff = a.workedOnWeekOff === true || String(a.workedOnWeekOff || '').toUpperCase() === 'TRUE';
+    a.compOffEarned = Number(a.compOffEarned || 0);
+    return a;
+  });
+
   return {
     ok: true,
     visibility: vis.visibility,
     visibilityLocks: vis.locks,
     geofence: getSettingsMap_(),
     employees: employees,
-    attendance: filterByActor(sheetToObjects_('Attendance')),
+    attendance: attendanceRows,
     auditLogs: auditLogs,
     leaves: leaves,
     attendanceRequests: filterByActor(sheetToObjects_('AttendanceRequests'))
+  };
+}
+
+function handleImportAttendanceBatch_(body) {
+  if (!isSuperAdminActor_(body.actorId)) {
+    return { ok: false, error: 'Restricted: Super Admin only.' };
+  }
+  var ss = getSs_();
+  var uSheet = ss.getSheetByName('Users');
+  ensureUsersShiftColumns_(uSheet);
+  ensureUsersEmpCodes_(uSheet);
+  var attSheet = ss.getSheetByName('Attendance');
+  ensureAttendanceOverrideColumns_(attSheet);
+
+  var uVals = uSheet.getDataRange().getValues();
+  var uHeaders = uVals[0].map(function(h) { return String(h || '').trim(); });
+  var uJoinCol = uHeaders.indexOf('joinDate');
+  var existingById = {};
+  for (var ui = 1; ui < uVals.length; ui++) {
+    var uidLower = String(uVals[ui][0] || '').trim().toLowerCase();
+    if (uidLower) existingById[uidLower] = ui + 1;
+  }
+
+  var usersAdded = 0;
+  var usersUpdated = 0;
+  (body.users || []).forEach(function(u) {
+    var lowerId = String(u.id || '').trim().toLowerCase();
+    if (!lowerId) return;
+    var dispId = String(u.displayId || u.id || lowerId).trim();
+    var targetJoin = normalizeYmd_(u.joinDate || '') || '2026-12-01';
+    if (existingById[lowerId]) {
+      var rIdx = existingById[lowerId];
+      var curJoin = normalizeYmd_(formatCellByHeader_('joinDate', uVals[rIdx - 1][uJoinCol !== -1 ? uJoinCol : 8]) || '');
+      if (!curJoin || (targetJoin && curJoin > targetJoin)) {
+        uSheet.getRange(rIdx, (uJoinCol !== -1 ? uJoinCol + 1 : 9)).setValue(targetJoin);
+        usersUpdated += 1;
+      }
+      return;
+    }
+    var pw = String(u.password || 'Staff@2026');
+    var salt = 'SALT_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+    var empCode = String(u.empCode || '').trim().toUpperCase() || generateNextEmpCode_(uSheet);
+    uSheet.appendRow([
+      lowerId,
+      dispId,
+      salt,
+      hashPassword_(pw, salt),
+      String(u.name || dispId).trim(),
+      String(u.role || 'Staff').trim(),
+      String(u.department || 'Clinic Operations').trim(),
+      Number(u.monthlySalary || 0),
+      targetJoin,
+      String(u.shiftStart || '10:30').trim(),
+      String(u.shiftEnd || '19:30').trim(),
+      String(u.weekOffDay || 'None').trim(),
+      empCode,
+      normalizeYmd_(u.dob || ''),
+      normalizeYmd_(u.anniversaryDate || '')
+    ]);
+    existingById[lowerId] = uSheet.getLastRow();
+    usersAdded += 1;
+  });
+
+  var replaceStart = normalizeYmd_(body.startDate || '');
+  var replaceEnd = normalizeYmd_(body.endDate || '');
+  var empScopeMap = {};
+  (body.replaceEmpIds || []).forEach(function(id) {
+    empScopeMap[String(id || '').trim().toLowerCase()] = true;
+  });
+
+  if (replaceStart && replaceEnd && Object.keys(empScopeMap).length > 0) {
+    var attVals = attSheet.getDataRange().getValues();
+    for (var ai = attVals.length - 1; ai >= 1; ai--) {
+      var rowEmp = String(attVals[ai][1] || '').trim().toLowerCase();
+      var rowYmd = normalizeYmd_(attVals[ai][2]);
+      if (empScopeMap[rowEmp] && rowYmd >= replaceStart && rowYmd <= replaceEnd) {
+        attSheet.deleteRow(ai + 1);
+      }
+    }
+  }
+
+  var attHeaders = attSheet.getRange(1, 1, 1, attSheet.getLastColumn()).getValues()[0].map(function(h) {
+    return String(h || '').trim();
+  });
+  var rowsToAppend = (body.records || []).map(function(rec) {
+    var colMap = {
+      id: rec.id || ('ATT-BIO-' + String(rec.empId || '').toLowerCase() + '-' + String(rec.date || '').replace(/-/g, '')),
+      empId: String(rec.empId || '').trim().toLowerCase(),
+      date: normalizeYmd_(rec.date || ''),
+      checkIn: String(rec.checkIn || '').trim(),
+      checkOut: String(rec.checkOut || '').trim(),
+      status: String(rec.status || 'LEAVE_OFF').trim(),
+      offUnits: Number(rec.offUnits || 0),
+      lat: '',
+      lng: '',
+      accuracy: '',
+      distanceMeters: 0,
+      insidePolygon: true,
+      antiSpoofStatus: String(rec.antiSpoofStatus || 'VERIFIED'),
+      antiSpoofNotes: String(rec.antiSpoofNotes || 'Dec 2026 Biometric Import'),
+      timestamp: Number(rec.timestamp || Date.now()),
+      manualOverrideStatus: String(rec.manualOverrideStatus || ''),
+      overrideReason: '',
+      overriddenBy: '',
+      overriddenAt: '',
+      workedOnWeekOff: Boolean(rec.workedOnWeekOff),
+      compOffEarned: Number(rec.compOffEarned || 0),
+      shiftCode: String(rec.shiftCode || '')
+    };
+    return attHeaders.map(function(h) {
+      return (h in colMap) ? colMap[h] : '';
+    });
+  });
+
+  if (rowsToAppend.length > 0) {
+    attSheet.getRange(attSheet.getLastRow() + 1, 1, rowsToAppend.length, attHeaders.length).setValues(rowsToAppend);
+  }
+
+  return {
+    ok: true,
+    usersAdded: usersAdded,
+    usersUpdated: usersUpdated,
+    recordsWritten: rowsToAppend.length
   };
 }
 

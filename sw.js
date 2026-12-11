@@ -1,22 +1,22 @@
-const CACHE_NAME = 'derma-attendance-pwa-v25';
+const CACHE_NAME = 'derma-attendance-pwa-v26';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=25',
-  './js/app.js?v=25',
-  './js/config.js?v=25',
-  './js/crypto.js?v=25',
-  './js/i18n.js?v=25',
-  './js/leave-engine.js?v=25',
-  './js/storage.js?v=25',
+  './css/styles.css?v=26',
+  './js/app.js?v=26',
+  './js/config.js?v=26',
+  './js/crypto.js?v=26',
+  './js/i18n.js?v=26',
+  './js/leave-engine.js?v=26',
+  './js/storage.js?v=26',
   './icons/logo.png?v=17',
-  './icons/icon-192.png?v=25',
+  './icons/icon-192.png?v=26',
   './icons/icon-maskable-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png?v=25',
+  './icons/apple-touch-icon.png?v=26',
 ];
 
 function isBypassRequest(req, url) {
