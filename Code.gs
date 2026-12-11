@@ -1022,14 +1022,21 @@ function handleApplyLeave_(body) {
   }
 
   var requestKind = body.requestKind === 'SPECIAL_ADVANCE' ? 'SPECIAL_ADVANCE' : 'REGULAR';
-  var type = (body.type === 'SL' || body.type === 'CO' || body.type === 'BL' || body.type === 'AL') ? body.type : 'EL';
+  var rawType = String(body.type || 'EL').toUpperCase().trim();
+  if (rawType === 'BL' || rawType === 'AL') {
+    return {
+      ok: false,
+      error: 'Birthday (BL) and Anniversary (AL) offs are automatic on DOB / Anniversary Date — manual leave application is not required.'
+    };
+  }
+  var type = (rawType === 'SL' || rawType === 'CO' || rawType === 'LOP') ? rawType : 'EL';
   var durationMode = body.durationMode === 'HALF' ? 'HALF' : 'FULL';
   var days = Math.round(Number(body.days) * 2) / 2;
   if (!isFinite(days) || days <= 0) {
     return { ok: false, error: 'Invalid leave days.' };
   }
-  if ((type === 'SL' || type === 'BL' || type === 'AL') && days % 1 !== 0) {
-    return { ok: false, error: 'Sick / Birthday / Anniversary Leave is Full Day (1.0) only. Half Day is not allowed.' };
+  if (type === 'SL' && days % 1 !== 0) {
+    return { ok: false, error: 'Sick Leave (SL) is Full Day (1.0) only. Half Day is not allowed.' };
   }
 
   var startDate = normalizeYmd_(body.startDate || '');
@@ -1051,11 +1058,8 @@ function handleApplyLeave_(body) {
   var allAtt = sheetToObjects_('Attendance');
   var cfg = getSettingsMap_();
   var bal = calcLeaveBalance_(actor, allLeaves, year, month, allAtt, cfg.holidays);
-  if (type === 'BL' || type === 'AL') {
-    var occErr = validateFixedOccasionLeave_(actor, type, startDate, endDate, days, durationMode, allLeaves, '');
-    if (occErr) {
-      return { ok: false, error: occErr };
-    }
+  if (type === 'LOP') {
+    // Salary-Cut Leave (Unpaid): Full Day & Half Day allowed without paid leave balance
   } else if (type === 'CO') {
     if (bal.remainingCompOff <= 0) {
       return { ok: false, error: 'Comp-Off balance is 0. Work on a Week-Off or Holiday to accrue Comp-Off.' };
@@ -1773,9 +1777,29 @@ function handleGetSalaryCutReport_(body) {
       });
 
       var mOffs = att.reduce(function(s, a) { return s + Number(a.offUnits || 0); }, 0);
+      var offByDate = {};
+      att.forEach(function(a) {
+        var u = Number(a.offUnits || 0);
+        if (u > 0) {
+          var ad = normalizeYmd_(a.date);
+          offByDate[ad] = (offByDate[ad] || 0) + u;
+        }
+      });
       var approved = leaves.filter(function(l) {
         return String(l.empId).toLowerCase() === empLower && l.status === 'APPROVED' && Number(l.year) === ymObj.year && Number(l.month) === ymObj.month;
       });
+      var uncovered = 0;
+      approved.forEach(function(l) {
+        var lvDays = Number(l.days || 0);
+        var lStart = normalizeYmd_(l.startDate);
+        var lEnd = normalizeYmd_(l.endDate || l.startDate);
+        var recInSpan = 0;
+        Object.keys(offByDate).forEach(function(dKey) {
+          if (dKey >= lStart && dKey <= lEnd) recInSpan += offByDate[dKey];
+        });
+        if (recInSpan < lvDays) uncovered += (lvDays - recInSpan);
+      });
+      mOffs += uncovered;
       var mEL = approved.filter(function(l) { return l.type === 'EL'; })
         .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
       var mAdvEL = approved.filter(function(l) { return l.type === 'EL' && l.requestKind === 'SPECIAL_ADVANCE'; })
@@ -1788,13 +1812,23 @@ function handleGetSalaryCutReport_(body) {
         .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
       var mAL = approved.filter(function(l) { return l.type === 'AL'; })
         .reduce(function(s, l) { return s + Number(l.days || 0); }, 0);
+      var autoOccasionCovered = 0;
+      var dobYmd = normalizeYmd_(emp.dob || '');
+      var annivYmd = normalizeYmd_(emp.anniversaryDate || '');
+      var joinYmd = normalizeYmd_(emp.joinDate || '');
       for (var dNum = 1; dNum <= daysInM; dNum++) {
         var dStr = ymStr + '-' + (dNum < 10 ? '0' + dNum : String(dNum));
+        var isAfterJoin = !joinYmd || dStr >= joinYmd;
+        var bDayMatch = isAfterJoin && dobYmd && dobYmd.slice(5, 10) === dStr.slice(5, 10);
+        var annivMatch = isAfterJoin && annivYmd && annivYmd.slice(5, 10) === dStr.slice(5, 10);
+        if ((bDayMatch || annivMatch) && (offByDate[dStr] || 0) > 0) {
+          autoOccasionCovered += Math.min(1, offByDate[dStr]);
+        }
         if (!attByDate[dStr] && (isScheduledWeekOffDate_(emp, dStr) || isHolidayDate_(dStr, cfg.holidays))) {
           weekOffDays += 1;
         }
       }
-      var mCut = Math.max(0, mOffs - (mEL + mSL + mCO + mBL + mAL));
+      var mCut = Math.max(0, mOffs - (mEL + mSL + mCO + mBL + mAL + autoOccasionCovered));
       var perDay = daysInM > 0 ? monthlySalary / daysInM : 0;
       lastPerDay = Math.round(perDay * 100) / 100;
 

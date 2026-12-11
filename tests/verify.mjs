@@ -32,6 +32,9 @@ import {
   isHolidayDate,
   getHolidayLabel,
   getFixedOccasionTargetDateForYear,
+  isBirthdayOnDate,
+  isAnniversaryOnDate,
+  resolveLeaveDisplayCategory,
   validateFixedOccasionLeave,
   calculateCompOffSummary,
   normalizeDateToYmd,
@@ -643,7 +646,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v22'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v23'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1055,7 +1058,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=22"));
+  assert.ok(appJs.includes("./leave-engine.js?v=23"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1175,15 +1178,15 @@ function runTests() {
   occState = occEmpAdd.state;
   const occEmpUser = loginStandard(occState, 'emp_occ1', 'Pass@123').user;
 
-  // Shifted date (2026-12-26 instead of DOB 12-25, or 2026-12-28 instead of Anniv 12-27) MUST BE BLOCKED
+  // Manual BL / AL leave application is disabled since DOB & Anniversary are automatic fixed offs
   assert.equal(
     applyLeave(occState, occEmpUser, {
       type: 'BL',
       durationMode: 'FULL',
-      startDate: '2026-12-26',
-      endDate: '2026-12-26',
+      startDate: '2026-12-25',
+      endDate: '2026-12-25',
       days: 1,
-      reason: 'Shifted birthday leave',
+      reason: 'Manual birthday leave',
     }).ok,
     false
   );
@@ -1191,64 +1194,23 @@ function runTests() {
     applyLeave(occState, occEmpUser, {
       type: 'AL',
       durationMode: 'FULL',
-      startDate: '2026-12-28',
-      endDate: '2026-12-28',
+      startDate: '2026-12-27',
+      endDate: '2026-12-27',
       days: 1,
-      reason: 'Shifted anniversary leave',
-    }).ok,
-    false
-  );
-  // Half-day BL blocked
-  assert.equal(
-    applyLeave(occState, occEmpUser, {
-      type: 'BL',
-      durationMode: 'HALF',
-      startDate: '2026-12-25',
-      endDate: '2026-12-25',
-      days: 0.5,
-      reason: 'Half day birthday',
+      reason: 'Manual anniversary leave',
     }).ok,
     false
   );
 
-  // Exact DOB (12-25) & exact Anniversary (12-27) succeed, approve cleanly, zero salary cut & zero Comp-Off generated
-  const applyBl = applyLeave(occState, occEmpUser, {
-    type: 'BL',
-    durationMode: 'FULL',
-    startDate: '2026-12-25',
-    endDate: '2026-12-25',
-    days: 1,
-    reason: 'Birthday Leave',
-  });
-  assert.equal(applyBl.ok, true);
-  occState = reviewLeave(applyBl.state, occMgr, applyBl.leave.id, 'APPROVED').state;
-
-  // Duplicate BL in same year blocked
-  assert.equal(
-    applyLeave(occState, occEmpUser, {
-      type: 'BL',
-      durationMode: 'FULL',
-      startDate: '2026-12-25',
-      endDate: '2026-12-25',
-      days: 1,
-      reason: 'Second birthday leave',
-    }).ok,
-    false
-  );
-
-  const applyAl = applyLeave(occState, occEmpUser, {
-    type: 'AL',
-    durationMode: 'FULL',
-    startDate: '2026-12-27',
-    endDate: '2026-12-27',
-    days: 1,
-    reason: 'Anniversary Leave',
-  });
-  assert.equal(applyAl.ok, true);
-  occState = reviewLeave(applyAl.state, occMgr, applyAl.leave.id, 'APPROVED').state;
+  // Automatic BL & AL fixed-date detection (no shift on WO/NH, no double Comp-Off, 0 salary cut)
+  const occEmpObj = occState.employees.find((e) => e.id === 'emp_occ1');
+  assert.equal(isBirthdayOnDate(occEmpObj, '2026-12-25'), true);
+  assert.equal(isBirthdayOnDate(occEmpObj, '2026-12-26'), false);
+  assert.equal(isAnniversaryOnDate(occEmpObj, '2026-12-27'), true);
+  assert.equal(isAnniversaryOnDate(occEmpObj, '2026-12-28'), false);
 
   const occCut = calculateMonthlySalaryCut(
-    occState.employees.find((e) => e.id === 'emp_occ1'),
+    occEmpObj,
     occState.attendance,
     occState.leaves,
     2026,
@@ -1259,25 +1221,90 @@ function runTests() {
   assert.equal(occCut.approvedAL, 1);
   assert.equal(occCut.salaryCutDays, 0);
   assert.equal(occCut.compOffEarnedInMonth, 0);
-  const occBalAfter = calculateLeaveBalances(
-    occState.employees.find((e) => e.id === 'emp_occ1'),
-    occState.leaves,
-    new Date(2026, 11, 31),
-    occState.attendance,
-    occState.geofence.holidays
-  );
-  assert.equal(occBalAfter.usedBL, 1);
-  assert.equal(occBalAfter.remainingBL, 0);
-  assert.equal(occBalAfter.usedAL, 1);
-  assert.equal(occBalAfter.remainingAL, 0);
 
+  // Employee with weekday DOB (12-22) & Anniversary (12-23): automatic paid BL/AL even with LEAVE_OFF logged, without waiving other absent days
+  const weekdayEmpAdd = addUser(occState, occMgr, {
+    id: 'emp_occ2',
+    name: 'Weekday Occasion',
+    role: ROLES.STAFF,
+    department: 'Laser Technician',
+    weekOffDay: 'Sunday',
+    dob: '1995-12-22',
+    anniversaryDate: '2020-12-23',
+    monthlySalary: 31000,
+    joinDate: '2026-11-15',
+    password: 'Pass@123',
+  });
+  assert.equal(weekdayEmpAdd.ok, true);
+  occState = weekdayEmpAdd.state;
+  const weekdayEmpObj = occState.employees.find((e) => e.id === 'emp_occ2');
+  const weekdayAtt = [
+    ...occState.attendance,
+    { id: 'att_occ_b', empId: 'emp_occ2', date: '2026-12-22', status: 'LEAVE_OFF' },
+    { id: 'att_occ_a', empId: 'emp_occ2', date: '2026-12-23', status: 'LEAVE_OFF' },
+  ];
+  const weekdayCutZero = calculateMonthlySalaryCut(
+    weekdayEmpObj,
+    weekdayAtt,
+    occState.leaves,
+    2026,
+    12,
+    { holidays: occState.geofence.holidays }
+  );
+  assert.equal(weekdayCutZero.approvedBL, 1);
+  assert.equal(weekdayCutZero.approvedAL, 1);
+  assert.equal(weekdayCutZero.salaryCutDays, 0);
+
+  // Salary-Cut Leave (LOP / Unpaid) works with 0 paid leave balance (Full Day 1.0 + Half Day 0.5 in Regular & Special/Advance)
+  const weekdayUser = loginStandard(occState, 'emp_occ2', 'Pass@123').user;
+  const applyLopFull = applyLeave(occState, weekdayUser, {
+    type: 'LOP',
+    requestKind: 'REGULAR',
+    durationMode: 'FULL',
+    startDate: '2026-12-24',
+    endDate: '2026-12-24',
+    days: 1,
+    reason: 'Personal unpaid full day',
+  });
+  assert.equal(applyLopFull.ok, true);
+  occState = reviewLeave(applyLopFull.state, occMgr, applyLopFull.leave.id, 'APPROVED').state;
+
+  const applyLopHalf = applyLeave(occState, weekdayUser, {
+    type: 'LOP',
+    requestKind: 'SPECIAL_ADVANCE',
+    durationMode: 'HALF',
+    startDate: '2026-12-29',
+    endDate: '2026-12-29',
+    days: 0.5,
+    reason: 'Personal unpaid half day',
+  });
+  assert.equal(applyLopHalf.ok, true);
+  occState = reviewLeave(applyLopHalf.state, occMgr, applyLopHalf.leave.id, 'APPROVED').state;
+
+  assert.equal(resolveLeaveDisplayCategory(applyLopFull.leave), 'LEAVE_OFF');
+  assert.equal(resolveLeaveDisplayCategory(applyLopHalf.leave), 'HALF_DAY');
+
+  const weekdayCutWithLop = calculateMonthlySalaryCut(
+    weekdayEmpObj,
+    weekdayAtt,
+    occState.leaves,
+    2026,
+    12,
+    { holidays: occState.geofence.holidays }
+  );
+  assert.equal(weekdayCutWithLop.approvedLOP, 1.5);
+  assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
+
+  assert.ok(swJs.includes('derma-attendance-pwa-v23'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary'));
-  assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('<option value="BL"') && appJs.includes('<option value="AL">'));
-  assert.ok(appJs.includes('Birthday Leave (BL)') && appJs.includes('Anniversary Leave (AL)'));
-  assert.ok(appJs.includes('./sw.js?v=22'));
+  assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LOP"'));
+  assert.equal(appJs.includes('<option value="BL"'), false);
+  assert.equal(appJs.includes('<option value="AL"'), false);
+  assert.ok(appJs.includes('isBirthdayOnDate(') && appJs.includes('resolveLeaveDisplayCategory('));
+  assert.ok(appJs.includes('./sw.js?v=23') && appJs.includes('./leave-engine.js?v=23'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
-  assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('validateFixedOccasionLeave_'));
+  assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
   const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
   assert.equal(/<[^>]*>[^<]*Super Admin/i.test(html), false);

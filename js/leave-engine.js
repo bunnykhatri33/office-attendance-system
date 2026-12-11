@@ -1,4 +1,4 @@
-import { LEAVE_POLICY, DEFAULT_SHIFT, DEFAULT_NATIONAL_HOLIDAY_SPECS } from './config.js?v=22';
+import { LEAVE_POLICY, DEFAULT_SHIFT, DEFAULT_NATIONAL_HOLIDAY_SPECS } from './config.js?v=23';
 
 function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -322,9 +322,20 @@ export function calculateCompOffSummary(
   };
 }
 
+export function resolveLeaveDisplayCategory(lv) {
+  if (!lv) return 'LEAVE_OFF';
+  if (lv.type === 'CO') return 'CO';
+  if (lv.type === 'EL') return 'EL';
+  if (lv.type === 'BL') return 'BL';
+  if (lv.type === 'AL') return 'AL';
+  if (lv.type === 'LOP') {
+    return Number(lv.days) === 0.5 || lv.durationMode === 'HALF' ? 'HALF_DAY' : 'LEAVE_OFF';
+  }
+  return 'SL';
+}
+
 export function evaluateShiftAttendanceStatus(emp, rec, approvedLeave = null, todayStr = '') {
-  const resolveLeaveCode = (lv) =>
-    lv.type === 'CO' ? 'CO' : lv.type === 'EL' ? 'EL' : lv.type === 'BL' ? 'BL' : lv.type === 'AL' ? 'AL' : 'SL';
+  const resolveLeaveCode = (lv) => resolveLeaveDisplayCategory(lv);
   if (!rec) {
     if (approvedLeave) return resolveLeaveCode(approvedLeave);
     return 'LEAVE_OFF';
@@ -571,6 +582,8 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
   let approvedCO = 0;
   let approvedBL = 0;
   let approvedAL = 0;
+  let approvedLOP = 0;
+  let lopHalfDayUnits = 0;
   let advanceELConsumed = 0;
   let uncoveredLeaveOffs = 0;
 
@@ -584,6 +597,12 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     if (lv.type === 'CO') approvedCO += days;
     if (lv.type === 'BL') approvedBL += days;
     if (lv.type === 'AL') approvedAL += days;
+    if (lv.type === 'LOP') {
+      approvedLOP += days;
+      if (days === 0.5 || lv.durationMode === 'HALF') {
+        lopHalfDayUnits += 0.5;
+      }
+    }
 
     let recordedInSpan = 0;
     for (const [dateStr, units] of offByDate.entries()) {
@@ -599,15 +618,37 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
   const daysInMonth = getDaysInMonth(year, month); // Exact 28 / 29 / 30 / 31
   let autoWeekOffDays = 0;
   let nationalHolidayDays = 0;
+  let autoOccasionCoveredOffs = 0;
   for (let d = 1; d <= daysInMonth; d++) {
     const dateStr = `${ym}-${String(d).padStart(2, '0')}`;
+    const isBDay = isBirthdayOnDate(employee, dateStr);
+    const isAnniv = isAnniversaryOnDate(employee, dateStr);
+    const hasApprovedBL = approvedLeavesInMonth.some(
+      (lv) => lv.type === 'BL' && normalizeDateToYmd(lv.startDate) <= dateStr && normalizeDateToYmd(lv.endDate || lv.startDate) >= dateStr
+    );
+    const hasApprovedAL = approvedLeavesInMonth.some(
+      (lv) => lv.type === 'AL' && normalizeDateToYmd(lv.startDate) <= dateStr && normalizeDateToYmd(lv.endDate || lv.startDate) >= dateStr
+    );
+    let occasionActiveToday = false;
+    if (isBDay && !hasApprovedBL) {
+      approvedBL += 1;
+      occasionActiveToday = true;
+    }
+    if (isAnniv && !hasApprovedAL) {
+      approvedAL += 1;
+      occasionActiveToday = true;
+    }
+    if (occasionActiveToday && (offByDate.get(dateStr) || 0) > 0) {
+      autoOccasionCoveredOffs += Math.min(1, offByDate.get(dateStr) || 0);
+    }
+
     if (attByDate.has(dateStr)) continue;
     const hasApprovedLv = approvedLeavesInMonth.some(
       (lv) => normalizeDateToYmd(lv.startDate) <= dateStr && normalizeDateToYmd(lv.endDate || lv.startDate) >= dateStr
     );
     const isHol = holidays.includes(dateStr);
     const isWo = isScheduledWeekOffDate(employee, dateStr);
-    if (!hasApprovedLv && (isWo || isHol)) {
+    if (!hasApprovedLv && !occasionActiveToday && (isWo || isHol)) {
       autoWeekOffDays += 1;
       if (isHol) nationalHolidayDays += 1;
     }
@@ -619,12 +660,22 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
   approvedCO = round2(approvedCO);
   approvedBL = round2(approvedBL);
   approvedAL = round2(approvedAL);
+  approvedLOP = round2(approvedLOP);
   advanceELConsumed = round2(advanceELConsumed);
   compOffEarnedInMonth = round2(compOffEarnedInMonth);
 
+  const manualBLTotal = approvedLeavesInMonth
+    .filter((lv) => lv.type === 'BL')
+    .reduce((s, lv) => s + Number(lv.days || 0), 0);
+  const manualALTotal = approvedLeavesInMonth
+    .filter((lv) => lv.type === 'AL')
+    .reduce((s, lv) => s + Number(lv.days || 0), 0);
   const totalApprovedPaidLeaves = round2(approvedEL + approvedSL + approvedCO + approvedBL + approvedAL);
-  const salaryCutDays = Math.max(0, round2(totalOffs - totalApprovedPaidLeaves));
-  const halfDayOffUnits = round2(halfDays * 0.5);
+  const paidCoverageDays = round2(
+    approvedEL + approvedSL + approvedCO + manualBLTotal + manualALTotal + autoOccasionCoveredOffs
+  );
+  const salaryCutDays = Math.max(0, round2(totalOffs - paidCoverageDays));
+  const halfDayOffUnits = round2(halfDays * 0.5 + lopHalfDayUnits);
   const monthlySalary = Number(employee.monthlySalary || 0);
   const dailyRate = daysInMonth > 0 ? monthlySalary / daysInMonth : 0;
   const deductionAmount = Math.round(salaryCutDays * dailyRate);
@@ -675,6 +726,7 @@ export function calculateMonthlySalaryCut(employee, attendance, leaves, year, mo
     approvedCO,
     approvedBL,
     approvedAL,
+    approvedLOP,
     totalApprovedPaidLeaves,
     advanceELConsumed,
     advanceDebtEL: balAtMonthEnd.advanceDebtEL,
@@ -748,6 +800,7 @@ export function calculatePeriodSalaryReport(
   const approvedCO = round2(monthlyStats.reduce((s, r) => s + (r.approvedCO || 0), 0));
   const approvedBL = round2(monthlyStats.reduce((s, r) => s + (r.approvedBL || 0), 0));
   const approvedAL = round2(monthlyStats.reduce((s, r) => s + (r.approvedAL || 0), 0));
+  const approvedLOP = round2(monthlyStats.reduce((s, r) => s + (r.approvedLOP || 0), 0));
   const nationalHolidayDays = monthlyStats.reduce((s, r) => s + (r.nationalHolidayDays || 0), 0);
   const totalApprovedPaidLeaves = round2(approvedEL + approvedSL + approvedCO + approvedBL + approvedAL);
   const advanceELConsumed = round2(monthlyStats.reduce((s, r) => s + (r.advanceELConsumed || 0), 0));
@@ -797,6 +850,7 @@ export function calculatePeriodSalaryReport(
     approvedCO,
     approvedBL,
     approvedAL,
+    approvedLOP,
     totalApprovedPaidLeaves,
     advanceELConsumed,
     advanceDebtEL: lastStat.advanceDebtEL || 0,
@@ -836,10 +890,7 @@ export function resolveAttendanceStatusCategory(rec, leavesForEmployee = []) {
       rec.date <= lv.endDate
   );
   if (matchingApproved) {
-    if (matchingApproved.type === 'CO') return 'CO';
-    if (matchingApproved.type === 'BL') return 'BL';
-    if (matchingApproved.type === 'AL') return 'AL';
-    return matchingApproved.type === 'EL' ? 'EL' : 'SL';
+    return resolveLeaveDisplayCategory(matchingApproved);
   }
   return 'LEAVE_OFF';
 }
@@ -1074,6 +1125,8 @@ export function buildLeaveShareSummary(leave, employee = null, clinicName = 'Der
   const typeLabel =
     leave?.type === 'CO'
       ? 'Comp-Off (CO)'
+      : leave?.type === 'LOP'
+      ? 'Salary-Cut Leave (LOP / Unpaid)'
       : leave?.type === 'BL'
       ? 'Birthday Leave (BL)'
       : leave?.type === 'AL'

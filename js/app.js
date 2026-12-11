@@ -5,12 +5,12 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=22';
+} from './config.js?v=23';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=22';
+} from './i18n.js?v=23';
 import {
   getDaysInMonth,
   calculateLeaveBalances,
@@ -25,8 +25,9 @@ import {
   evaluateShiftLateInfo,
   isHolidayDate,
   getHolidayLabel,
-  getFixedOccasionTargetDateForYear,
-  validateFixedOccasionLeave,
+  isBirthdayOnDate,
+  isAnniversaryOnDate,
+  resolveLeaveDisplayCategory,
   isScheduledWeekOffDate,
   parseHolidayDates,
   normalizeDateToYmd,
@@ -50,7 +51,7 @@ import {
   formatUiDisplayName,
   formatReviewedByDisplay,
   calculateSalarySlipBreakdown,
-} from './leave-engine.js?v=22';
+} from './leave-engine.js?v=23';
 import {
   loadState,
   saveState,
@@ -85,7 +86,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=22';
+} from './storage.js?v=23';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -1168,12 +1169,20 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
       );
       const scheduledWo = isScheduledWeekOffDate(emp, dateStr);
       const isHoliday = holidays.includes(dateStr);
+      const isBirthday = isBirthdayOnDate(emp, dateStr);
+      const isAnniv = isAnniversaryOnDate(emp, dateStr);
+      const occasionNote = isBirthday
+        ? 'Fixed Birthday (No Shift)'
+        : isAnniv
+        ? 'Fixed Anniversary (No Shift)'
+        : '';
 
       if (!rec && !approvedLeave) {
         if (scheduledWo || isHoliday) {
           if (isHoliday) countNH += 1;
           else countWO += 1;
-          const holTitle = isHoliday ? getHolidayLabel(dateStr, holidayLabels) : '';
+          const baseHolTitle = isHoliday ? getHolidayLabel(dateStr, holidayLabels) : '';
+          const holTitle = [baseHolTitle, occasionNote].filter(Boolean).join(' • ');
           return {
             dateStr,
             empty: false,
@@ -1188,14 +1197,39 @@ function renderAttendanceStatusLogSection(allowShow, onlySelf = false) {
             autoWeekOff: true,
           };
         }
+        if (isBirthday || isAnniv) {
+          if (isBirthday) countBL += 1;
+          else countAL += 1;
+          return {
+            dateStr,
+            empty: false,
+            category: isBirthday ? 'BL' : 'AL',
+            unitLabel: '',
+            titleText: isBirthday
+              ? 'Automatic Paid Birthday Off (DOB)'
+              : 'Automatic Paid Anniversary Off',
+            inTime: '',
+            outTime: '',
+            isLate: false,
+            lateMinutes: 0,
+            earnedCompOff: false,
+            autoWeekOff: true,
+          };
+        }
         return { dateStr, empty: true };
       }
 
-      const category = rec
+      const rawCategory = rec
         ? evaluateShiftAttendanceStatus(emp, rec, approvedLeave, todayStr)
-        : approvedLeave.type === 'CO'
-        ? 'CO'
-        : approvedLeave.type;
+        : resolveLeaveDisplayCategory(approvedLeave);
+      const category =
+        rawCategory === 'LEAVE_OFF' && !isHoliday && !scheduledWo
+          ? isBirthday
+            ? 'BL'
+            : isAnniv
+            ? 'AL'
+            : rawCategory
+          : rawCategory;
       const isHalf =
         category === 'HALF_DAY' ||
         rec?.durationUnits === 0.5 ||
@@ -1647,18 +1681,18 @@ function renderLeaveBalanceSection(balances) {
           </div>
         </div>
         <div class="notice-banner" style="margin-top:12px">
-          <strong>Fixed Birthday &amp; Anniversary Leave (Paid, No Salary Cut, Non-Shiftable):</strong>
-          DOB Leave: <strong>${balances.dob ? escapeHtml(balances.dob.slice(5, 10)) : 'Not Set'}</strong> (${balances.usedBL ? 'Used' : balances.remainingBL ? 'Available (1)' : 'N/A'}) •
-          Anniversary Leave: <strong>${balances.anniversaryDate ? escapeHtml(balances.anniversaryDate.slice(5, 10)) : 'Not Set'}</strong> (${balances.usedAL ? 'Used' : balances.remainingAL ? 'Available (1)' : 'N/A'}).
-          Strictly fixed on that exact date; never shifts/carries forward even on Week Off (WO) or National Holiday (NH).
+          <strong>Auto Birthday (BL) &amp; Anniversary (AL) Offs (Paid, No Salary Cut, Fixed Date):</strong>
+          DOB Off: <strong>${balances.dob ? escapeHtml(balances.dob.slice(5, 10)) : 'Not Set'}</strong>${balances.dob ? ' (Auto on DOB)' : ''} •
+          Anniversary Off: <strong>${balances.anniversaryDate ? escapeHtml(balances.anniversaryDate.slice(5, 10)) : 'Not Set'}</strong>${balances.anniversaryDate ? ' (Auto on Date)' : ''}.
+          Automatic in attendance &amp; payroll — no apply needed; never shifts on Week Off (WO) or National Holiday (NH).
         </div>
       </div>
     </section>
   `;
 }
 
-function buildLeaveTypeOptionsHtml(bal, isSpecial, elAvail, slAvail, coAvail, blAvail, alAvail) {
-  const selectFallbackOccasion = elAvail <= 0 && (isSpecial || (slAvail <= 0 && coAvail <= 0));
+function buildLeaveTypeOptionsHtml(isSpecial, elAvail, slAvail, coAvail) {
+  const selectFallbackLop = elAvail <= 0 && (isSpecial || (slAvail <= 0 && coAvail <= 0));
   return `
     <option value="EL" ${elAvail <= 0 ? 'disabled' : ''}>
       ${escapeHtml(tr('leaveTypeEL'))} (${elAvail})
@@ -1673,11 +1707,8 @@ function buildLeaveTypeOptionsHtml(bal, isSpecial, elAvail, slAvail, coAvail, bl
           </option>`
         : ''
     }
-    <option value="BL" ${selectFallbackOccasion ? 'selected' : ''}>
-      Birthday Leave (BL)${bal?.dob ? ` — Fixed DOB (${escapeHtml(bal.dob.slice(5, 10))})` : ' — Fixed DOB'} (${blAvail})
-    </option>
-    <option value="AL">
-      Anniversary Leave (AL)${bal?.anniversaryDate ? ` — Fixed Date (${escapeHtml(bal.anniversaryDate.slice(5, 10))})` : ' — Fixed Date'} (${alAvail})
+    <option value="LOP" ${selectFallbackLop ? 'selected' : ''}>
+      ${escapeHtml(tr('leaveTypeLOP'))}
     </option>
   `;
 }
@@ -1699,11 +1730,7 @@ function renderApplyLeaveSection(myLeaves) {
   const elAvail = isSpecial ? bal.annualRemainingEL : bal.remainingEL;
   const slAvail = bal.remainingSL;
   const coAvail = bal.remainingCompOff ?? 0;
-  const blAvail = bal.remainingBL ?? 0;
-  const alAvail = bal.remainingAL ?? 0;
-  const bothExhausted = isSpecial
-    ? elAvail <= 0
-    : elAvail <= 0 && slAvail <= 0 && coAvail <= 0 && blAvail <= 0 && alAvail <= 0;
+  const bothExhausted = false;
   const secId = 'apply-leave';
   const navCls = getSectionNavClass('leaves');
 
@@ -1743,12 +1770,12 @@ function renderApplyLeaveSection(myLeaves) {
         ${escapeHtml(elAvail <= 0 ? tr('elExhaustedMsg') : tr('slExhaustedMsg'))}
       </div>
       <div id="leave-conflict-alert" class="alert alert-error hidden" style="margin-bottom:12px"></div>
-      <form id="staff-leave-form" class="form-grid" data-el-avail="${elAvail}" data-sl-avail="${slAvail}" data-co-avail="${coAvail}" data-bl-avail="${blAvail}" data-al-avail="${alAvail}" data-dob="${escapeHtml(bal.dob || '')}" data-anniv="${escapeHtml(bal.anniversaryDate || '')}">
+      <form id="staff-leave-form" class="form-grid" data-el-avail="${elAvail}" data-sl-avail="${slAvail}" data-co-avail="${coAvail}">
         <input id="leave-request-kind" type="hidden" value="${escapeHtml(activeLeaveTab)}" />
         <div class="form-group" style="margin-bottom:0">
           <label for="leave-type">${escapeHtml(tr('leaveTypeLabel'))}</label>
           <select id="leave-type">
-            ${buildLeaveTypeOptionsHtml(bal, isSpecial, elAvail, slAvail, coAvail, blAvail, alAvail)}
+            ${buildLeaveTypeOptionsHtml(isSpecial, elAvail, slAvail, coAvail)}
           </select>
         </div>
         <div class="form-group" style="margin-bottom:0">
@@ -1878,16 +1905,12 @@ function bindSelfLeaveFormEvent() {
     const elAvail = Number(leaveForm.getAttribute('data-el-avail') || 0);
     const slAvail = Number(leaveForm.getAttribute('data-sl-avail') || 0);
     const coAvail = Number(leaveForm.getAttribute('data-co-avail') || 0);
-    const blAvail = Number(leaveForm.getAttribute('data-bl-avail') || 0);
-    const alAvail = Number(leaveForm.getAttribute('data-al-avail') || 0);
-    const empDob = leaveForm.getAttribute('data-dob') || '';
-    const empAnniv = leaveForm.getAttribute('data-anniv') || '';
 
     const syncDurationInputs = () => {
       const selectedType = typeEl?.value || 'EL';
-      const isOccasion = selectedType === 'BL' || selectedType === 'AL';
+      const isUnpaidLop = selectedType === 'LOP';
       if (halfOpt) {
-        const noHalf = selectedType === 'SL' || isOccasion;
+        const noHalf = selectedType === 'SL';
         halfOpt.disabled = noHalf;
         halfOpt.hidden = noHalf;
         if (noHalf && durSel?.value === 'HALF') {
@@ -1896,23 +1919,7 @@ function bindSelfLeaveFormEvent() {
       }
 
       const mode = durSel?.value || 'FULL';
-      if (isOccasion) {
-        const occSrc = selectedType === 'BL' ? empDob : empAnniv;
-        const yr = Number((startEl?.value || activeMonthStr).slice(0, 4)) || new Date().getFullYear();
-        const fixedYmd = occSrc ? getFixedOccasionTargetDateForYear(occSrc, yr) : '';
-        if (startEl) {
-          if (fixedYmd) startEl.value = fixedYmd;
-          startEl.readOnly = true;
-        }
-        if (endEl) {
-          if (fixedYmd) endEl.value = fixedYmd;
-          endEl.readOnly = true;
-        }
-        if (daysEl) {
-          daysEl.value = '1';
-          daysEl.readOnly = true;
-        }
-      } else if (mode === 'HALF') {
+      if (mode === 'HALF') {
         if (startEl) startEl.readOnly = false;
         if (endEl && startEl) endEl.value = startEl.value;
         if (endEl) endEl.readOnly = true;
@@ -1941,10 +1948,10 @@ function bindSelfLeaveFormEvent() {
       if (daysEl && activeLeaveTab === 'REGULAR') {
         if (selectedType === 'EL') daysEl.max = '6';
         else if (selectedType === 'CO') daysEl.max = String(Math.max(1, coAvail));
-        else if (isOccasion) daysEl.max = '1';
+        else if (isUnpaidLop) daysEl.max = '31';
         else daysEl.max = '4';
       } else if (daysEl) {
-        daysEl.max = '18';
+        daysEl.max = isUnpaidLop ? '31' : '18';
       }
 
       const activeAvail =
@@ -1952,30 +1959,8 @@ function bindSelfLeaveFormEvent() {
           ? slAvail
           : selectedType === 'CO'
           ? coAvail
-          : selectedType === 'BL'
-          ? blAvail
-          : selectedType === 'AL'
-          ? alAvail
           : elAvail;
-      const exhausted =
-        isOccasion
-          ? false
-          : activeAvail <= 0;
-      const activeEmp = appState.employees.find(
-        (e) => String(e.id).toLowerCase() === String(sessionUser?.id || '').toLowerCase()
-      );
-      const occErr =
-        isOccasion && activeEmp
-          ? validateFixedOccasionLeave(
-              activeEmp,
-              selectedType,
-              startEl?.value || activeMonthStr + '-01',
-              endEl?.value || startEl?.value || activeMonthStr + '-01',
-              daysEl?.value || 1,
-              mode,
-              appState.leaves
-            )
-          : null;
+      const exhausted = isUnpaidLop ? false : activeAvail <= 0;
       const dupErr =
         startEl?.value && sessionUser
           ? findDuplicateOrConflictingLeave(
@@ -1986,7 +1971,7 @@ function bindSelfLeaveFormEvent() {
               mode
             )
           : null;
-      const conflictMsg = occErr || dupErr;
+      const conflictMsg = dupErr;
       if (conflictAlertEl) {
         if (conflictMsg) {
           conflictAlertEl.textContent = conflictMsg;
@@ -1997,7 +1982,7 @@ function bindSelfLeaveFormEvent() {
       }
       if (submitBtn) submitBtn.disabled = exhausted || Boolean(conflictMsg);
       if (quotaAlertEl) {
-        if (!isOccasion && exhausted) {
+        if (!isUnpaidLop && exhausted) {
           quotaAlertEl.textContent =
             selectedType === 'SL'
               ? tr('slExhaustedMsg')
@@ -4125,7 +4110,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=22', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=23', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

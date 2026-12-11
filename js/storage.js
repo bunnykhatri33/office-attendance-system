@@ -12,8 +12,8 @@ import {
   buildEmptyLiveState,
   buildDemoSeedState,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=22';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=22';
+} from './config.js?v=23';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=23';
 import {
   calculateLeaveBalances,
   ensureEmployeeCodes,
@@ -26,7 +26,7 @@ import {
   normalizeDateToYmd,
   parseHolidayDates,
   validateFixedOccasionLeave,
-} from './leave-engine.js?v=22';
+} from './leave-engine.js?v=23';
 
 const memoryStorage = new Map();
 
@@ -600,25 +600,32 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
   }
 
   const requestKind = leaveInput.requestKind === 'SPECIAL_ADVANCE' ? 'SPECIAL_ADVANCE' : 'REGULAR';
-  const type = ['EL', 'SL', 'CO', 'BL', 'AL'].includes(leaveInput.type) ? leaveInput.type : 'EL';
-  const durationMode = leaveInput.durationMode === 'HALF' ? 'HALF' : 'FULL';
-  if ((type === 'SL' || type === 'BL' || type === 'AL') && durationMode === 'HALF') {
+  const rawType = String(leaveInput.type || 'EL').toUpperCase().trim();
+  if (rawType === 'BL' || rawType === 'AL') {
     return {
       ok: false,
-      error: `${type === 'SL' ? 'Sick Leave (SL)' : type === 'BL' ? 'Birthday Leave (BL)' : 'Anniversary Leave (AL)'} is Full Day (1.0) only. Half Day is not allowed.`,
+      error: 'Birthday (BL) and Anniversary (AL) offs are automatic on DOB / Anniversary Date — manual leave application is not required.',
+    };
+  }
+  const type = ['EL', 'SL', 'CO', 'LOP'].includes(rawType) ? rawType : 'EL';
+  const durationMode = leaveInput.durationMode === 'HALF' ? 'HALF' : 'FULL';
+  if (type === 'SL' && durationMode === 'HALF') {
+    return {
+      ok: false,
+      error: 'Sick Leave (SL) is Full Day (1.0) only. Half Day is not allowed.',
     };
   }
   const startDate = String(leaveInput.startDate || '').trim();
   const endDate =
-    durationMode === 'HALF' || type === 'BL' || type === 'AL'
+    durationMode === 'HALF'
       ? startDate
       : String(leaveInput.endDate || startDate).trim();
-  const rawDays = durationMode === 'HALF' ? 0.5 : type === 'BL' || type === 'AL' ? 1 : Number(leaveInput.days);
+  const rawDays = durationMode === 'HALF' ? 0.5 : Number(leaveInput.days);
   const days = Math.round(rawDays * 2) / 2;
-  if ((type === 'SL' || type === 'BL' || type === 'AL') && days % 1 !== 0) {
+  if (type === 'SL' && days % 1 !== 0) {
     return {
       ok: false,
-      error: `${type === 'SL' ? 'Sick Leave (SL)' : type === 'BL' ? 'Birthday Leave (BL)' : 'Anniversary Leave (AL)'} is Full Day (1.0) only. Half Day is not allowed.`,
+      error: 'Sick Leave (SL) is Full Day (1.0) only. Half Day is not allowed.',
     };
   }
   const reason = String(leaveInput.reason || '').trim();
@@ -649,19 +656,8 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
   }
 
   const holidays = state.geofence?.holidays || [];
-  if (type === 'BL' || type === 'AL') {
-    const occErr = validateFixedOccasionLeave(
-      employee,
-      type,
-      startDate,
-      endDate,
-      days,
-      durationMode,
-      state.leaves
-    );
-    if (occErr) {
-      return { ok: false, error: occErr };
-    }
+  if (type === 'LOP') {
+    // Salary-Cut Leave (Unpaid): always allowed for both Full Day (1.0+) and Half Day (0.5)
   } else if (type === 'CO') {
     const coBalances = calculateLeaveBalances(employee, state.leaves, startObj, state.attendance, holidays);
     if (coBalances.remainingCompOff <= 0) {
