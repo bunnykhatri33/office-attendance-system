@@ -248,8 +248,11 @@ function renderCollapseToggleBtn(sectionId) {
 }
 
 function getSectionNavClass(navGroup) {
-  if (!sessionUser || sessionUser.role === ROLES.SUPER_ADMIN || !navGroup || activeMobileTab === 'all') {
+  if (!sessionUser || sessionUser.role === ROLES.SUPER_ADMIN || !navGroup) {
     return '';
+  }
+  if (activeMobileTab === 'all') {
+    return navGroup === 'checklist' ? 'mobile-tab-hidden' : '';
   }
   return activeMobileTab === navGroup ? '' : 'mobile-tab-hidden';
 }
@@ -260,6 +263,7 @@ function getMobileNavTabs(role, allowOwnerControls = false) {
       { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
       { id: 'punch', label: tr('navPunch'), target: 'punch-card' },
       { id: 'leaves', label: tr('navLeaves'), target: 'apply-leave-card' },
+      { id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' },
       { id: 'reports', label: tr('navReports'), target: 'staff-monthly-summary' },
     ];
   }
@@ -267,6 +271,7 @@ function getMobileNavTabs(role, allowOwnerControls = false) {
     return [
       { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
       { id: 'queue', label: tr('navQueue'), target: 'leave-approval-queue' },
+      { id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' },
       { id: 'reports', label: tr('navReports'), target: 'monthly-report' },
       ...(allowOwnerControls ? [{ id: 'controls', label: tr('navControls'), target: 'visibility-controls' }] : []),
     ];
@@ -275,6 +280,7 @@ function getMobileNavTabs(role, allowOwnerControls = false) {
     { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
     { id: 'punch', label: tr('navPunch'), target: 'punch-card' },
     { id: 'leaves', label: tr('navLeaves'), target: 'apply-leave-card' },
+    { id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' },
     { id: 'queue', label: tr('navQueue'), target: 'leave-approval-queue' },
     { id: 'reports', label: tr('navReports'), target: 'monthly-report' },
   ];
@@ -2077,7 +2083,7 @@ function renderUploadDropzoneHtml(queueKey, title, hint) {
   return `
     <div class="upload-widget" data-upload-widget="${escapeHtml(queueKey)}">
       <div class="upload-dropzone" data-upload-drop="${escapeHtml(queueKey)}" tabindex="0" role="button" aria-label="${escapeHtml(title)}">
-        <div class="upload-dropzone-title">${escapeHtml(title)}</div>
+        <div class="upload-dropzone-title">📎 ${escapeHtml(title)}</div>
         <div class="upload-dropzone-hint">${escapeHtml(hint)}</div>
         <input type="file" id="upload-input-${escapeHtml(queueKey)}" class="hidden" multiple accept=".png,.jpg,.jpeg,.webp,.pdf" />
       </div>
@@ -2295,26 +2301,22 @@ function renderStaffOnboardingCardHtml(empInput = {}) {
 function renderRoomChecklistDemoSection() {
   try {
   const secId = 'room-checklist-demo';
-  const navCls = getSectionNavClass('punch');
   const track = activeChecklistTrack === 'NURSE' ? 'NURSE' : 'THERAPIST';
   const items = DEFAULT_ROOM_CHECKLIST_TEMPLATES?.[track] || [];
   const logs = Array.isArray(appState.roomChecklists) ? appState.roomChecklists : [];
   const today = getLocalTodayYmd();
 
   return `
-    <section class="card no-print ${navCls}" data-nav-group="punch" data-section-id="${secId}" id="room-checklist-demo">
+    <section class="card no-print" data-nav-group="checklist" data-section-id="${secId}" id="room-checklist-demo">
       <div class="card-header">
         <div>
           <h2 class="card-title">
-            Room Checklist <span class="demo-pill-badge">DEMO</span>
+            Room / Treatment Checklist <span class="demo-pill-badge">DEMO</span>
           </h2>
           <p class="card-subtitle">Therapist &amp; Nurse room readiness checklist preview (DEMO — final role-wise rules coming soon).</p>
         </div>
-        <div class="card-header-actions">
-          ${renderCollapseToggleBtn(secId)}
-        </div>
       </div>
-      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
+      <div class="card-body">
         <div class="demo-notice-box">
           <strong>DEMO Mode Notice:</strong> Yeh section abhi <strong>DEMO</strong> preview par hai — Therapist aur Nurse checklist entries local preview log mein save hoti hain. Kal final role-wise rules confirm hone ke baad live sheet sync connect kiya jayega.
         </div>
@@ -2338,7 +2340,7 @@ function renderRoomChecklistDemoSection() {
               <label for="demo-checklist-date">Date</label>
               <input id="demo-checklist-date" type="date" value="${escapeHtml(today)}" required />
             </div>
-            <div class="form-group" style="margin-bottom:0;grid-column:span 2">
+            <div class="form-group" style="margin-bottom:0;grid-column:1 / -1">
               <label for="demo-checklist-notes">Notes / Observation (Optional)</label>
               <input id="demo-checklist-notes" type="text" placeholder="e.g. All machines sanitised & consumables refilled" />
             </div>
@@ -2547,7 +2549,7 @@ function renderStaffDashboard() {
     }
 
     ${canApplyLeave ? renderApplyLeaveSection(myLeaves) : ''}
-    ${renderRoomChecklistDemoSection()}
+    ${activeMobileTab === 'checklist' ? renderRoomChecklistDemoSection() : ''}
 
     ${renderAttendanceStatusLogSection(showStatusLog, true)}
     ${renderAntiSpoofAuditLogSection(showAntiSpoof, true)}
@@ -2733,7 +2735,7 @@ function renderApplyLeaveSection(myLeaves) {
           <label for="leave-reason">${escapeHtml(tr('reasonLabel'))}</label>
           <input id="leave-reason" type="text" placeholder="${escapeHtml(tr('reasonPlaceholder'))}" required />
         </div>
-        <div class="form-group" style="margin-bottom:0;grid-column:span 2">
+        <div class="form-group" style="margin-bottom:0;grid-column:1 / -1">
           <label>Supporting Document / Prescription (Optional)</label>
           ${renderUploadDropzoneHtml('leave', 'Attach Medical Note / Leave Proof (Optional)', 'PNG, JPG, WEBP or PDF • max 5 MB • Progress & Retry')}
         </div>
@@ -3665,7 +3667,6 @@ function renderUserManagementSection(allowManage) {
         </div>
       </div>
 
-      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
       <div class="user-mgmt-top-grid">
       <form id="user-mgmt-form" class="form-grid" style="margin-bottom:0">
         <div class="form-group" style="margin-bottom:0">
@@ -3686,7 +3687,7 @@ function renderUserManagementSection(allowManage) {
               .join('')}
           </select>
         </div>
-        <div class="form-group" style="margin-bottom:0;grid-column:span 2">
+        <div class="form-group" style="margin-bottom:0;grid-column:1 / -1">
           <label for="new-emp-dept">${escapeHtml(tr('departmentLabel'))} (Multi-Select / Custom)</label>
           <input id="new-emp-dept" type="text" list="dept-designation-presets" value="${escapeHtml(editingTarget ? editingTarget.department : 'Clinic Operations')}" required />
           <datalist id="dept-designation-presets">
@@ -3757,7 +3758,9 @@ function renderUserManagementSection(allowManage) {
             />
             <button type="button" class="pw-toggle-btn" data-toggle-pw="new-emp-password" aria-label="Show password" aria-pressed="false">Show</button>
           </div>
-          <div id="user-pw-strength-box" class="pw-strength-wrap"></div>
+          <div id="user-pw-strength-box" class="pw-strength-wrap">
+            ${renderPasswordStrengthHtml('', 'new-emp-password')}
+          </div>
         </div>
         <div class="punch-actions">
           <span class="badge badge-role mono" title="Auto-assigned Employee ID">${escapeHtml(editingTarget ? getEmployeeDisplayCode(editingTarget, appState.employees) : generateNextEmpCode(appState.employees))}</span>
@@ -3810,6 +3813,7 @@ function renderUserManagementSection(allowManage) {
         })()
       }
 
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
       <div class="table-wrap">
         <table>
           <thead>
@@ -4861,7 +4865,7 @@ function renderManagementDashboard(role) {
     ${renderAntiSpoofAuditLogSection(allowAntiSpoof, false)}
     ${isTracked && myBalances ? renderLeaveBalanceSection(myBalances) : ''}
     ${isTracked ? renderApplyLeaveSection(myLeaves) : ''}
-    ${renderRoomChecklistDemoSection()}
+    ${activeMobileTab === 'checklist' ? renderRoomChecklistDemoSection() : ''}
   `;
 }
 
@@ -4883,7 +4887,7 @@ function renderSuperAdminDashboard() {
     { id: 'users', label: tr('tabUsers'), target: 'user-mgmt' },
     { id: 'attStatus', label: tr('tabAttStatus'), target: 'att-status-log' },
     { id: 'antiSpoof', label: tr('tabAntiSpoof'), target: 'anti-spoof-log' },
-    { id: 'checklist', label: 'Checklist (DEMO)', target: 'room-checklist-demo' },
+    { id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' },
     { id: 'settings', label: tr('tabSettings'), target: 'geofence-settings' },
     { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
   ];
@@ -4915,7 +4919,6 @@ function renderSuperAdminDashboard() {
       ${renderLeaveApprovalSection(true)}
       ${renderSalaryCutReportSection(true)}
       ${renderUserManagementSection(true)}
-      ${renderRoomChecklistDemoSection()}
       ${renderAttendanceStatusLogSection(true, false)}
       ${renderAntiSpoofAuditLogSection(true, false)}
       ${renderHolidayManagerSection(true)}
@@ -5416,6 +5419,7 @@ function initApp() {
   }
 
   switchLoginTab('normal', true);
+  bindPasswordStrengthWidget('cp-new-pw', 'cp-pw-strength-box');
   renderRoot();
   if (sessionUser) {
     refreshFromLiveBackend(true);

@@ -1122,7 +1122,8 @@ function runTests() {
 
   // 13. Section Visibility, Scroll/Tab Preservation & Layout Overlap Fixes
   assert.ok(appJs.includes("let activeMobileTab = 'all';"));
-  assert.ok(appJs.includes('sessionUser.role === ROLES.SUPER_ADMIN || !navGroup || activeMobileTab === \'all\''));
+  assert.ok(appJs.includes("sessionUser.role === ROLES.SUPER_ADMIN || !navGroup"));
+  assert.ok(appJs.includes("if (activeMobileTab === 'all') {"));
   assert.ok(appJs.includes("hasPermission(appState, ROLES.OWNER, 'canEditGeofence')"));
   assert.ok(appJs.includes('scrollToSectionPreservingHeader') && appJs.includes('preserveScroll'));
   assert.ok(appJs.includes('data-target="${escapeHtml(tb.target)}"'));
@@ -2026,6 +2027,10 @@ function runTests() {
   assert.equal((appJs.match(/id="staff-onboarding-card-preview"/g) || []).length, 1);
   assert.ok(appJs.includes('Unable to render section cleanly:'));
   assert.ok(css.includes('.demo-pill-badge') && css.includes('.upload-dropzone') && css.includes('.pw-strength-wrap') && css.includes('.staff-profile-card'));
+  assert.ok(appJs.includes("id: 'checklist'") && appJs.includes("tr('navChecklist')"));
+  assert.ok(appJs.includes("activeMobileTab === 'checklist' ? renderRoomChecklistDemoSection() : ''"));
+  assert.ok(appJs.includes("renderPasswordStrengthHtml('', 'new-emp-password')"));
+  assert.equal(css.includes('@media (min-width: 1024px) {\n  .mobile-nav-bar {\n    display: none;'), false);
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
     const content = fs.readFileSync(path.join(rootDir, 'js', jsFile), 'utf8');
