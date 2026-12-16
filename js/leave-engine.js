@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=37';
+} from './config.js?v=39';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -2125,4 +2125,165 @@ export function filterAttendanceRequestsForMonth(requests = [], activeYm = '') {
   const list = Array.isArray(requests) ? requests : [];
   if (!/^\d{4}-\d{2}$/.test(ym)) return list;
   return list.filter((req) => normalizeDateToYmd(req?.date || '').startsWith(ym));
+}
+
+export const PASSWORD_STRENGTH_MIN_LEN = 8;
+export const PASSWORD_STRENGTH_LEVELS = ['Too weak', 'Weak', 'Fair', 'Good', 'Strong'];
+export const PASSWORD_CRACK_TIMES = ['instantly', 'about 2 minutes', 'about 5 hours', 'about 9 months', 'centuries'];
+export const PASSWORD_STRENGTH_RULES = [
+  { id: 'length', label: `${PASSWORD_STRENGTH_MIN_LEN}+ characters`, short: `${PASSWORD_STRENGTH_MIN_LEN}+ chars` },
+  { id: 'case', label: 'Upper & lowercase', short: 'Aa' },
+  { id: 'number', label: 'A number', short: '0–9' },
+  { id: 'symbol', label: 'A symbol', short: '#$@' },
+];
+
+const COMMON_WEAK_PASSWORDS = new Set([
+  'password', 'passw0rd', 'qwerty', 'qwertyuiop', 'letmein', 'iloveyou', 'welcome', 'admin', 'monkey',
+  'dragon', 'football', 'baseball', 'sunshine', 'princess', 'abc', 'abcdef', 'login', 'master', 'hello',
+  'freedom', 'whatever', 'trustno1', 'superman', 'starwars', 'secret', '123456', '12345678',
+]);
+
+export function estimatePasswordStrength(pw = '') {
+  const raw = String(pw ?? '');
+  const rules = {
+    length: raw.length >= PASSWORD_STRENGTH_MIN_LEN,
+    case: /[a-z]/.test(raw) && /[A-Z]/.test(raw),
+    number: /\d/.test(raw),
+    symbol: /[^A-Za-z0-9]/.test(raw),
+  };
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((r) => r.test(raw)).length;
+  const base = raw.toLowerCase().replace(/[^a-z]+$/g, '').replace(/^[^a-z]+/g, '');
+  const common =
+    raw.length > 0 &&
+    (COMMON_WEAK_PASSWORDS.has(raw.toLowerCase()) ||
+      COMMON_WEAK_PASSWORDS.has(base) ||
+      /^(\d)\1+$/.test(raw) ||
+      /^(0?123456789?0?|987654321)$/.test(raw));
+  const allMet = Object.values(rules).every(Boolean);
+
+  let fill = 0;
+  if (raw.length) {
+    fill =
+      (Math.min(raw.length, 12) / 12) * 0.55 +
+      Math.max(0, classes - 1) * 0.13 +
+      (rules.length ? 0.09 : 0);
+    if (allMet) fill = 1;
+    fill = Math.max(0.08, Math.min(1, fill));
+    if (common) fill = Math.min(fill, 0.12);
+  }
+  const level = !raw.length
+    ? 0
+    : common
+    ? 0
+    : allMet
+    ? 4
+    : fill < 0.25
+    ? 0
+    : fill < 0.45
+    ? 1
+    : fill < 0.68
+    ? 2
+    : 3;
+
+  return {
+    fill,
+    level,
+    label: PASSWORD_STRENGTH_LEVELS[level],
+    crack: PASSWORD_CRACK_TIMES[level],
+    rules,
+    common,
+    missing: PASSWORD_STRENGTH_RULES.filter((r) => !rules[r.id]).map((r) => r.id),
+  };
+}
+
+export function suggestStrongPassword() {
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const digits = '23456789';
+  const pick = (s) => s[Math.floor(Math.random() * s.length)];
+  const g1 = Array.from({ length: 4 }, () => pick(lower)).join('');
+  const g2 = Array.from({ length: 4 }, () => pick(lower)).join('');
+  const g3 = Array.from({ length: 4 }, () => pick(lower)).join('');
+  return `${pick(upper)}${g1}-${g2}${pick(digits)}-${g3}#`;
+}
+
+export const MAX_UPLOAD_FILE_BYTES = 5 * 1024 * 1024;
+export const ALLOWED_UPLOAD_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'pdf'];
+
+export function formatUploadSize(bytes = 0) {
+  const b = Math.max(0, Number(bytes) || 0);
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${Math.round((b / 1024) * 10) / 10} KB`;
+  return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function validateUploadAttachmentFile(file) {
+  const name = String(file?.name || '').trim();
+  const size = Number(file?.size || 0);
+  if (!name) {
+    return { ok: false, error: 'Missing file name.' };
+  }
+  const extMatch = name.toLowerCase().match(/\.([a-z0-9]+)$/);
+  const ext = extMatch ? extMatch[1] : '';
+  if (!ALLOWED_UPLOAD_EXTENSIONS.includes(ext)) {
+    return {
+      ok: false,
+      error: `Unsupported file type ".${ext || '?'}". Allowed: PNG, JPG, WEBP, PDF.`,
+    };
+  }
+  if (size <= 0) {
+    return { ok: false, error: 'Selected file appears empty.' };
+  }
+  if (size > MAX_UPLOAD_FILE_BYTES) {
+    return {
+      ok: false,
+      error: `File too large (${formatUploadSize(size)}). Max 5 MB allowed.`,
+    };
+  }
+  return {
+    ok: true,
+    ext,
+    sizeLabel: formatUploadSize(size),
+  };
+}
+
+export function getProfileInitials(name = '') {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function buildStaffProfileCardSummary(empOrInput = {}, allEmployees = []) {
+  const name = String(empOrInput?.name || '').trim();
+  const displayId = String(empOrInput?.displayId || empOrInput?.id || '').trim();
+  const role = String(empOrInput?.role || ROLES.STAFF).trim();
+  const deptRaw = String(empOrInput?.department || 'Clinic Operations').trim() || 'Clinic Operations';
+  const empCode =
+    String(empOrInput?.empCode || '').trim().toUpperCase() ||
+    (empOrInput?.id ? getEmployeeDisplayCode(empOrInput, allEmployees) : generateNextEmpCode(allEmployees));
+  const shiftStart = String(empOrInput?.shiftStart || DEFAULT_SHIFT.shiftStart).trim() || DEFAULT_SHIFT.shiftStart;
+  const shiftEnd = String(empOrInput?.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim() || DEFAULT_SHIFT.shiftEnd;
+  const weekOffDay = String(empOrInput?.weekOffDay || 'None').trim() || 'None';
+  const joinDate = normalizeDateToYmd(empOrInput?.joinDate || '') || getLocalTodayYmd();
+  return {
+    name: name || 'New Staff Member',
+    hasName: Boolean(name),
+    initials: getProfileInitials(name),
+    displayId: displayId || 'new.staff@dermaredefined',
+    empCode,
+    shplEmpId: formatShplEmpId(empCode),
+    role,
+    departments: deptRaw
+      .split(/[,;/|+&]+/)
+      .map((s) => s.trim())
+      .filter(Boolean),
+    shiftLabel: `${shiftStart} – ${shiftEnd}`,
+    weekOffDay,
+    joinDate,
+    joinDateFormatted: formatOrdinalLongDate(joinDate),
+  };
 }

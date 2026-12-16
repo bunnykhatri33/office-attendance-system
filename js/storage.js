@@ -12,8 +12,8 @@ import {
   buildEmptyLiveState,
   buildDemoSeedState,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=37';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=37';
+} from './config.js?v=39';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=39';
 import {
   buildMonthlyGraceMap,
   calculateLeaveBalances,
@@ -29,7 +29,7 @@ import {
   normalizeDateToYmd,
   parseHolidayDates,
   validateFixedOccasionLeave,
-} from './leave-engine.js?v=37';
+} from './leave-engine.js?v=39';
 
 const memoryStorage = new Map();
 
@@ -97,6 +97,7 @@ export function loadState() {
       auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
       leaves: Array.isArray(parsed.leaves) ? parsed.leaves : [],
       attendanceRequests: Array.isArray(parsed.attendanceRequests) ? parsed.attendanceRequests : [],
+      roomChecklists: Array.isArray(parsed.roomChecklists) ? parsed.roomChecklists : [],
     };
   } catch {
     const empty = buildEmptyLiveState();
@@ -140,6 +141,7 @@ export function resetAllDataState(existingState, sessionUser) {
     auditLogs: [],
     leaves: [],
     attendanceRequests: [],
+    roomChecklists: [],
   };
   saveState(fresh);
   return { ok: true, state: fresh };
@@ -778,6 +780,17 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
     }
   }
 
+  const attachments = Array.isArray(leaveInput.attachments)
+    ? leaveInput.attachments
+        .filter((a) => a && a.name)
+        .map((a) => ({
+          id: String(a.id || `ATTF-${Date.now()}`),
+          name: String(a.name).trim(),
+          sizeLabel: String(a.sizeLabel || ''),
+          ext: String(a.ext || ''),
+        }))
+    : [];
+
   const next = clone(state);
   const leaveRecord = {
     id: `LV-${empIdLower}-${Date.now()}`,
@@ -791,6 +804,7 @@ export function applyLeave(state, sessionUser, leaveInput, currentDate = new Dat
     year: startObj.getFullYear(),
     month: startObj.getMonth() + 1,
     reason,
+    attachments,
     status: 'PENDING',
     reviewedBy: null,
     createdAt: new Date().toISOString().slice(0, 10),
@@ -1734,6 +1748,50 @@ export function overrideAttendanceStatus(state, actor, overrideInput) {
 
   saveState(next);
   return { ok: true, state: next, record: updatedRec, auditEntry };
+}
+
+export function submitDemoRoomChecklist(state, sessionUser, entryInput = {}) {
+  if (!sessionUser) return { ok: false, error: 'Not authenticated.' };
+  const track = entryInput.track === 'NURSE' ? 'NURSE' : 'THERAPIST';
+  const roomName = String(entryInput.roomName || '').trim() || 'Treatment Room 1';
+  const date = normalizeDateToYmd(entryInput.date || '') || new Date().toISOString().slice(0, 10);
+  const checkedItems = Array.isArray(entryInput.checkedItems)
+    ? entryInput.checkedItems.map((s) => String(s || '').trim()).filter(Boolean)
+    : [];
+  if (checkedItems.length === 0) {
+    return { ok: false, error: 'Please check at least 1 Room Checklist item (DEMO).' };
+  }
+  const notes = String(entryInput.notes || '').trim();
+  const attachments = Array.isArray(entryInput.attachments)
+    ? entryInput.attachments
+        .filter((a) => a && a.name)
+        .map((a) => ({
+          id: String(a.id || `CHK-${Date.now()}`),
+          name: String(a.name).trim(),
+          sizeLabel: String(a.sizeLabel || ''),
+          ext: String(a.ext || ''),
+        }))
+    : [];
+  const next = clone(state);
+  if (!Array.isArray(next.roomChecklists)) next.roomChecklists = [];
+  const record = {
+    id: `CHK-DEMO-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    empId: String(sessionUser.id || '').toLowerCase(),
+    empName: String(sessionUser.name || sessionUser.id || 'Staff'),
+    role: String(sessionUser.role || 'Staff'),
+    track,
+    roomName,
+    date,
+    checkedItems,
+    notes,
+    attachments,
+    status: 'DEMO_RECORDED',
+    timestamp: Date.now(),
+  };
+  next.roomChecklists.unshift(record);
+  if (next.roomChecklists.length > 40) next.roomChecklists = next.roomChecklists.slice(0, 40);
+  saveState(next);
+  return { ok: true, state: next, checklist: record };
 }
 
 // Keep backward-compatible aliases for any callers

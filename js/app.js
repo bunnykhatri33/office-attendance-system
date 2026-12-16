@@ -5,12 +5,13 @@ import {
   VISIBILITY_CONTROL_META,
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=37';
+  DEFAULT_ROOM_CHECKLIST_TEMPLATES,
+} from './config.js?v=39';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=37';
+} from './i18n.js?v=39';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -66,7 +67,13 @@ import {
   calculateSalarySlipBreakdown,
   filterLeavesForMonth,
   filterAttendanceRequestsForMonth,
-} from './leave-engine.js?v=37';
+  PASSWORD_STRENGTH_RULES,
+  estimatePasswordStrength,
+  suggestStrongPassword,
+  validateUploadAttachmentFile,
+  formatUploadSize,
+  buildStaffProfileCardSummary,
+} from './leave-engine.js?v=39';
 import {
   loadState,
   saveState,
@@ -88,6 +95,7 @@ import {
   submitAttendanceRequest,
   reviewAttendanceRequest,
   overrideAttendanceStatus,
+  submitDemoRoomChecklist,
   addUser,
   editUser,
   updateUserSalary,
@@ -102,7 +110,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=37';
+} from './storage.js?v=39';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -192,6 +200,8 @@ let activeMobileTab = 'all';
 let activeMonthStr = getCurrentYearMonth();
 let activeReportPeriod = '1m';
 let activeLeaveTab = 'REGULAR';
+let activeChecklistTrack = 'THERAPIST';
+const uploadQueues = { leave: [], checklist: [] };
 let editingUserId = null;
 let editingSalaryUserId = null;
 let lastAddedOfferEmpId = null;
@@ -2010,6 +2020,421 @@ function renderAntiSpoofAuditLogSection(allowShow, onlySelf = false) {
   `;
 }
 
+/* ==================== UPLOAD QUEUE, PASSWORD STRENGTH, ONBOARDING CARD & DEMO CHECKLIST ==================== */
+function renderUploadQueueItemsHtml(queueKey) {
+  const list = uploadQueues[queueKey] || [];
+  if (!list.length) return '';
+  return list
+    .map((item) => {
+      const pct = Math.max(0, Math.min(100, Math.round(item.progress || 0)));
+      const barCls = item.status === 'done' ? 'is-done' : item.status === 'error' ? 'is-error' : '';
+      const pillCls = item.status === 'done' ? 'is-done' : item.status === 'error' ? 'is-error' : '';
+      const statusText =
+        item.status === 'done'
+          ? 'Ready / Attached'
+          : item.status === 'error'
+          ? item.error || 'Connection lost — click Retry'
+          : `Uploading ${pct}%`;
+      return `
+        <div class="upload-file-row" data-upload-id="${escapeHtml(item.id)}">
+          <div class="upload-file-head">
+            <span class="upload-file-name">${escapeHtml(item.name)}</span>
+            <span class="upload-file-meta">
+              <span>${escapeHtml(item.sizeLabel || '')}</span>
+              ${
+                item.status === 'error'
+                  ? `<button type="button" class="btn-xs btn-mail" data-upload-retry="${escapeHtml(item.id)}" data-upload-queue="${escapeHtml(queueKey)}">Retry</button>`
+                  : ''
+              }
+              <button type="button" class="btn-xs" data-upload-remove="${escapeHtml(item.id)}" data-upload-queue="${escapeHtml(queueKey)}" aria-label="Remove file">✕</button>
+            </span>
+          </div>
+          <div class="upload-progress-track">
+            <div class="upload-progress-bar ${barCls}" style="width:${pct}%"></div>
+          </div>
+          <div class="upload-status-row">
+            <span class="upload-status-pill ${pillCls}">${escapeHtml(statusText)}</span>
+            ${
+              item.status === 'uploading'
+                ? `<span style="color:#64748b">${pct}%</span>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderUploadDropzoneHtml(queueKey, title, hint) {
+  return `
+    <div class="upload-widget" data-upload-widget="${escapeHtml(queueKey)}">
+      <div class="upload-dropzone" data-upload-drop="${escapeHtml(queueKey)}" tabindex="0" role="button" aria-label="${escapeHtml(title)}">
+        <div class="upload-dropzone-title">${escapeHtml(title)}</div>
+        <div class="upload-dropzone-hint">${escapeHtml(hint)}</div>
+        <input type="file" id="upload-input-${escapeHtml(queueKey)}" class="hidden" multiple accept=".png,.jpg,.jpeg,.webp,.pdf" />
+      </div>
+      <div id="upload-queue-${escapeHtml(queueKey)}" class="upload-queue-list">
+        ${renderUploadQueueItemsHtml(queueKey)}
+      </div>
+    </div>
+  `;
+}
+
+function startUploadItemProgress(queueKey, itemId, queueContainer) {
+  const step = () => {
+    const list = uploadQueues[queueKey] || [];
+    const item = list.find((it) => it.id === itemId);
+    if (!item || item.status !== 'uploading') return;
+    const isOfflineSim = /offline/i.test(item.name) && !item.retried;
+    const nextPct = Math.min(100, (item.progress || 0) + 34);
+    if (isOfflineSim && nextPct >= 60) {
+      item.progress = 55;
+      item.status = 'error';
+      item.error = 'Upload paused — click Retry';
+      if (queueContainer) queueContainer.innerHTML = renderUploadQueueItemsHtml(queueKey);
+      return;
+    }
+    item.progress = nextPct;
+    if (nextPct >= 100) {
+      item.status = 'done';
+      item.error = '';
+    }
+    if (queueContainer) queueContainer.innerHTML = renderUploadQueueItemsHtml(queueKey);
+    if (item.status === 'uploading') {
+      setTimeout(step, 110);
+    }
+  };
+  setTimeout(step, 90);
+}
+
+function enqueueFilesForUpload(queueKey, files, queueContainer) {
+  const arr = Array.from(files || []);
+  if (!arr.length) return;
+  const list = uploadQueues[queueKey];
+  arr.forEach((f) => {
+    const check = validateUploadAttachmentFile(f);
+    if (!check.ok) {
+      showToast(check.error, 'error');
+      return;
+    }
+    if (list.length >= 4) {
+      showToast('Maximum 4 attachments allowed per entry.', 'error');
+      return;
+    }
+    const item = {
+      id: `UP-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: f.name,
+      size: f.size,
+      sizeLabel: check.sizeLabel || formatUploadSize(f.size),
+      ext: check.ext,
+      progress: 12,
+      status: 'uploading',
+      retried: false,
+      error: '',
+    };
+    list.push(item);
+    startUploadItemProgress(queueKey, item.id, queueContainer);
+  });
+  if (queueContainer) queueContainer.innerHTML = renderUploadQueueItemsHtml(queueKey);
+}
+
+function bindUploadDropzoneEvents(queueKey) {
+  const dropzone = document.querySelector(`[data-upload-drop="${queueKey}"]`);
+  const input = document.getElementById(`upload-input-${queueKey}`);
+  const queueContainer = document.getElementById(`upload-queue-${queueKey}`);
+  if (!dropzone || !input || !queueContainer) return;
+
+  dropzone.addEventListener('click', () => input.click());
+  dropzone.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      input.click();
+    }
+  });
+  dropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('is-dragover');
+  });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+  dropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('is-dragover');
+    enqueueFilesForUpload(queueKey, e.dataTransfer?.files, queueContainer);
+  });
+  input.addEventListener('change', (e) => {
+    enqueueFilesForUpload(queueKey, e.target.files, queueContainer);
+    input.value = '';
+  });
+
+  queueContainer.addEventListener('click', (e) => {
+    const removeBtn = e.target.closest('[data-upload-remove]');
+    if (removeBtn) {
+      const id = removeBtn.getAttribute('data-upload-remove');
+      uploadQueues[queueKey] = (uploadQueues[queueKey] || []).filter((it) => it.id !== id);
+      queueContainer.innerHTML = renderUploadQueueItemsHtml(queueKey);
+      return;
+    }
+    const retryBtn = e.target.closest('[data-upload-retry]');
+    if (retryBtn) {
+      const id = retryBtn.getAttribute('data-upload-retry');
+      const item = (uploadQueues[queueKey] || []).find((it) => it.id === id);
+      if (item) {
+        item.status = 'uploading';
+        item.progress = 20;
+        item.retried = true;
+        item.error = '';
+        queueContainer.innerHTML = renderUploadQueueItemsHtml(queueKey);
+        startUploadItemProgress(queueKey, item.id, queueContainer);
+      }
+    }
+  });
+}
+
+function renderPasswordStrengthHtml(pwValue = '', inputId = '') {
+  const res = estimatePasswordStrength(pwValue);
+  const pct = pwValue ? Math.round(res.fill * 100) : 0;
+  return `
+    <div class="pw-strength-head">
+      <span class="pw-strength-level level-${res.level}">Strength: ${pwValue ? escapeHtml(res.label) : 'Enter password'}</span>
+      ${pwValue ? `<span style="color:#64748b">Est. crack: ${escapeHtml(res.crack)}</span>` : '<span style="color:#64748b">Min 6 chars required</span>'}
+    </div>
+    <div class="pw-strength-track">
+      <div class="pw-strength-fill level-${res.level}" style="width:${pct}%"></div>
+    </div>
+    <div class="pw-strength-rules">
+      ${PASSWORD_STRENGTH_RULES.map(
+        (r) => `<span class="pw-rule-chip ${res.rules[r.id] ? 'is-pass' : ''}">${res.rules[r.id] ? '✓ ' : ''}${escapeHtml(r.short)}</span>`
+      ).join('')}
+      <button type="button" class="pw-suggest-btn" data-pw-suggest="${escapeHtml(inputId)}">Suggest</button>
+    </div>
+  `;
+}
+
+function bindPasswordStrengthWidget(inputId, boxId) {
+  const inputEl = document.getElementById(inputId);
+  const boxEl = document.getElementById(boxId);
+  if (!inputEl || !boxEl) return;
+  const refresh = () => {
+    boxEl.innerHTML = renderPasswordStrengthHtml(inputEl.value, inputId);
+  };
+  if (inputEl.dataset.pwStrengthBound !== '1') {
+    inputEl.dataset.pwStrengthBound = '1';
+    inputEl.addEventListener('input', refresh);
+  }
+  if (boxEl.dataset.pwSuggestBound !== '1') {
+    boxEl.dataset.pwSuggestBound = '1';
+    boxEl.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pw-suggest]');
+      if (!btn) return;
+      const suggested = suggestStrongPassword();
+      inputEl.value = suggested;
+      inputEl.type = 'text';
+      const toggleBtn = inputEl.parentElement?.querySelector('.pw-toggle-btn');
+      if (toggleBtn) {
+        toggleBtn.textContent = 'Hide';
+        toggleBtn.setAttribute('aria-pressed', 'true');
+      }
+      refresh();
+      showToast('Strong password generated — please note or share securely.', 'info');
+    });
+  }
+  refresh();
+}
+
+function renderStaffOnboardingCardHtml(empInput = {}) {
+  const card = buildStaffProfileCardSummary(empInput, appState.employees);
+  const deptBadges = (card.departments || [])
+    .slice(0, 4)
+    .map((d) => `<span class="badge badge-role" style="margin:2px 4px 2px 0">${escapeHtml(d)}</span>`)
+    .join('');
+  return `
+    <div class="staff-profile-card">
+      <div class="spc-cover">
+        <span>Staff Onboarding Card</span>
+        <span>${escapeHtml(card.shplEmpId)}</span>
+      </div>
+      <div class="spc-avatar-wrap">
+        <div class="spc-avatar">${escapeHtml(card.initials || 'NS')}</div>
+        <span class="spc-verified">${escapeHtml(card.empCode)}</span>
+      </div>
+      <div class="spc-body">
+        <div class="spc-name">${escapeHtml(card.name)}</div>
+        <div class="spc-role-line">${escapeHtml(card.role)} • ${escapeHtml(card.displayId)}</div>
+        <div style="margin-top:6px">${deptBadges}</div>
+        <div class="spc-meta-grid">
+          <div>
+            <div class="spc-meta-label">Shift Timing</div>
+            <div class="spc-meta-val">${escapeHtml(card.shiftLabel)}</div>
+          </div>
+          <div>
+            <div class="spc-meta-label">Week Off (WO)</div>
+            <div class="spc-meta-val">${escapeHtml(card.weekOffDay)}</div>
+          </div>
+          <div>
+            <div class="spc-meta-label">Date of Joining</div>
+            <div class="spc-meta-val">${escapeHtml(card.joinDateFormatted)}</div>
+          </div>
+          <div>
+            <div class="spc-meta-label">Account Mode</div>
+            <div class="spc-meta-val">${escapeHtml(resolveEffectiveMode(appState).toUpperCase())}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderRoomChecklistDemoSection() {
+  const secId = 'room-checklist-demo';
+  const navCls = getSectionNavClass('punch');
+  const track = activeChecklistTrack === 'NURSE' ? 'NURSE' : 'THERAPIST';
+  const items = DEFAULT_ROOM_CHECKLIST_TEMPLATES[track] || [];
+  const logs = Array.isArray(appState.roomChecklists) ? appState.roomChecklists : [];
+  const today = getLocalTodayYmd();
+
+  return `
+    <section class="card no-print ${navCls}" data-nav-group="punch" data-section-id="${secId}" id="room-checklist-demo">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">
+            Room Checklist <span class="demo-pill-badge">DEMO</span>
+          </h2>
+          <p class="card-subtitle">Therapist &amp; Nurse room readiness checklist preview (DEMO — final role-wise rules coming soon).</p>
+        </div>
+        <div class="card-header-actions">
+          ${renderCollapseToggleBtn(secId)}
+        </div>
+      </div>
+      <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
+        <div class="demo-notice-box">
+          <strong>DEMO Mode Notice:</strong> Yeh section abhi <strong>DEMO</strong> preview par hai — Therapist aur Nurse checklist entries local preview log mein save hoti hain. Kal final role-wise rules confirm hone ke baad live sheet sync connect kiya jayega.
+        </div>
+
+        <div class="checklist-track-tabs" role="tablist">
+          <button type="button" class="nav-pill ${track === 'THERAPIST' ? 'active' : ''}" data-checklist-track="THERAPIST">
+            Therapist Room Checklist (DEMO)
+          </button>
+          <button type="button" class="nav-pill ${track === 'NURSE' ? 'active' : ''}" data-checklist-track="NURSE">
+            Nurse Room Checklist (DEMO)
+          </button>
+        </div>
+
+        <form id="demo-room-checklist-form">
+          <div class="form-grid" style="margin-bottom:10px">
+            <div class="form-group" style="margin-bottom:0">
+              <label for="demo-checklist-room">Room / Area</label>
+              <input id="demo-checklist-room" type="text" value="${track === 'NURSE' ? 'Procedure Suite A (DEMO)' : 'Treatment Room 1 (DEMO)'}" required />
+            </div>
+            <div class="form-group" style="margin-bottom:0">
+              <label for="demo-checklist-date">Date</label>
+              <input id="demo-checklist-date" type="date" value="${escapeHtml(today)}" required />
+            </div>
+            <div class="form-group" style="margin-bottom:0;grid-column:span 2">
+              <label for="demo-checklist-notes">Notes / Observation (Optional)</label>
+              <input id="demo-checklist-notes" type="text" placeholder="e.g. All machines sanitised & consumables refilled" />
+            </div>
+          </div>
+
+          <div class="checklist-item-list">
+            ${items
+              .map(
+                (label, idx) => `
+              <label class="checklist-item-row">
+                <input type="checkbox" name="demoChecklistItem" value="${escapeHtml(label)}" ${idx === 0 ? 'checked' : ''} />
+                <span>${escapeHtml(label)}</span>
+              </label>
+            `
+              )
+              .join('')}
+          </div>
+
+          <div class="form-group">
+            <label>Attach Room Photo / Equipment Proof (Optional DEMO)</label>
+            ${renderUploadDropzoneHtml('checklist', 'Drop photo/PDF here or click to attach', 'PNG, JPG, WEBP or PDF • max 5 MB • Supports retry')}
+          </div>
+
+          <button type="submit" class="btn btn-primary">Save Checklist Entry (DEMO)</button>
+        </form>
+
+        <div class="table-wrap" style="margin-top:16px">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Track</th>
+                <th>Room</th>
+                <th>Staff</th>
+                <th>Checked</th>
+                <th>Proof</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                logs.length
+                  ? logs
+                      .slice(0, 6)
+                      .map(
+                        (entry) => `
+                  <tr>
+                    <td>${escapeHtml(entry.date)}</td>
+                    <td><strong>${escapeHtml(entry.track)}</strong></td>
+                    <td>${escapeHtml(entry.roomName)}</td>
+                    <td>${escapeHtml(entry.empName)}</td>
+                    <td>${Array.isArray(entry.checkedItems) ? entry.checkedItems.length : 0} item(s)</td>
+                    <td>${Array.isArray(entry.attachments) && entry.attachments.length ? `${entry.attachments.length} file(s)` : '—'}</td>
+                    <td><span class="demo-pill-badge">DEMO</span></td>
+                  </tr>
+                `
+                      )
+                      .join('')
+                  : '<tr><td colspan="7" style="color:var(--text-muted)">No DEMO room checklist entries recorded yet.</td></tr>'
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function bindRoomChecklistDemoEvents() {
+  document.querySelectorAll('[data-checklist-track]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      activeChecklistTrack = btn.getAttribute('data-checklist-track') || 'THERAPIST';
+      renderRoot({ preserveScroll: true });
+    });
+  });
+
+  bindUploadDropzoneEvents('checklist');
+
+  document.getElementById('demo-room-checklist-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const checkedItems = Array.from(
+      document.querySelectorAll('#demo-room-checklist-form input[name="demoChecklistItem"]:checked')
+    ).map((el) => el.value);
+    const doneFiles = (uploadQueues.checklist || []).filter((it) => it.status === 'done');
+    const res = submitDemoRoomChecklist(appState, sessionUser, {
+      track: activeChecklistTrack,
+      roomName: document.getElementById('demo-checklist-room')?.value || '',
+      date: document.getElementById('demo-checklist-date')?.value || '',
+      notes: document.getElementById('demo-checklist-notes')?.value || '',
+      checkedItems,
+      attachments: doneFiles,
+    });
+    if (!res.ok) {
+      showToast(res.error, 'error');
+      return;
+    }
+    appState = res.state;
+    uploadQueues.checklist = [];
+    showToast('Room Checklist (DEMO) saved locally.', 'success');
+    renderRoot({ preserveScroll: true });
+  });
+}
+
 /* ==================== STAFF DASHBOARD ==================== */
 function renderStaffDashboard() {
   const emp = appState.employees.find(
@@ -2106,6 +2531,7 @@ function renderStaffDashboard() {
     }
 
     ${canApplyLeave ? renderApplyLeaveSection(myLeaves) : ''}
+    ${renderRoomChecklistDemoSection()}
 
     ${renderAttendanceStatusLogSection(showStatusLog, true)}
     ${renderAntiSpoofAuditLogSection(showAntiSpoof, true)}
@@ -2291,6 +2717,10 @@ function renderApplyLeaveSection(myLeaves) {
           <label for="leave-reason">${escapeHtml(tr('reasonLabel'))}</label>
           <input id="leave-reason" type="text" placeholder="${escapeHtml(tr('reasonPlaceholder'))}" required />
         </div>
+        <div class="form-group" style="margin-bottom:0;grid-column:span 2">
+          <label>Supporting Document / Prescription (Optional)</label>
+          ${renderUploadDropzoneHtml('leave', 'Attach Medical Note / Leave Proof (Optional)', 'PNG, JPG, WEBP or PDF • max 5 MB • Progress & Retry')}
+        </div>
         <div>
           <button
             id="leave-submit-btn"
@@ -2302,6 +2732,19 @@ function renderApplyLeaveSection(myLeaves) {
           </button>
         </div>
       </form>
+      <div id="staff-onboarding-card-preview">
+        ${renderStaffOnboardingCardHtml(
+          editingTarget || {
+            role: creatableRoles[0] || ROLES.STAFF,
+            department: 'Clinic Operations',
+            shiftStart: '09:30',
+            shiftEnd: '18:30',
+            weekOffDay: 'None',
+            joinDate: getLocalTodayYmd(),
+          }
+        )}
+      </div>
+      </div>
 
       <div class="table-wrap" style="margin-top:18px">
         <table>
@@ -2338,7 +2781,14 @@ function renderApplyLeaveSection(myLeaves) {
                   </td>
                   <td>${escapeHtml(lv.startDate)} → ${escapeHtml(lv.endDate)}</td>
                   <td>${lv.days}</td>
-                  <td>${escapeHtml(lv.reason)}</td>
+                  <td>
+                    ${escapeHtml(lv.reason)}
+                    ${
+                      Array.isArray(lv.attachments) && lv.attachments.length
+                        ? `<div style="font-size:0.72rem;color:#475569;margin-top:2px">📎 ${lv.attachments.map((a) => escapeHtml(a.name)).join(', ')}</div>`
+                        : ''
+                    }
+                  </td>
                   <td>
                     <span class="badge ${
                       lv.status === 'APPROVED'
@@ -2483,9 +2933,11 @@ function bindSelfLeaveFormEvent() {
     startEl?.addEventListener('change', syncDurationInputs);
     endEl?.addEventListener('change', syncDurationInputs);
     syncDurationInputs();
+    bindUploadDropzoneEvents('leave');
 
     leaveForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      const doneFiles = (uploadQueues.leave || []).filter((it) => it.status === 'done');
       const res = applyLeave(
         appState,
         sessionUser,
@@ -2497,6 +2949,7 @@ function bindSelfLeaveFormEvent() {
           endDate: document.getElementById('leave-end').value,
           days: document.getElementById('leave-days').value,
           reason: document.getElementById('leave-reason').value,
+          attachments: doneFiles,
         },
         getReferenceDateForActiveMonth()
       );
@@ -2505,6 +2958,7 @@ function bindSelfLeaveFormEvent() {
         return;
       }
       appState = res.state;
+      uploadQueues.leave = [];
       syncLiveAction('applyLeave', {
         empId: sessionUser.id,
         requestKind: res.leave.requestKind,
@@ -2585,6 +3039,19 @@ function renderAttendanceRequestSection() {
           <button id="att-req-submit-btn" type="submit" class="btn btn-primary btn-full">Submit Request</button>
         </div>
       </form>
+      <div id="staff-onboarding-card-preview">
+        ${renderStaffOnboardingCardHtml(
+          editingTarget || {
+            role: creatableRoles[0] || ROLES.STAFF,
+            department: 'Clinic Operations',
+            shiftStart: '09:30',
+            shiftEnd: '18:30',
+            weekOffDay: 'None',
+            joinDate: getLocalTodayYmd(),
+          }
+        )}
+      </div>
+      </div>
 
       <div class="table-wrap">
         <table>
@@ -2718,6 +3185,7 @@ function bindStaffEvents() {
   bindAttendancePunchEvents();
   bindAttendanceRequestEvents();
   bindSelfLeaveFormEvent();
+  bindRoomChecklistDemoEvents();
 }
 
 /* ==================== SHARED MANAGEMENT SECTIONS ==================== */
@@ -3036,7 +3504,14 @@ function renderLeaveApprovalSection(allowApprove) {
                   </td>
                   <td>${escapeHtml(lv.startDate)} → ${escapeHtml(lv.endDate)}</td>
                   <td>${lv.days}</td>
-                  <td>${escapeHtml(lv.reason)}</td>
+                  <td>
+                    ${escapeHtml(lv.reason)}
+                    ${
+                      Array.isArray(lv.attachments) && lv.attachments.length
+                        ? `<div style="font-size:0.72rem;color:#475569;margin-top:2px">📎 ${lv.attachments.map((a) => escapeHtml(a.name)).join(', ')}</div>`
+                        : ''
+                    }
+                  </td>
                   <td>
                     <span class="badge ${
                       lv.status === 'APPROVED'
@@ -3201,7 +3676,8 @@ function renderUserManagementSection(allowManage) {
       </div>
 
       <div class="card-body ${isSectionCollapsed(secId) ? 'is-collapsed' : ''}">
-      <form id="user-mgmt-form" class="form-grid" style="margin-bottom:18px">
+      <div class="user-mgmt-top-grid">
+      <form id="user-mgmt-form" class="form-grid" style="margin-bottom:0">
         <div class="form-group" style="margin-bottom:0">
           <label for="new-emp-id">${escapeHtml(tr('userIdLabel'))}</label>
           <input id="new-emp-id" type="text" value="${escapeHtml(editingTarget ? (editingTarget.displayId || editingTarget.id) : '')}" placeholder="e.g. EMP104" required />
@@ -3291,6 +3767,7 @@ function renderUserManagementSection(allowManage) {
             />
             <button type="button" class="pw-toggle-btn" data-toggle-pw="new-emp-password" aria-label="Show password" aria-pressed="false">Show</button>
           </div>
+          <div id="user-pw-strength-box" class="pw-strength-wrap"></div>
         </div>
         <div class="punch-actions">
           <span class="badge badge-role mono" title="Auto-assigned Employee ID">${escapeHtml(editingTarget ? getEmployeeDisplayCode(editingTarget, appState.employees) : generateNextEmpCode(appState.employees))}</span>
@@ -3308,6 +3785,19 @@ function renderUserManagementSection(allowManage) {
           }
         </div>
       </form>
+      <div id="staff-onboarding-card-preview">
+        ${renderStaffOnboardingCardHtml(
+          editingTarget || {
+            role: creatableRoles[0] || ROLES.STAFF,
+            department: 'Clinic Operations',
+            shiftStart: '09:30',
+            shiftEnd: '18:30',
+            weekOffDay: 'None',
+            joinDate: getLocalTodayYmd(),
+          }
+        )}
+      </div>
+      </div>
       ${
         (() => {
           if (!lastAddedOfferEmpId || !canActorIssueOfferLetter(sessionUser.role)) return '';
@@ -3939,6 +4429,45 @@ function bindSharedManagementEvents() {
     });
   }
 
+  bindPasswordStrengthWidget('new-emp-password', 'user-pw-strength-box');
+
+  const previewCardBox = document.getElementById('staff-onboarding-card-preview');
+  const syncOnboardingCardPreview = () => {
+    if (!previewCardBox) return;
+    const editingObj = editingUserId
+      ? appState.employees.find((e) => String(e.id).toLowerCase() === String(editingUserId).toLowerCase())
+      : null;
+    previewCardBox.innerHTML = renderStaffOnboardingCardHtml({
+      id: editingObj?.id || '',
+      empCode: editingObj?.empCode || '',
+      displayId: document.getElementById('new-emp-id')?.value.trim() || '',
+      name: document.getElementById('new-emp-name')?.value.trim() || '',
+      role: document.getElementById('new-emp-role')?.value || ROLES.STAFF,
+      department: document.getElementById('new-emp-dept')?.value.trim() || 'Clinic Operations',
+      shiftStart: document.getElementById('new-emp-shift-start')?.value || '09:30',
+      shiftEnd: document.getElementById('new-emp-shift-end')?.value || '18:30',
+      weekOffDay: document.getElementById('new-emp-weekoff')?.value || 'None',
+      joinDate: document.getElementById('new-emp-doj')?.value || getLocalTodayYmd(),
+    });
+  };
+  [
+    'new-emp-id',
+    'new-emp-name',
+    'new-emp-role',
+    'new-emp-dept',
+    'new-emp-shift-start',
+    'new-emp-shift-end',
+    'new-emp-weekoff',
+    'new-emp-doj',
+  ].forEach((fieldId) => {
+    const el = document.getElementById(fieldId);
+    if (el) {
+      el.addEventListener('input', syncOnboardingCardPreview);
+      el.addEventListener('change', syncOnboardingCardPreview);
+    }
+  });
+  deptChecks.forEach((cb) => cb.addEventListener('change', syncOnboardingCardPreview));
+
   document.getElementById('user-mgmt-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const isEditing = Boolean(editingUserId);
@@ -4342,6 +4871,7 @@ function renderManagementDashboard(role) {
     ${renderAntiSpoofAuditLogSection(allowAntiSpoof, false)}
     ${isTracked && myBalances ? renderLeaveBalanceSection(myBalances) : ''}
     ${isTracked ? renderApplyLeaveSection(myLeaves) : ''}
+    ${renderRoomChecklistDemoSection()}
   `;
 }
 
@@ -4351,6 +4881,7 @@ function bindManagementEvents() {
   bindAttendanceRequestEvents();
   bindSelfLeaveFormEvent();
   bindSharedManagementEvents();
+  bindRoomChecklistDemoEvents();
 }
 
 /* ==================== SUPER ADMIN DASHBOARD ==================== */
@@ -4362,6 +4893,7 @@ function renderSuperAdminDashboard() {
     { id: 'users', label: tr('tabUsers'), target: 'user-mgmt' },
     { id: 'attStatus', label: tr('tabAttStatus'), target: 'att-status-log' },
     { id: 'antiSpoof', label: tr('tabAntiSpoof'), target: 'anti-spoof-log' },
+    { id: 'checklist', label: 'Checklist (DEMO)', target: 'room-checklist-demo' },
     { id: 'settings', label: tr('tabSettings'), target: 'geofence-settings' },
     { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
   ];
@@ -4383,6 +4915,8 @@ function renderSuperAdminDashboard() {
     bodyHtml = renderAttendanceStatusLogSection(true, false);
   } else if (activeTab === 'antiSpoof') {
     bodyHtml = renderAntiSpoofAuditLogSection(true, false);
+  } else if (activeTab === 'checklist') {
+    bodyHtml = renderRoomChecklistDemoSection();
   } else if (activeTab === 'settings') {
     bodyHtml = `${renderHolidayManagerSection(true)}${renderGeofenceEditorSection(true, true)}`;
   } else if (activeTab === 'all') {
@@ -4391,6 +4925,7 @@ function renderSuperAdminDashboard() {
       ${renderLeaveApprovalSection(true)}
       ${renderSalaryCutReportSection(true)}
       ${renderUserManagementSection(true)}
+      ${renderRoomChecklistDemoSection()}
       ${renderAttendanceStatusLogSection(true, false)}
       ${renderAntiSpoofAuditLogSection(true, false)}
       ${renderHolidayManagerSection(true)}
@@ -4435,6 +4970,7 @@ function bindSuperAdminEvents() {
   bindDashboardCommonEvents();
   bindAttendancePunchEvents();
   bindSharedManagementEvents();
+  bindRoomChecklistDemoEvents();
 
   document.getElementById('super-admin-creds-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -4800,6 +5336,7 @@ function initApp() {
       errEl.textContent = '';
       errEl.classList.add('hidden');
     }
+    bindPasswordStrengthWidget('cp-new-pw', 'cp-pw-strength-box');
     modal?.classList.remove('hidden');
   });
 
@@ -4882,7 +5419,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=37', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=39', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

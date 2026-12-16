@@ -9,6 +9,7 @@ import {
   ATTENDANCE_TRACKED_ROLES,
   DEFAULT_VISIBILITY_CONFIG,
   DEFAULT_GEOFENCE_CONFIG,
+  DEFAULT_ROOM_CHECKLIST_TEMPLATES,
   buildDefaultNationalHolidaysForYear,
   buildDemoSeedState,
 } from '../js/config.js';
@@ -76,6 +77,10 @@ import {
   formatReviewedByDisplay,
   buildMonthlyGraceMap,
   calculateSalarySlipBreakdown,
+  estimatePasswordStrength,
+  suggestStrongPassword,
+  validateUploadAttachmentFile,
+  buildStaffProfileCardSummary,
 } from '../js/leave-engine.js';
 import {
   loginStandard,
@@ -98,6 +103,7 @@ import {
   submitAttendanceRequest,
   reviewAttendanceRequest,
   overrideAttendanceStatus,
+  submitDemoRoomChecklist,
   addUser,
   editUser,
   updateUserSalary,
@@ -687,7 +693,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v37'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v39'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1104,7 +1110,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=37"));
+  assert.ok(appJs.includes("./leave-engine.js?v=39"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1343,14 +1349,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v37'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v39'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=37') && appJs.includes('./leave-engine.js?v=37'));
+  assert.ok(appJs.includes('./sw.js?v=39') && appJs.includes('./leave-engine.js?v=39'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1933,6 +1939,91 @@ function runTests() {
   assert.equal(appJs.includes('leave-history-month-select'), false);
   assert.equal(appJs.includes('att-req-month-select'), false);
   assert.ok(appJs.includes('loginLangManuallyChosen'));
+
+  // 22. Room Checklist (DEMO), Upload Validation/Attachments, Password Strength & Staff Onboarding Card (v39)
+  assert.ok(DEFAULT_ROOM_CHECKLIST_TEMPLATES.THERAPIST.length >= 3);
+  assert.ok(DEFAULT_ROOM_CHECKLIST_TEMPLATES.NURSE.length >= 3);
+  assert.ok(DEFAULT_ROOM_CHECKLIST_TEMPLATES.THERAPIST.every((s) => s.includes('DEMO')));
+  assert.ok(DEFAULT_ROOM_CHECKLIST_TEMPLATES.NURSE.every((s) => s.includes('DEMO')));
+
+  const badUploadType = validateUploadAttachmentFile({ name: 'virus.exe', size: 1024 });
+  assert.equal(badUploadType.ok, false);
+  const tooBigUpload = validateUploadAttachmentFile({ name: 'scan.pdf', size: 6 * 1024 * 1024 });
+  assert.equal(tooBigUpload.ok, false);
+  const okUpload = validateUploadAttachmentFile({ name: 'room-proof.jpg', size: 256000 });
+  assert.equal(okUpload.ok, true);
+  assert.equal(okUpload.ext, 'jpg');
+
+  const demoSeedV39 = buildDemoSeedState(refDate);
+  const v39Staff = demoSeedV39.employees[0];
+  const chkFail = submitDemoRoomChecklist(demoSeedV39, v39Staff, {
+    track: 'THERAPIST',
+    roomName: 'Room 1',
+    date: '2026-12-11',
+    checkedItems: [],
+  });
+  assert.equal(chkFail.ok, false);
+  const chkOk = submitDemoRoomChecklist(demoSeedV39, v39Staff, {
+    track: 'NURSE',
+    roomName: 'Procedure Suite A (DEMO)',
+    date: '2026-12-11',
+    checkedItems: [DEFAULT_ROOM_CHECKLIST_TEMPLATES.NURSE[0]],
+    attachments: [{ id: 'UP-1', name: 'trolley.png', sizeLabel: '250 KB', ext: 'png' }],
+  });
+  assert.equal(chkOk.ok, true);
+  assert.equal(chkOk.checklist.status, 'DEMO_RECORDED');
+  assert.equal(chkOk.checklist.attachments.length, 1);
+  assert.equal(chkOk.state.roomChecklists[0].roomName, 'Procedure Suite A (DEMO)');
+
+  const attLeaveRes = applyLeave(
+    chkOk.state,
+    v39Staff,
+    {
+      requestKind: 'REGULAR',
+      durationMode: 'FULL',
+      type: 'LWP',
+      startDate: '2026-12-30',
+      endDate: '2026-12-30',
+      days: '1',
+      reason: 'Personal errand with proof',
+      attachments: [{ id: 'UP-2', name: 'note.pdf', sizeLabel: '120 KB', ext: 'pdf' }],
+    },
+    refDate
+  );
+  assert.equal(attLeaveRes.ok, true, attLeaveRes.error || 'attLeaveRes failed');
+  assert.equal(attLeaveRes.leave.attachments.length, 1);
+  assert.equal(attLeaveRes.leave.attachments[0].name, 'note.pdf');
+
+  const weakPw = estimatePasswordStrength('123456');
+  assert.equal(weakPw.level, 0);
+  assert.equal(weakPw.common, true);
+  const strongGen = suggestStrongPassword();
+  const strongCheck = estimatePasswordStrength(strongGen);
+  assert.equal(strongCheck.level, 4);
+  assert.equal(strongCheck.missing.length, 0);
+
+  const cardPreview = buildStaffProfileCardSummary(
+    {
+      displayId: 'neha@dermaredefined',
+      name: 'Neha Verma',
+      role: ROLES.COORDINATOR,
+      department: 'Clinic Staff Coordinator, Front Desk',
+      shiftStart: '10:00',
+      shiftEnd: '19:00',
+      weekOffDay: 'Sunday',
+      joinDate: '2026-12-11',
+    },
+    state.employees
+  );
+  assert.equal(cardPreview.initials, 'NV');
+  assert.equal(cardPreview.shiftLabel, '10:00 – 19:00');
+  assert.equal(cardPreview.weekOffDay, 'Sunday');
+  assert.deepEqual(cardPreview.departments, ['Clinic Staff Coordinator', 'Front Desk']);
+
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('cp-pw-strength-box') && indexHtml.includes('js/app.js?v=39'));
+  assert.ok(appJs.includes('renderRoomChecklistDemoSection') && appJs.includes('room-checklist-demo') && appJs.includes('user-pw-strength-box') && appJs.includes('staff-onboarding-card-preview'));
+  assert.ok(css.includes('.demo-pill-badge') && css.includes('.upload-dropzone') && css.includes('.pw-strength-wrap') && css.includes('.staff-profile-card'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
     const content = fs.readFileSync(path.join(rootDir, 'js', jsFile), 'utf8');

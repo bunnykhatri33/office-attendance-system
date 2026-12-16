@@ -483,6 +483,19 @@ function pad2(n) {
   return String(n).padStart(2, '0');
 }
 
+export const DEFAULT_ROOM_CHECKLIST_TEMPLATES = {
+  THERAPIST: [
+    'Treatment Room 1–3 sanitised & fresh bedsheet laid (DEMO)',
+    'Hydra / RF / Steamer handpieces cleaned & tested (DEMO)',
+    'Cotton pads, bowls, serums & consumables stocked (DEMO)',
+  ],
+  NURSE: [
+    'Procedure trolley & clinical instruments sterilised (DEMO)',
+    'Vitals monitor, emergency kit & sharps container checked (DEMO)',
+    'Patient prep station & consent forms arranged (DEMO)',
+  ],
+};
+
 export function buildDefaultSuperAdminAuth() {
   return {
     id: 'jatinkhatri119@gmail.com',
@@ -507,6 +520,7 @@ export function buildEmptyLiveState() {
     auditLogs: [],
     leaves: [],
     attendanceRequests: [],
+    roomChecklists: [],
   };
 }
 
@@ -908,5 +922,6 @@ export function buildDemoSeedState(referenceDate = new Date()) {
     auditLogs,
     leaves,
     attendanceRequests: [],
+    roomChecklists: [],
   };
 }
