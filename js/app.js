@@ -6,12 +6,12 @@ import {
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
   DEFAULT_ROOM_CHECKLIST_TEMPLATES,
-} from './config.js?v=39';
+} from './config.js?v=40';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=39';
+} from './i18n.js?v=40';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -73,7 +73,7 @@ import {
   validateUploadAttachmentFile,
   formatUploadSize,
   buildStaffProfileCardSummary,
-} from './leave-engine.js?v=39';
+} from './leave-engine.js?v=40';
 import {
   loadState,
   saveState,
@@ -110,7 +110,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=39';
+} from './storage.js?v=40';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -1300,15 +1300,22 @@ function renderRoot(renderOpts = {}) {
   );
 
   const container = document.getElementById('dashboard-content');
-  if (sessionUser.role === ROLES.STAFF) {
-    container.innerHTML = renderStaffDashboard();
-    bindStaffEvents();
-  } else if (sessionUser.role === ROLES.SUPER_ADMIN) {
-    container.innerHTML = renderSuperAdminDashboard();
-    bindSuperAdminEvents();
-  } else {
-    container.innerHTML = renderManagementDashboard(sessionUser.role);
-    bindManagementEvents(sessionUser.role);
+  if (container) {
+    try {
+      if (sessionUser.role === ROLES.STAFF) {
+        container.innerHTML = renderStaffDashboard();
+        bindStaffEvents();
+      } else if (sessionUser.role === ROLES.SUPER_ADMIN) {
+        container.innerHTML = renderSuperAdminDashboard();
+        bindSuperAdminEvents();
+      } else {
+        container.innerHTML = renderManagementDashboard(sessionUser.role);
+        bindManagementEvents(sessionUser.role);
+      }
+    } catch (err) {
+      console.error('Dashboard render error:', err);
+      container.innerHTML = `<div class="alert alert-error" style="margin:16px 0"><strong>Unable to render section cleanly:</strong> ${escapeHtml(err?.message || 'Unexpected error')}</div>`;
+    }
   }
 
   if (renderOpts.scrollTargetSectionId) {
@@ -2286,10 +2293,11 @@ function renderStaffOnboardingCardHtml(empInput = {}) {
 }
 
 function renderRoomChecklistDemoSection() {
+  try {
   const secId = 'room-checklist-demo';
   const navCls = getSectionNavClass('punch');
   const track = activeChecklistTrack === 'NURSE' ? 'NURSE' : 'THERAPIST';
-  const items = DEFAULT_ROOM_CHECKLIST_TEMPLATES[track] || [];
+  const items = DEFAULT_ROOM_CHECKLIST_TEMPLATES?.[track] || [];
   const logs = Array.isArray(appState.roomChecklists) ? appState.roomChecklists : [];
   const today = getLocalTodayYmd();
 
@@ -2397,9 +2405,14 @@ function renderRoomChecklistDemoSection() {
       </div>
     </section>
   `;
+  } catch (err) {
+    console.error('Room checklist render error:', err);
+    return '';
+  }
 }
 
 function bindRoomChecklistDemoEvents() {
+  try {
   document.querySelectorAll('[data-checklist-track]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -2433,6 +2446,9 @@ function bindRoomChecklistDemoEvents() {
     showToast('Room Checklist (DEMO) saved locally.', 'success');
     renderRoot({ preserveScroll: true });
   });
+  } catch (err) {
+    console.error('Room checklist bind error:', err);
+  }
 }
 
 /* ==================== STAFF DASHBOARD ==================== */
@@ -2732,19 +2748,6 @@ function renderApplyLeaveSection(myLeaves) {
           </button>
         </div>
       </form>
-      <div id="staff-onboarding-card-preview">
-        ${renderStaffOnboardingCardHtml(
-          editingTarget || {
-            role: creatableRoles[0] || ROLES.STAFF,
-            department: 'Clinic Operations',
-            shiftStart: '09:30',
-            shiftEnd: '18:30',
-            weekOffDay: 'None',
-            joinDate: getLocalTodayYmd(),
-          }
-        )}
-      </div>
-      </div>
 
       <div class="table-wrap" style="margin-top:18px">
         <table>
@@ -3039,19 +3042,6 @@ function renderAttendanceRequestSection() {
           <button id="att-req-submit-btn" type="submit" class="btn btn-primary btn-full">Submit Request</button>
         </div>
       </form>
-      <div id="staff-onboarding-card-preview">
-        ${renderStaffOnboardingCardHtml(
-          editingTarget || {
-            role: creatableRoles[0] || ROLES.STAFF,
-            department: 'Clinic Operations',
-            shiftStart: '09:30',
-            shiftEnd: '18:30',
-            weekOffDay: 'None',
-            joinDate: getLocalTodayYmd(),
-          }
-        )}
-      </div>
-      </div>
 
       <div class="table-wrap">
         <table>
@@ -5419,7 +5409,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=39', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=40', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

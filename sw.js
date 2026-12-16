@@ -1,22 +1,22 @@
-const CACHE_NAME = 'derma-attendance-pwa-v39';
+const CACHE_NAME = 'derma-attendance-pwa-v40';
 
 const APP_SHELL_ASSETS = [
   './',
   './index.html',
   './manifest.json',
-  './css/styles.css?v=39',
-  './js/app.js?v=39',
-  './js/config.js?v=39',
-  './js/crypto.js?v=39',
-  './js/i18n.js?v=39',
-  './js/leave-engine.js?v=39',
-  './js/storage.js?v=39',
+  './css/styles.css?v=40',
+  './js/app.js?v=40',
+  './js/config.js?v=40',
+  './js/crypto.js?v=40',
+  './js/i18n.js?v=40',
+  './js/leave-engine.js?v=40',
+  './js/storage.js?v=40',
   './icons/logo.png?v=17',
-  './icons/icon-192.png?v=39',
+  './icons/icon-192.png?v=40',
   './icons/icon-maskable-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png?v=39',
+  './icons/apple-touch-icon.png?v=40',
 ];
 
 function isBypassRequest(req, url) {
@@ -42,15 +42,16 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((oldKey) => caches.delete(oldKey))
+    caches.keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((oldKey) => caches.delete(oldKey))
+        )
       )
-    )
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {

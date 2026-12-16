@@ -693,7 +693,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v39'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v40'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1110,7 +1110,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=39"));
+  assert.ok(appJs.includes("./leave-engine.js?v=40"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1349,14 +1349,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v39'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v40'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=39') && appJs.includes('./leave-engine.js?v=39'));
+  assert.ok(appJs.includes('./sw.js?v=40') && appJs.includes('./leave-engine.js?v=40'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -2021,8 +2021,10 @@ function runTests() {
   assert.deepEqual(cardPreview.departments, ['Clinic Staff Coordinator', 'Front Desk']);
 
   const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
-  assert.ok(indexHtml.includes('cp-pw-strength-box') && indexHtml.includes('js/app.js?v=39'));
+  assert.ok(indexHtml.includes('cp-pw-strength-box') && indexHtml.includes('js/app.js?v=40'));
   assert.ok(appJs.includes('renderRoomChecklistDemoSection') && appJs.includes('room-checklist-demo') && appJs.includes('user-pw-strength-box') && appJs.includes('staff-onboarding-card-preview'));
+  assert.equal((appJs.match(/id="staff-onboarding-card-preview"/g) || []).length, 1);
+  assert.ok(appJs.includes('Unable to render section cleanly:'));
   assert.ok(css.includes('.demo-pill-badge') && css.includes('.upload-dropzone') && css.includes('.pw-strength-wrap') && css.includes('.staff-profile-card'));
 
   for (const jsFile of ['app.js', 'config.js', 'crypto.js', 'i18n.js', 'leave-engine.js', 'storage.js']) {
