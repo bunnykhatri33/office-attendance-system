@@ -2088,6 +2088,28 @@ th {
   cursor: pointer;
 }
 
+.checklist-review-items {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  display: grid;
+  gap: 2px;
+  font-size: 0.78rem;
+  color: #1e293b;
+}
+
+.checklist-proof-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  margin: 2px 4px 2px 0;
+  border-radius: 999px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
 /* Upload Dropzone & Queue (file-upload-web inspired) */
 .upload-dropzone {
   border: 2px dashed #60a5fa;

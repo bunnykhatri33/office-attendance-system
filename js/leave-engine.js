@@ -3,7 +3,7 @@ import {
   LEAVE_POLICY,
   DEFAULT_SHIFT,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
-} from './config.js?v=40';
+} from './config.js?v=41';
 
 const SALARY_ROLE_RANK = {
   [ROLES.STAFF]: 1,
@@ -2286,4 +2286,50 @@ export function buildStaffProfileCardSummary(empOrInput = {}, allEmployees = [])
     joinDate,
     joinDateFormatted: formatOrdinalLongDate(joinDate),
   };
+}
+
+export const CHECKLIST_TRACK_LABELS = {
+  THERAPIST: 'Therapist',
+  NURSE: 'Nurse',
+  HOUSEKEEPING: 'Housekeeping',
+};
+
+export function getAllowedChecklistTracksForUser(userOrRole, department = '') {
+  const role =
+    userOrRole && typeof userOrRole === 'object'
+      ? String(userOrRole.role || '').trim()
+      : String(userOrRole || '').trim();
+  const dept =
+    userOrRole && typeof userOrRole === 'object'
+      ? String(userOrRole.department || '').trim()
+      : String(department || '').trim();
+  const combined = `${role} ${dept}`.toLowerCase();
+  const tracks = [];
+  if (/\btherapist\b|skin\s*therapist|senior\s*therapist/.test(combined)) {
+    tracks.push('THERAPIST');
+  }
+  if (/\bnurse\b/.test(combined)) {
+    tracks.push('NURSE');
+  }
+  if (/house\s*keep|housekeeping/.test(combined)) {
+    tracks.push('HOUSEKEEPING');
+  }
+  return tracks;
+}
+
+export function getChecklistAccessMode(userOrRole, department = '') {
+  if (!userOrRole) return 'none';
+  const role =
+    userOrRole && typeof userOrRole === 'object'
+      ? String(userOrRole.role || '').trim()
+      : String(userOrRole || '').trim();
+  if ((SALARY_ROLE_RANK[role] || 0) >= (SALARY_ROLE_RANK[ROLES.MANAGER] || 3)) {
+    return 'review';
+  }
+  const tracks = getAllowedChecklistTracksForUser(userOrRole, department);
+  return tracks.length > 0 ? 'submit' : 'none';
+}
+
+export function canActorViewChecklistSection(userOrRole, department = '') {
+  return getChecklistAccessMode(userOrRole, department) !== 'none';
 }

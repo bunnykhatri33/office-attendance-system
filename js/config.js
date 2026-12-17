@@ -494,6 +494,11 @@ export const DEFAULT_ROOM_CHECKLIST_TEMPLATES = {
     'Vitals monitor, emergency kit & sharps container checked (DEMO)',
     'Patient prep station & consent forms arranged (DEMO)',
   ],
+  HOUSEKEEPING: [
+    'Reception, lobby & treatment rooms swept, mopped & sanitised (DEMO)',
+    'Washrooms, mirrors, glass doors & touchpoints disinfected (DEMO)',
+    'Dustbins emptied, bio-waste lined & fresh linen/water stocked (DEMO)',
+  ],
 };
 
 export function buildDefaultSuperAdminAuth() {

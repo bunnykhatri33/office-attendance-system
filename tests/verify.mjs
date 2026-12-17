@@ -81,6 +81,9 @@ import {
   suggestStrongPassword,
   validateUploadAttachmentFile,
   buildStaffProfileCardSummary,
+  getAllowedChecklistTracksForUser,
+  getChecklistAccessMode,
+  canActorViewChecklistSection,
 } from '../js/leave-engine.js';
 import {
   loginStandard,
@@ -693,7 +696,7 @@ function runTests() {
   }
   const swJs = fs.readFileSync(path.join(rootDir, 'sw.js'), 'utf8');
   assert.ok(swJs.includes('APP_SHELL_ASSETS'));
-  assert.ok(swJs.includes('derma-attendance-pwa-v40'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v41'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '192x192'));
   assert.ok(manifest.icons.some((i) => i.purpose === 'maskable' && i.sizes === '512x512'));
   assert.equal(fs.existsSync(path.join(rootDir, 'icons', 'logo.png')), true);
@@ -1110,7 +1113,7 @@ function runTests() {
   }
   assert.equal(appJs.includes('PAYSLIP / ATTENDANCE SUMMARY'), false);
   assert.ok(appJs.includes('prepareSalarySlipPrintFit') && appJs.includes('beforeprint') && appJs.includes('afterprint'));
-  assert.ok(appJs.includes("./leave-engine.js?v=40"));
+  assert.ok(appJs.includes("./leave-engine.js?v=41"));
   assert.ok(appJs.includes('icons/logo.png?v=17'));
   assert.ok(appJs.includes('Computer-generated statement; physical signature/stamp not required.'));
   assert.equal(formatSlipDesignation('Staff', 'Front Desk'), 'Front Desk');
@@ -1350,14 +1353,14 @@ function runTests() {
   assert.equal(weekdayCutWithLop.approvedLWP, 1.5);
   assert.equal(weekdayCutWithLop.salaryCutDays, 1.5);
 
-  assert.ok(swJs.includes('derma-attendance-pwa-v40'));
+  assert.ok(swJs.includes('derma-attendance-pwa-v41'));
   assert.ok(appJs.includes('btn-add-holiday') && appJs.includes('btn-load-default-holidays'));
   assert.ok(appJs.includes('new-emp-dob') && appJs.includes('new-emp-anniversary') && appJs.includes('new-emp-doj'));
   assert.ok(appJs.includes('buildLeaveTypeOptionsHtml') && appJs.includes('value="LWP"'));
   assert.equal(appJs.includes('<option value="BL"'), false);
   assert.equal(appJs.includes('<option value="AL"'), false);
   assert.ok(appJs.includes('resolveDayAttendanceCell('));
-  assert.ok(appJs.includes('./sw.js?v=40') && appJs.includes('./leave-engine.js?v=40'));
+  assert.ok(appJs.includes('./sw.js?v=41') && appJs.includes('./leave-engine.js?v=41'));
   assert.ok(css.includes('.code-nh') && css.includes('.code-bl') && css.includes('.code-al'));
   assert.ok(codeGs.includes('handleUpdateHolidays_') && codeGs.includes('handleGetSalaryCutReport_'));
 
@@ -1957,14 +1960,54 @@ function runTests() {
 
   const demoSeedV39 = buildDemoSeedState(refDate);
   const v39Staff = demoSeedV39.employees[0];
-  const chkFail = submitDemoRoomChecklist(demoSeedV39, v39Staff, {
+  const nurseActor = { id: 'nurse1', empCode: 'EMP013', name: 'Anita', role: ROLES.STAFF, department: 'Nurse' };
+  const therapistActor = { id: 'ther1', empCode: 'EMP001', name: 'Sawan', role: ROLES.STAFF, department: 'Skin Therapist' };
+  const houseActor = { id: 'hk1', empCode: 'EMP017', name: 'Satya', role: ROLES.STAFF, department: 'Housekeeping' };
+  const frontDeskActor = { id: 'fd1', empCode: 'EMP006', name: 'Jatin', role: ROLES.STAFF, department: 'Front Desk' };
+  const plainCoordActor = { id: 'crd1', empCode: 'EMP099', name: 'Coord', role: ROLES.COORDINATOR, department: 'Clinic Staff Coordinator' };
+  const mgrActor = { id: 'mgr1', empCode: 'EMP098', name: 'Mgr', role: ROLES.MANAGER, department: 'Manager' };
+  const srMgrActor = { id: 'sm1', empCode: 'EMP097', name: 'SrMgr', role: ROLES.SENIOR_MANAGER, department: 'Senior Manager' };
+  const ownerActor = { id: 'own1', empCode: 'EMP096', name: 'Owner', role: ROLES.OWNER, department: 'Owner' };
+
+  assert.equal(getChecklistAccessMode(therapistActor), 'submit');
+  assert.deepEqual(getAllowedChecklistTracksForUser(therapistActor), ['THERAPIST']);
+  assert.equal(getChecklistAccessMode(nurseActor), 'submit');
+  assert.deepEqual(getAllowedChecklistTracksForUser(nurseActor), ['NURSE']);
+  assert.equal(getChecklistAccessMode(houseActor), 'submit');
+  assert.deepEqual(getAllowedChecklistTracksForUser(houseActor), ['HOUSEKEEPING']);
+  assert.equal(getChecklistAccessMode(frontDeskActor), 'none');
+  assert.equal(getChecklistAccessMode(plainCoordActor), 'none');
+  assert.equal(canActorViewChecklistSection(frontDeskActor), false);
+  assert.equal(canActorViewChecklistSection(plainCoordActor), false);
+  assert.equal(getChecklistAccessMode(mgrActor), 'review');
+  assert.equal(getChecklistAccessMode(srMgrActor), 'review');
+  assert.equal(getChecklistAccessMode(ownerActor), 'review');
+  assert.equal(getChecklistAccessMode({ role: ROLES.SUPER_ADMIN }), 'review');
+  assert.ok(DEFAULT_ROOM_CHECKLIST_TEMPLATES.HOUSEKEEPING.length >= 3);
+
+  const blockedFdChk = submitDemoRoomChecklist(demoSeedV39, frontDeskActor, {
+    track: 'THERAPIST',
+    roomName: 'Room 1',
+    date: '2026-12-11',
+    checkedItems: [DEFAULT_ROOM_CHECKLIST_TEMPLATES.THERAPIST[0]],
+  });
+  assert.equal(blockedFdChk.ok, false);
+  const blockedMgrChk = submitDemoRoomChecklist(demoSeedV39, mgrActor, {
+    track: 'THERAPIST',
+    roomName: 'Room 1',
+    date: '2026-12-11',
+    checkedItems: [DEFAULT_ROOM_CHECKLIST_TEMPLATES.THERAPIST[0]],
+  });
+  assert.equal(blockedMgrChk.ok, false);
+
+  const chkFail = submitDemoRoomChecklist(demoSeedV39, therapistActor, {
     track: 'THERAPIST',
     roomName: 'Room 1',
     date: '2026-12-11',
     checkedItems: [],
   });
   assert.equal(chkFail.ok, false);
-  const chkOk = submitDemoRoomChecklist(demoSeedV39, v39Staff, {
+  const chkOk = submitDemoRoomChecklist(demoSeedV39, nurseActor, {
     track: 'NURSE',
     roomName: 'Procedure Suite A (DEMO)',
     date: '2026-12-11',
@@ -1975,6 +2018,14 @@ function runTests() {
   assert.equal(chkOk.checklist.status, 'DEMO_RECORDED');
   assert.equal(chkOk.checklist.attachments.length, 1);
   assert.equal(chkOk.state.roomChecklists[0].roomName, 'Procedure Suite A (DEMO)');
+  const hkOk = submitDemoRoomChecklist(chkOk.state, houseActor, {
+    track: 'HOUSEKEEPING',
+    roomName: 'Lobby & Washrooms',
+    date: '2026-12-11',
+    checkedItems: [DEFAULT_ROOM_CHECKLIST_TEMPLATES.HOUSEKEEPING[0]],
+  });
+  assert.equal(hkOk.ok, true);
+  assert.equal(hkOk.checklist.track, 'HOUSEKEEPING');
 
   const attLeaveRes = applyLeave(
     chkOk.state,
@@ -2022,11 +2073,11 @@ function runTests() {
   assert.deepEqual(cardPreview.departments, ['Clinic Staff Coordinator', 'Front Desk']);
 
   const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
-  assert.ok(indexHtml.includes('cp-pw-strength-box') && indexHtml.includes('js/app.js?v=40'));
-  assert.ok(appJs.includes('renderRoomChecklistDemoSection') && appJs.includes('room-checklist-demo') && appJs.includes('user-pw-strength-box') && appJs.includes('staff-onboarding-card-preview'));
+  assert.ok(indexHtml.includes('cp-pw-strength-box') && indexHtml.includes('js/app.js?v=41'));
+  assert.ok(appJs.includes('renderRoomChecklistDemoSection') && appJs.includes('renderChecklistReviewSection') && appJs.includes('room-checklist-demo') && appJs.includes('user-pw-strength-box') && appJs.includes('staff-onboarding-card-preview'));
   assert.equal((appJs.match(/id="staff-onboarding-card-preview"/g) || []).length, 1);
   assert.ok(appJs.includes('Unable to render section cleanly:'));
-  assert.ok(css.includes('.demo-pill-badge') && css.includes('.upload-dropzone') && css.includes('.pw-strength-wrap') && css.includes('.staff-profile-card'));
+  assert.ok(css.includes('.demo-pill-badge') && css.includes('.upload-dropzone') && css.includes('.pw-strength-wrap') && css.includes('.staff-profile-card') && css.includes('.checklist-review-items'));
   assert.ok(appJs.includes("id: 'checklist'") && appJs.includes("tr('navChecklist')"));
   assert.ok(appJs.includes("activeMobileTab === 'checklist' ? renderRoomChecklistDemoSection() : ''"));
   assert.ok(appJs.includes("renderPasswordStrengthHtml('', 'new-emp-password')"));

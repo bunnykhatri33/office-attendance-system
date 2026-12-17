@@ -6,12 +6,12 @@ import {
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
   DEFAULT_ROOM_CHECKLIST_TEMPLATES,
-} from './config.js?v=40';
+} from './config.js?v=41';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=40';
+} from './i18n.js?v=41';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -73,7 +73,10 @@ import {
   validateUploadAttachmentFile,
   formatUploadSize,
   buildStaffProfileCardSummary,
-} from './leave-engine.js?v=40';
+  CHECKLIST_TRACK_LABELS,
+  getAllowedChecklistTracksForUser,
+  getChecklistAccessMode,
+} from './leave-engine.js?v=41';
 import {
   loadState,
   saveState,
@@ -110,7 +113,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=40';
+} from './storage.js?v=41';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -201,6 +204,7 @@ let activeMonthStr = getCurrentYearMonth();
 let activeReportPeriod = '1m';
 let activeLeaveTab = 'REGULAR';
 let activeChecklistTrack = 'THERAPIST';
+let activeChecklistReviewFilter = 'ALL';
 const uploadQueues = { leave: [], checklist: [] };
 let editingUserId = null;
 let editingSalaryUserId = null;
@@ -258,12 +262,13 @@ function getSectionNavClass(navGroup) {
 }
 
 function getMobileNavTabs(role, allowOwnerControls = false) {
+  const showChecklist = getChecklistAccessMode(sessionUser) !== 'none';
   if (role === ROLES.STAFF) {
     return [
       { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
       { id: 'punch', label: tr('navPunch'), target: 'punch-card' },
       { id: 'leaves', label: tr('navLeaves'), target: 'apply-leave-card' },
-      { id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' },
+      ...(showChecklist ? [{ id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' }] : []),
       { id: 'reports', label: tr('navReports'), target: 'staff-monthly-summary' },
     ];
   }
@@ -271,7 +276,7 @@ function getMobileNavTabs(role, allowOwnerControls = false) {
     return [
       { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
       { id: 'queue', label: tr('navQueue'), target: 'leave-approval-queue' },
-      { id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' },
+      ...(showChecklist ? [{ id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' }] : []),
       { id: 'reports', label: tr('navReports'), target: 'monthly-report' },
       ...(allowOwnerControls ? [{ id: 'controls', label: tr('navControls'), target: 'visibility-controls' }] : []),
     ];
@@ -280,7 +285,7 @@ function getMobileNavTabs(role, allowOwnerControls = false) {
     { id: 'all', label: tr('navAll'), target: 'dashboard-content' },
     { id: 'punch', label: tr('navPunch'), target: 'punch-card' },
     { id: 'leaves', label: tr('navLeaves'), target: 'apply-leave-card' },
-    { id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' },
+    ...(showChecklist ? [{ id: 'checklist', label: tr('navChecklist'), target: 'room-checklist-demo' }] : []),
     { id: 'queue', label: tr('navQueue'), target: 'leave-approval-queue' },
     { id: 'reports', label: tr('navReports'), target: 'monthly-report' },
   ];
@@ -2298,43 +2303,226 @@ function renderStaffOnboardingCardHtml(empInput = {}) {
   `;
 }
 
-function renderRoomChecklistDemoSection() {
-  try {
+function renderChecklistReviewSection() {
   const secId = 'room-checklist-demo';
-  const track = activeChecklistTrack === 'NURSE' ? 'NURSE' : 'THERAPIST';
-  const items = DEFAULT_ROOM_CHECKLIST_TEMPLATES?.[track] || [];
-  const logs = Array.isArray(appState.roomChecklists) ? appState.roomChecklists : [];
-  const today = getLocalTodayYmd();
+  const allLogs = Array.isArray(appState.roomChecklists) ? appState.roomChecklists : [];
+  const therapistCount = allLogs.filter((e) => e.track === 'THERAPIST').length;
+  const nurseCount = allLogs.filter((e) => e.track === 'NURSE').length;
+  const housekeepingCount = allLogs.filter((e) => e.track === 'HOUSEKEEPING').length;
+  const filterKey = ['ALL', 'THERAPIST', 'NURSE', 'HOUSEKEEPING'].includes(activeChecklistReviewFilter)
+    ? activeChecklistReviewFilter
+    : 'ALL';
+  const visibleLogs =
+    filterKey === 'ALL' ? allLogs : allLogs.filter((entry) => entry.track === filterKey);
 
   return `
-    <section class="card no-print" data-nav-group="checklist" data-section-id="${secId}" id="room-checklist-demo">
+    <section class="card no-print checklist-review-card" data-nav-group="checklist" data-section-id="${secId}" data-checklist-view="review" id="room-checklist-demo">
       <div class="card-header">
         <div>
           <h2 class="card-title">
-            Room / Treatment Checklist <span class="demo-pill-badge">DEMO</span>
+            Checklist Submissions Review <span class="demo-pill-badge">DEMO</span>
           </h2>
-          <p class="card-subtitle">Therapist &amp; Nurse room readiness checklist preview (DEMO — final role-wise rules coming soon).</p>
+          <p class="card-subtitle">Manager+ read-only oversight view — track Therapist, Nurse &amp; Housekeeping checklist submissions separately (DEMO).</p>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="grid-4 checklist-review-stats" style="margin-bottom:14px">
+          <div class="stat-card">
+            <div class="stat-label">Total Submitted</div>
+            <div class="stat-value">${allLogs.length}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Therapist Checklists</div>
+            <div class="stat-value" style="color:var(--primary)">${therapistCount}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Nurse Checklists</div>
+            <div class="stat-value" style="color:var(--success)">${nurseCount}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Housekeeping Checklists</div>
+            <div class="stat-value" style="color:#92400e">${housekeepingCount}</div>
+          </div>
+        </div>
+
+        <div class="checklist-track-tabs" role="tablist">
+          ${[
+            { id: 'ALL', label: `All (${allLogs.length})` },
+            { id: 'THERAPIST', label: `Therapist (${therapistCount})` },
+            { id: 'NURSE', label: `Nurse (${nurseCount})` },
+            { id: 'HOUSEKEEPING', label: `Housekeeping (${housekeepingCount})` },
+          ]
+            .map(
+              (tb) => `
+            <button type="button" class="nav-pill ${filterKey === tb.id ? 'active' : ''}" data-checklist-review-filter="${tb.id}">
+              ${escapeHtml(tb.label)}
+            </button>
+          `
+            )
+            .join('')}
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Staff Name &amp; ID</th>
+                <th>Track / Dept</th>
+                <th>Date &amp; Time</th>
+                <th>Room / Area</th>
+                <th>Checked Items &amp; Notes</th>
+                <th>Proof / Attachments</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                visibleLogs.length
+                  ? visibleLogs
+                      .map((entry) => {
+                        const empObj = (appState.employees || []).find(
+                          (e) => String(e.id || '').toLowerCase() === String(entry.empId || '').toLowerCase()
+                        );
+                        const empCode = entry.empCode || (empObj ? getEmployeeDisplayCode(empObj, appState.employees) : entry.empId);
+                        const timeLabel =
+                          entry.submittedTime ||
+                          (entry.timestamp
+                            ? new Date(entry.timestamp).toLocaleTimeString('en-IN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: true,
+                              })
+                            : '');
+                        const trackLabel = CHECKLIST_TRACK_LABELS[entry.track] || entry.track || 'Checklist';
+                        const itemsList = Array.isArray(entry.checkedItems) ? entry.checkedItems : [];
+                        const attachList = Array.isArray(entry.attachments) ? entry.attachments : [];
+                        return `
+                          <tr>
+                            <td>
+                              <strong>${escapeHtml(entry.empName || '-')}</strong>
+                              <div style="font-size:0.74rem;color:var(--text-muted)">${escapeHtml(empCode || '')}</div>
+                            </td>
+                            <td>
+                              <span class="badge badge-role">${escapeHtml(trackLabel)}</span>
+                              ${
+                                entry.department
+                                  ? `<div style="font-size:0.72rem;color:var(--text-muted);margin-top:2px">${escapeHtml(entry.department)}</div>`
+                                  : ''
+                              }
+                            </td>
+                            <td>
+                              <div>${escapeHtml(entry.date || '-')}</div>
+                              ${
+                                timeLabel
+                                  ? `<div style="font-size:0.74rem;color:var(--text-muted)">${escapeHtml(timeLabel)}</div>`
+                                  : ''
+                              }
+                            </td>
+                            <td>${escapeHtml(entry.roomName || '-')}</td>
+                            <td>
+                              <ul class="checklist-review-items">
+                                ${itemsList.map((it) => `<li>✓ ${escapeHtml(it)}</li>`).join('')}
+                              </ul>
+                              ${
+                                entry.notes
+                                  ? `<div style="font-size:0.75rem;color:#334155;margin-top:4px"><strong>Note:</strong> ${escapeHtml(entry.notes)}</div>`
+                                  : ''
+                              }
+                            </td>
+                            <td>
+                              ${
+                                attachList.length
+                                  ? attachList
+                                      .map(
+                                        (a) =>
+                                          `<div class="checklist-proof-pill">📎 ${escapeHtml(a.name)}${a.sizeLabel ? ` (${escapeHtml(a.sizeLabel)})` : ''}</div>`
+                                      )
+                                      .join('')
+                                  : '<span style="color:var(--text-muted)">—</span>'
+                              }
+                            </td>
+                            <td><span class="demo-pill-badge">DEMO</span></td>
+                          </tr>
+                        `;
+                      })
+                      .join('')
+                  : `<tr><td colspan="7" style="color:var(--text-muted)">No Therapist, Nurse, or Housekeeping checklist submissions found for this filter yet.</td></tr>`
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderRoomChecklistDemoSection() {
+  try {
+  const accessMode = getChecklistAccessMode(sessionUser);
+  if (accessMode === 'none') return '';
+  if (accessMode === 'review') {
+    return renderChecklistReviewSection();
+  }
+
+  const secId = 'room-checklist-demo';
+  const allowedTracks = getAllowedChecklistTracksForUser(sessionUser);
+  if (!allowedTracks.length) return '';
+  const track = allowedTracks.includes(activeChecklistTrack)
+    ? activeChecklistTrack
+    : allowedTracks[0];
+  activeChecklistTrack = track;
+  const trackLabel = CHECKLIST_TRACK_LABELS[track] || track;
+  const items = DEFAULT_ROOM_CHECKLIST_TEMPLATES?.[track] || [];
+  const empLower = String(sessionUser?.id || '').toLowerCase();
+  const logs = (Array.isArray(appState.roomChecklists) ? appState.roomChecklists : []).filter(
+    (entry) => String(entry.empId || '').toLowerCase() === empLower
+  );
+  const today = getLocalTodayYmd();
+  const defaultRoomVal =
+    track === 'NURSE'
+      ? 'Procedure Suite A (DEMO)'
+      : track === 'HOUSEKEEPING'
+      ? 'Reception, Washrooms & Common Area (DEMO)'
+      : 'Treatment Room 1 (DEMO)';
+
+  return `
+    <section class="card no-print" data-nav-group="checklist" data-section-id="${secId}" data-checklist-view="submit" id="room-checklist-demo">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">
+            ${escapeHtml(trackLabel)} Room Checklist <span class="demo-pill-badge">DEMO</span>
+          </h2>
+          <p class="card-subtitle">${escapeHtml(trackLabel)} daily room &amp; hygiene checklist (DEMO preview — saved locally for Manager+ review).</p>
         </div>
       </div>
       <div class="card-body">
         <div class="demo-notice-box">
-          <strong>DEMO Mode Notice:</strong> Yeh section abhi <strong>DEMO</strong> preview par hai — Therapist aur Nurse checklist entries local preview log mein save hoti hain. Kal final role-wise rules confirm hone ke baad live sheet sync connect kiya jayega.
+          <strong>DEMO Mode Notice:</strong> Yeh section abhi <strong>DEMO</strong> preview par hai — sirf Therapist, Nurse aur Housekeeping staff checklist fill kar sakte hain, aur Manager+ isko alag review section mein dekh sakte hain.
         </div>
 
-        <div class="checklist-track-tabs" role="tablist">
-          <button type="button" class="nav-pill ${track === 'THERAPIST' ? 'active' : ''}" data-checklist-track="THERAPIST">
-            Therapist Room Checklist (DEMO)
-          </button>
-          <button type="button" class="nav-pill ${track === 'NURSE' ? 'active' : ''}" data-checklist-track="NURSE">
-            Nurse Room Checklist (DEMO)
-          </button>
-        </div>
+        ${
+          allowedTracks.length > 1
+            ? `
+          <div class="checklist-track-tabs" role="tablist">
+            ${allowedTracks
+              .map(
+                (tk) => `
+              <button type="button" class="nav-pill ${track === tk ? 'active' : ''}" data-checklist-track="${escapeHtml(tk)}">
+                ${escapeHtml(CHECKLIST_TRACK_LABELS[tk] || tk)} Checklist (DEMO)
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        `
+            : `<div style="margin-bottom:10px"><span class="badge badge-role">Assigned Track: ${escapeHtml(trackLabel)}</span></div>`
+        }
 
         <form id="demo-room-checklist-form">
           <div class="form-grid" style="margin-bottom:10px">
             <div class="form-group" style="margin-bottom:0">
               <label for="demo-checklist-room">Room / Area</label>
-              <input id="demo-checklist-room" type="text" value="${track === 'NURSE' ? 'Procedure Suite A (DEMO)' : 'Treatment Room 1 (DEMO)'}" required />
+              <input id="demo-checklist-room" type="text" value="${escapeHtml(defaultRoomVal)}" required />
             </div>
             <div class="form-group" style="margin-bottom:0">
               <label for="demo-checklist-date">Date</label>
@@ -2389,7 +2577,7 @@ function renderRoomChecklistDemoSection() {
                         (entry) => `
                   <tr>
                     <td>${escapeHtml(entry.date)}</td>
-                    <td><strong>${escapeHtml(entry.track)}</strong></td>
+                    <td><strong>${escapeHtml(CHECKLIST_TRACK_LABELS[entry.track] || entry.track)}</strong></td>
                     <td>${escapeHtml(entry.roomName)}</td>
                     <td>${escapeHtml(entry.empName)}</td>
                     <td>${Array.isArray(entry.checkedItems) ? entry.checkedItems.length : 0} item(s)</td>
@@ -2415,6 +2603,14 @@ function renderRoomChecklistDemoSection() {
 
 function bindRoomChecklistDemoEvents() {
   try {
+  document.querySelectorAll('[data-checklist-review-filter]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      activeChecklistReviewFilter = btn.getAttribute('data-checklist-review-filter') || 'ALL';
+      renderRoot({ preserveScroll: true });
+    });
+  });
+
   document.querySelectorAll('[data-checklist-track]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
@@ -5412,7 +5608,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=40', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=41', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });

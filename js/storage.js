@@ -12,8 +12,8 @@ import {
   buildEmptyLiveState,
   buildDemoSeedState,
   buildDefaultHolidayLabelsMap,
-} from './config.js?v=40';
-import { hashPassword, verifyPasswordHash } from './crypto.js?v=40';
+} from './config.js?v=41';
+import { hashPassword, verifyPasswordHash } from './crypto.js?v=41';
 import {
   buildMonthlyGraceMap,
   calculateLeaveBalances,
@@ -24,12 +24,15 @@ import {
   evaluateShiftAttendanceStatus,
   evaluateShiftLateInfo,
   generateNextEmpCode,
+  getAllowedChecklistTracksForUser,
+  getChecklistAccessMode,
+  getEmployeeDisplayCode,
   isHolidayDate,
   isScheduledWeekOffDate,
   normalizeDateToYmd,
   parseHolidayDates,
   validateFixedOccasionLeave,
-} from './leave-engine.js?v=40';
+} from './leave-engine.js?v=41';
 
 const memoryStorage = new Map();
 
@@ -1752,7 +1755,25 @@ export function overrideAttendanceStatus(state, actor, overrideInput) {
 
 export function submitDemoRoomChecklist(state, sessionUser, entryInput = {}) {
   if (!sessionUser) return { ok: false, error: 'Not authenticated.' };
-  const track = entryInput.track === 'NURSE' ? 'NURSE' : 'THERAPIST';
+  const accessMode = getChecklistAccessMode(sessionUser);
+  if (accessMode !== 'submit') {
+    return {
+      ok: false,
+      error: 'Restricted: Only Therapist, Nurse, and Housekeeping staff can fill room checklists.',
+    };
+  }
+  const allowedTracks = getAllowedChecklistTracksForUser(sessionUser);
+  const rawTrack = String(entryInput.track || '').trim().toUpperCase();
+  const track =
+    rawTrack === 'NURSE' || rawTrack === 'HOUSEKEEPING' || rawTrack === 'THERAPIST'
+      ? rawTrack
+      : allowedTracks[0] || 'THERAPIST';
+  if (!allowedTracks.includes(track)) {
+    return {
+      ok: false,
+      error: `Restricted: Your role/department (${sessionUser.department || sessionUser.role}) cannot submit ${track} checklists.`,
+    };
+  }
   const roomName = String(entryInput.roomName || '').trim() || 'Treatment Room 1';
   const date = normalizeDateToYmd(entryInput.date || '') || new Date().toISOString().slice(0, 10);
   const checkedItems = Array.isArray(entryInput.checkedItems)
@@ -1774,22 +1795,30 @@ export function submitDemoRoomChecklist(state, sessionUser, entryInput = {}) {
     : [];
   const next = clone(state);
   if (!Array.isArray(next.roomChecklists)) next.roomChecklists = [];
+  const nowMs = Date.now();
   const record = {
-    id: `CHK-DEMO-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    id: `CHK-DEMO-${nowMs}-${Math.random().toString(36).slice(2, 5)}`,
     empId: String(sessionUser.id || '').toLowerCase(),
+    empCode: getEmployeeDisplayCode(sessionUser, next.employees || []),
     empName: String(sessionUser.name || sessionUser.id || 'Staff'),
     role: String(sessionUser.role || 'Staff'),
+    department: String(sessionUser.department || ''),
     track,
     roomName,
     date,
+    submittedTime: new Date(nowMs).toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }),
     checkedItems,
     notes,
     attachments,
     status: 'DEMO_RECORDED',
-    timestamp: Date.now(),
+    timestamp: nowMs,
   };
   next.roomChecklists.unshift(record);
-  if (next.roomChecklists.length > 40) next.roomChecklists = next.roomChecklists.slice(0, 40);
+  if (next.roomChecklists.length > 60) next.roomChecklists = next.roomChecklists.slice(0, 60);
   saveState(next);
   return { ok: true, state: next, checklist: record };
 }
