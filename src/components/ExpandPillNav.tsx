@@ -38,17 +38,24 @@ const TAB_ITEMS: Array<{
   { id: 'reports', labelKey: 'navReports', Icon: FileBarChart2 },
 ];
 
+/**
+ * Clamps offset relative to the bottom-center dock (bottom: 16px)
+ * so top >= 76px (never overlaps top header), bottom >= 16px (y <= 0),
+ * and left/right stay >= 12px inside viewport.
+ */
 function clampOffset(
   x: number,
   y: number,
   el: HTMLElement | null
 ): { x: number; y: number } {
   if (typeof window === 'undefined') return { x, y };
-  const pad = 12;
-  const w = el?.offsetWidth || 240;
+  const sidePad = 12;
+  const topSafePx = 76;
+  const bottomDockPx = 16;
+  const w = Math.min(el?.offsetWidth || 240, window.innerWidth - sidePad * 2);
   const h = el?.offsetHeight || 52;
-  const maxX = Math.max(0, (window.innerWidth - w) / 2 - pad);
-  const minY = -Math.max(0, window.innerHeight - h - 28);
+  const maxX = Math.max(0, (window.innerWidth - w) / 2 - sidePad);
+  const minY = -Math.max(0, window.innerHeight - h - topSafePx - bottomDockPx);
   return {
     x: Math.round(Math.max(-maxX, Math.min(maxX, x))),
     y: Math.round(Math.max(minY, Math.min(0, y))),
@@ -62,7 +69,6 @@ export function ExpandPillNav({
   checklistBadge,
 }: ExpandPillNavProps) {
   const navRef = useRef<HTMLElement>(null);
-  const dragMovedRef = useRef(false);
   const [expanded, setExpanded] = useState(false); // Compact by default
   const [offset, setOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
@@ -111,6 +117,7 @@ export function ExpandPillNav({
   };
 
   const resetPosition = () => {
+    setDragging(false);
     setOffset({ x: 0, y: 0 });
     try {
       window.localStorage.removeItem(NAV_POS_KEY);
@@ -119,44 +126,34 @@ export function ExpandPillNav({
     }
   };
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLElement>) => {
+  // Dragging is bound strictly to the drag handle so tab buttons & page scroll never conflict
+  const handleHandlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
+    e.preventDefault();
     const startX = e.clientX;
     const startY = e.clientY;
     const originX = offset.x;
     const originY = offset.y;
-    dragMovedRef.current = false;
+    setDragging(true);
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      if (!dragMovedRef.current && Math.hypot(dx, dy) > 5) {
-        dragMovedRef.current = true;
-        setDragging(true);
-      }
-      if (dragMovedRef.current) {
-        const clamped = clampOffset(originX + dx, originY + dy, navRef.current);
-        setOffset(clamped);
-      }
+      setOffset(clampOffset(originX + dx, originY + dy, navRef.current));
     };
 
     const onUp = (ev: PointerEvent) => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
-      if (dragMovedRef.current) {
-        const dx = ev.clientX - startX;
-        const dy = ev.clientY - startY;
-        const finalPos = clampOffset(originX + dx, originY + dy, navRef.current);
-        setOffset(finalPos);
-        try {
-          window.localStorage.setItem(NAV_POS_KEY, JSON.stringify(finalPos));
-        } catch {
-          // ignore
-        }
-        window.setTimeout(() => {
-          dragMovedRef.current = false;
-        }, 60);
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      const finalPos = clampOffset(originX + dx, originY + dy, navRef.current);
+      setOffset(finalPos);
+      try {
+        window.localStorage.setItem(NAV_POS_KEY, JSON.stringify(finalPos));
+      } catch {
+        // ignore
       }
       setDragging(false);
     };
@@ -175,7 +172,6 @@ export function ExpandPillNav({
       <motion.nav
         ref={navRef}
         aria-label="Primary portal navigation"
-        onPointerDown={handlePointerDown}
         animate={{
           x: offset.x,
           y: offset.y,
@@ -186,31 +182,32 @@ export function ExpandPillNav({
             ? { type: 'tween', duration: 0 }
             : { type: 'spring', stiffness: 380, damping: 28 }
         }
-        style={{ touchAction: 'none' }}
         className={`glass-surface-strong pointer-events-auto flex max-w-[calc(100vw-24px)] select-none items-center gap-1 rounded-full p-1.5 shadow-2xl ${
-          dragging ? 'cursor-grabbing ring-2 ring-indigo-500/40' : 'cursor-grab'
+          dragging ? 'ring-2 ring-indigo-500/40' : ''
         }`}
       >
-        {/* Drag Handle */}
-        <span
+        {/* Drag Handle (only element with touch-action: none) */}
+        <button
+          type="button"
+          onPointerDown={handleHandlePointerDown}
+          style={{ touchAction: 'none' }}
           title="Drag to reposition pill"
-          aria-hidden="true"
-          className="flex h-8 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-3)]"
+          aria-label="Drag handle to reposition navigation pill"
+          className={`flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-3)] transition hover:bg-indigo-500/10 hover:text-[var(--ink)] ${
+            dragging ? 'cursor-grabbing text-indigo-500' : 'cursor-grab'
+          }`}
         >
-          <GripVertical className="h-3.5 w-3.5" />
-        </span>
+          <GripVertical className="h-4 w-4" />
+        </button>
 
         {/* Compact Mode: Active Tab Pill Only */}
         {!expanded ? (
           <button
             type="button"
-            onClick={() => {
-              if (dragMovedRef.current) return;
-              toggleExpanded();
-            }}
+            onClick={toggleExpanded}
             aria-expanded={false}
             aria-label={`Current tab: ${tr(lang, activeItem.labelKey)}. Expand navigation`}
-            className="flex cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/30"
+            className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/30"
           >
             <ActiveIcon className="h-4 w-4 shrink-0" />
             <span className="whitespace-nowrap">{tr(lang, activeItem.labelKey)}</span>
@@ -221,7 +218,7 @@ export function ExpandPillNav({
             )}
           </button>
         ) : (
-          /* Expanded Mode: All 5 Tabs */
+          /* Expanded Mode: All 5 Tabs constrained inside max-w-[calc(100vw-24px)] */
           <AnimatePresence initial={false}>
             <motion.div
               key="expanded-tabs"
@@ -229,7 +226,7 @@ export function ExpandPillNav({
               animate={{ opacity: 1, width: 'auto' }}
               exit={{ opacity: 0, width: 0 }}
               transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-              className="flex items-center gap-0.5 overflow-x-auto"
+              className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto"
             >
               {TAB_ITEMS.map(({ id, labelKey, Icon }) => {
                 const isActive = activeTab === id;
@@ -238,10 +235,7 @@ export function ExpandPillNav({
                   <button
                     key={id}
                     type="button"
-                    onClick={() => {
-                      if (dragMovedRef.current) return;
-                      onChange(id);
-                    }}
+                    onClick={() => onChange(id)}
                     aria-current={isActive ? 'page' : undefined}
                     className="relative flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-2 text-xs font-semibold transition-colors focus:outline-none sm:px-3.5"
                     style={{
@@ -280,10 +274,7 @@ export function ExpandPillNav({
         {/* Expand / Collapse Toggle */}
         <button
           type="button"
-          onClick={() => {
-            if (dragMovedRef.current) return;
-            toggleExpanded();
-          }}
+          onClick={toggleExpanded}
           aria-expanded={expanded}
           aria-label={expanded ? 'Collapse navigation tabs' : 'Expand 5 navigation tabs'}
           title={expanded ? 'Compact pill' : 'Expand 5 tabs'}
@@ -297,14 +288,11 @@ export function ExpandPillNav({
           )}
         </button>
 
-        {/* Snap-back / Reset Position Button (shown when dragged) */}
+        {/* Snap-back / Reset Position Button */}
         {isMoved && (
           <button
             type="button"
-            onClick={() => {
-              if (dragMovedRef.current) return;
-              resetPosition();
-            }}
+            onClick={resetPosition}
             aria-label="Snap pill back to default bottom-center position"
             title="Snap back to center"
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-amber-500/15 text-amber-700 transition hover:bg-amber-500/25 dark:text-amber-300"
