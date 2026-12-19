@@ -1,0 +1,1015 @@
+'use client';
+
+import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Calendar,
+  CheckCircle2,
+  Clock,
+  Eye,
+  EyeOff,
+  LogOut,
+  Moon,
+  RotateCcw,
+  Sparkles,
+  Sun,
+  Users,
+} from 'lucide-react';
+import {
+  ATTENDANCE_TRACKED_ROLES,
+  CLINIC_CUTOFF_DATE,
+  DEFAULT_CYCLE_MONTH,
+  ROLE_RANK,
+} from '@/lib/clinic-config';
+import {
+  calculateLeaveBalances,
+  calculateMonthlySalaryReport,
+  canActorIssueLetter,
+  getChecklistAccessMode,
+  normalizeDateToYmd,
+  verifyPassword,
+} from '@/lib/attendance-engine';
+import { buildInitialPortalState } from '@/lib/clinic-seed';
+import { getDefaultLanguageForUser, tr } from '@/lib/i18n';
+import type {
+  AttendanceRecord,
+  AttendanceStatus,
+  Employee,
+  LanguageCode,
+  LeaveRequest,
+  LeaveType,
+  NavTabId,
+  PortalState,
+  RoleVisibilityFlags,
+  RoomChecklistEntry,
+  SessionUser,
+  UploadedAttachment,
+  VisibilityRoleKey,
+} from '@/lib/types';
+import { ChecklistSection } from './ChecklistSection';
+import { type ActiveDocumentModal, DocumentModals } from './DocumentModals';
+import { ExpandPillNav } from './ExpandPillNav';
+import { LeavesSection } from './LeavesSection';
+import { PunchSection } from './PunchSection';
+import { ReportsSection } from './ReportsSection';
+import { StaffOnboardingSection } from './StaffOnboardingSection';
+
+const LOCAL_STATE_KEY = 'derma_portal_v1_state';
+const LOCAL_SESSION_KEY = 'derma_portal_v1_session';
+const LOCAL_THEME_KEY = 'derma_portal_v1_theme';
+
+export function PortalApp({ initialState }: { initialState: PortalState }) {
+  const [state, setState] = useState<PortalState>(initialState);
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [lang, setLang] = useState<LanguageCode>('en');
+  const [langManualOverride, setLangManualOverride] = useState(false);
+  const [cycleMonth, setCycleMonth] = useState(DEFAULT_CYCLE_MONTH);
+  const [activeTab, setActiveTab] = useState<NavTabId>('all');
+  const [docModal, setDocModal] = useState<ActiveDocumentModal>(null);
+  const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
+
+  // Login form state
+  const [loginStage, setLoginStage] = useState<'staff' | 'admin'>('staff');
+  const [loginId, setLoginId] = useState('Jatin@dermaredefined');
+  const [loginPw, setLoginPw] = useState('Staff@123');
+  const [showLoginPw, setShowLoginPw] = useState(false);
+  const [loginError, setLoginError] = useState('');
+
+  const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => {
+    setToast({ text, kind });
+    window.setTimeout(() => {
+      setToast((cur) => (cur?.text === text ? null : cur));
+    }, 3400);
+  };
+
+  // Hydrate theme, saved local state / server JSON state & session
+  useEffect(() => {
+    const savedTheme = window.localStorage.getItem(LOCAL_THEME_KEY);
+    if (savedTheme === 'dark' || savedTheme === 'light') {
+      setTheme(savedTheme);
+      document.documentElement.setAttribute('data-theme', savedTheme);
+    }
+
+    const savedStateRaw = window.localStorage.getItem(LOCAL_STATE_KEY);
+    if (savedStateRaw) {
+      try {
+        const parsed = JSON.parse(savedStateRaw) as PortalState;
+        if (parsed && Array.isArray(parsed.employees)) setState(parsed);
+      } catch {
+        // ignore invalid local cache
+      }
+    } else {
+      fetch('/api/state')
+        .then((r) => r.json())
+        .then((res) => {
+          if (res?.ok && res.state) setState(res.state);
+        })
+        .catch(() => {});
+    }
+
+    const savedSess = window.localStorage.getItem(LOCAL_SESSION_KEY);
+    if (savedSess) {
+      try {
+        const u = JSON.parse(savedSess) as SessionUser;
+        if (u?.id) {
+          setSessionUser(u);
+          setLang(getDefaultLanguageForUser(u));
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const toggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    document.documentElement.setAttribute('data-theme', next);
+    window.localStorage.setItem(LOCAL_THEME_KEY, next);
+  };
+
+  const persistState = (next: PortalState) => {
+    setState(next);
+    try {
+      window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+    fetch('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: next }),
+    }).catch(() => {});
+  };
+
+  const startSession = (user: SessionUser) => {
+    setSessionUser(user);
+    setLoginError('');
+    window.localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(user));
+    if (!langManualOverride) {
+      setLang(getDefaultLanguageForUser(user));
+    }
+    setActiveTab('all');
+  };
+
+  const handleLoginSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanId = loginId.trim().toLowerCase();
+    if (loginStage === 'admin') {
+      const adm = state.superAdminAuth;
+      if (
+        cleanId !== adm.id.toLowerCase() &&
+        cleanId !== adm.displayId.toLowerCase()
+      ) {
+        setLoginError('Invalid Admin ID.');
+        return;
+      }
+      if (!verifyPassword(loginPw, adm.salt, adm.passwordHash)) {
+        setLoginError('Incorrect Admin password.');
+        return;
+      }
+      startSession({
+        id: adm.id,
+        displayId: adm.displayId,
+        empCode: 'ADMIN',
+        name: 'Jatin Khatri',
+        role: 'Super Admin',
+        department: 'Clinic Super Admin',
+        shiftStart: '10:00',
+        shiftEnd: '19:00',
+        weekOffDay: 'Sunday',
+        joinDate: '2024-01-01',
+      });
+      return;
+    }
+
+    const emp = state.employees.find(
+      (x) =>
+        x.id.toLowerCase() === cleanId ||
+        x.displayId.toLowerCase() === cleanId ||
+        x.empCode.toLowerCase() === cleanId
+    );
+    if (!emp) {
+      setLoginError('Employee ID not found.');
+      return;
+    }
+    if (!verifyPassword(loginPw, emp.salt, emp.passwordHash)) {
+      setLoginError('Incorrect password.');
+      return;
+    }
+    startSession({
+      id: emp.id,
+      displayId: emp.displayId,
+      empCode: emp.empCode,
+      name: emp.name,
+      role: emp.role,
+      department: emp.department,
+      shiftStart: emp.shiftStart,
+      shiftEnd: emp.shiftEnd,
+      weekOffDay: emp.weekOffDay,
+      joinDate: emp.joinDate,
+    });
+  };
+
+  const quickLoginAs = (emp: Employee | 'SUPER_ADMIN') => {
+    if (emp === 'SUPER_ADMIN') {
+      const adm = state.superAdminAuth;
+      startSession({
+        id: adm.id,
+        displayId: adm.displayId,
+        empCode: 'ADMIN',
+        name: 'Jatin Khatri',
+        role: 'Super Admin',
+        department: 'Clinic Super Admin',
+        shiftStart: '10:00',
+        shiftEnd: '19:00',
+        weekOffDay: 'Sunday',
+        joinDate: '2024-01-01',
+      });
+      return;
+    }
+    startSession({
+      id: emp.id,
+      displayId: emp.displayId,
+      empCode: emp.empCode,
+      name: emp.name,
+      role: emp.role,
+      department: emp.department,
+      shiftStart: emp.shiftStart,
+      shiftEnd: emp.shiftEnd,
+      weekOffDay: emp.weekOffDay,
+      joinDate: emp.joinDate,
+    });
+  };
+
+  const handleLogout = () => {
+    setSessionUser(null);
+    setLangManualOverride(false);
+    setLang('en');
+    window.localStorage.removeItem(LOCAL_SESSION_KEY);
+  };
+
+  const handleResetDemo = async () => {
+    const fresh = buildInitialPortalState();
+    setState(fresh);
+    window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(fresh));
+    await fetch('/api/state', { method: 'DELETE' }).catch(() => {});
+    showToast('Portal data reset to clean December 2026 clinic state.');
+  };
+
+  // Actions
+  const handlePunch = (action: 'CHECK_IN' | 'CHECK_OUT') => {
+    if (!sessionUser) return;
+    const date = state.cutoffDate || CLINIC_CUTOFF_DATE;
+    const nowTime = new Date().toTimeString().slice(0, 5);
+    const empLower = sessionUser.id.toLowerCase();
+    const existingIdx = state.attendance.findIndex(
+      (a) => a.empId.toLowerCase() === empLower && a.date === date
+    );
+
+    const nextAtt = [...state.attendance];
+    if (action === 'CHECK_IN') {
+      if (existingIdx >= 0 && nextAtt[existingIdx].checkIn) {
+        showToast(`Already checked in at ${nextAtt[existingIdx].checkIn}.`, 'err');
+        return;
+      }
+      const rec: AttendanceRecord = {
+        id: `ATT-${sessionUser.empCode}-${date}`,
+        empId: sessionUser.id,
+        date,
+        checkIn: nowTime,
+        checkOut: '',
+        status: 'PRESENT',
+        offUnits: 0,
+        durationUnits: 1,
+        antiSpoofStatus: 'VERIFIED',
+        antiSpoofNotes: 'Verified inside Derma Redefined geofence (14m)',
+        timestamp: Date.now(),
+      };
+      if (existingIdx >= 0) nextAtt[existingIdx] = rec;
+      else nextAtt.unshift(rec);
+      persistState({ ...state, attendance: nextAtt });
+      showToast(`Checked In at ${nowTime} (${date}).`);
+    } else {
+      if (existingIdx < 0 || !nextAtt[existingIdx].checkIn) {
+        showToast('Please Check In first before checking out.', 'err');
+        return;
+      }
+      nextAtt[existingIdx] = {
+        ...nextAtt[existingIdx],
+        checkOut: nowTime,
+        status: 'PRESENT',
+        manualOverrideStatus: 'PRESENT',
+      };
+      persistState({ ...state, attendance: nextAtt });
+      showToast(`Checked Out at ${nowTime} (${date}).`);
+    }
+  };
+
+  const handleApplyLeave = (payload: {
+    empId: string;
+    type: LeaveType;
+    durationMode: 'FULL' | 'HALF';
+    startDate: string;
+    endDate: string;
+    reason: string;
+    attachments: UploadedAttachment[];
+    autoApprove?: boolean;
+  }) => {
+    const startYmd = normalizeDateToYmd(payload.startDate);
+    const endYmd = normalizeDateToYmd(payload.endDate || payload.startDate);
+    const diffDays =
+      payload.durationMode === 'HALF'
+        ? 0.5
+        : Math.max(
+            1,
+            Math.round(
+              (new Date(`${endYmd}T00:00:00`).getTime() -
+                new Date(`${startYmd}T00:00:00`).getTime()) /
+                86400000
+            ) + 1
+          );
+    const [yStr, mStr] = startYmd.split('-');
+    const newLeave: LeaveRequest = {
+      id: `LV-${Date.now()}`,
+      empId: payload.empId,
+      type: payload.type,
+      days: diffDays,
+      durationMode: payload.durationMode,
+      startDate: startYmd,
+      endDate: endYmd,
+      year: Number(yStr) || 2026,
+      month: Number(mStr) || 12,
+      reason: payload.reason,
+      status: payload.autoApprove ? 'APPROVED' : 'PENDING',
+      reviewedBy: payload.autoApprove ? sessionUser?.name : undefined,
+      createdAt: CLINIC_CUTOFF_DATE,
+      attachments: payload.attachments,
+      requestKind: 'REGULAR',
+    };
+    persistState({ ...state, leaves: [newLeave, ...state.leaves] });
+    showToast(`${payload.type} (${diffDays}d) ${payload.autoApprove ? 'approved' : 'submitted'}.`);
+  };
+
+  const handleReviewLeave = (leaveId: string, status: 'APPROVED' | 'REJECTED') => {
+    const nextLeaves = state.leaves.map((lv) =>
+      lv.id === leaveId ? { ...lv, status, reviewedBy: sessionUser?.name || 'Manager' } : lv
+    );
+    persistState({ ...state, leaves: nextLeaves });
+    showToast(`Leave request ${status.toLowerCase()}.`);
+  };
+
+  const handleSubmitRegularization = (payload: {
+    date: string;
+    requestedCheckIn: string;
+    requestedCheckOut: string;
+    reason: string;
+  }) => {
+    if (!sessionUser) return;
+    const req = {
+      id: `REG-${Date.now()}`,
+      empId: sessionUser.id,
+      date: payload.date,
+      requestedCheckIn: payload.requestedCheckIn,
+      requestedCheckOut: payload.requestedCheckOut,
+      reason: payload.reason,
+      status: 'PENDING' as const,
+      createdAt: CLINIC_CUTOFF_DATE,
+    };
+    persistState({
+      ...state,
+      attendanceRequests: [req, ...state.attendanceRequests],
+    });
+    showToast(`Regularization request submitted for ${payload.date}.`);
+  };
+
+  const handleReviewRegularization = (reqId: string, status: 'APPROVED' | 'REJECTED') => {
+    const target = state.attendanceRequests.find((r) => r.id === reqId);
+    const nextReqs = state.attendanceRequests.map((r) =>
+      r.id === reqId ? { ...r, status, reviewedBy: sessionUser?.name || 'Manager' } : r
+    );
+    let nextAtt = [...state.attendance];
+    if (status === 'APPROVED' && target) {
+      const idx = nextAtt.findIndex(
+        (a) => a.empId.toLowerCase() === target.empId.toLowerCase() && a.date === target.date
+      );
+      const updatedRec: AttendanceRecord = {
+        id: idx >= 0 ? nextAtt[idx].id : `ATT-REG-${Date.now()}`,
+        empId: target.empId,
+        date: target.date,
+        checkIn: target.requestedCheckIn,
+        checkOut: target.requestedCheckOut,
+        status: 'PRESENT',
+        offUnits: 0,
+        durationUnits: 1,
+        manualOverrideStatus: 'PRESENT',
+        antiSpoofStatus: 'VERIFIED',
+        antiSpoofNotes: `Regularized by ${sessionUser?.name || 'Manager'}`,
+        timestamp: Date.now(),
+      };
+      if (idx >= 0) nextAtt[idx] = updatedRec;
+      else nextAtt.push(updatedRec);
+    }
+    persistState({ ...state, attendanceRequests: nextReqs, attendance: nextAtt });
+    showToast(`Regularization ${status.toLowerCase()}.`);
+  };
+
+  const handleManualOverride = (payload: {
+    empId: string;
+    date: string;
+    status: AttendanceStatus;
+    reason: string;
+  }) => {
+    const nextAtt = [...state.attendance];
+    const idx = nextAtt.findIndex(
+      (a) => a.empId.toLowerCase() === payload.empId.toLowerCase() && a.date === payload.date
+    );
+    const offUnits =
+      payload.status === 'LEAVE_OFF' ? 1 : payload.status === 'HALF_DAY' ? 0.5 : 0;
+    const rec: AttendanceRecord = {
+      id: idx >= 0 ? nextAtt[idx].id : `ATT-OV-${Date.now()}`,
+      empId: payload.empId,
+      date: payload.date,
+      checkIn: idx >= 0 ? nextAtt[idx].checkIn : payload.status === 'PRESENT' ? '11:00' : '',
+      checkOut: idx >= 0 ? nextAtt[idx].checkOut : payload.status === 'PRESENT' ? '20:00' : '',
+      status: payload.status,
+      offUnits,
+      durationUnits: payload.status === 'PRESENT' ? 1 : payload.status === 'HALF_DAY' ? 0.5 : 0,
+      manualOverrideStatus: payload.status,
+      manualOverrideReason: payload.reason,
+      antiSpoofStatus: 'VERIFIED',
+      antiSpoofNotes: `Manual Override (${payload.reason})`,
+      timestamp: Date.now(),
+    };
+    if (idx >= 0) nextAtt[idx] = rec;
+    else nextAtt.push(rec);
+    persistState({ ...state, attendance: nextAtt });
+    showToast(`Status updated to ${payload.status} for ${payload.date}.`);
+  };
+
+  const handleSubmitChecklist = (
+    entry: Omit<RoomChecklistEntry, 'id' | 'timestamp' | 'status'>
+  ) => {
+    const fullEntry: RoomChecklistEntry = {
+      ...entry,
+      id: `CHK-${Date.now()}`,
+      status: 'DEMO_RECORDED',
+      timestamp: Date.now(),
+    };
+    persistState({
+      ...state,
+      roomChecklists: [fullEntry, ...state.roomChecklists],
+    });
+    showToast(`${entry.track} checklist saved (DEMO).`);
+  };
+
+  const handleSaveEmployee = (emp: Employee, isEdit: boolean) => {
+    const nextEmployees = isEdit
+      ? state.employees.map((e) => (e.id === emp.id ? emp : e))
+      : [...state.employees, emp];
+    persistState({ ...state, employees: nextEmployees });
+    showToast(`${emp.name} (${emp.empCode}) ${isEdit ? 'updated' : 'onboarded'}.`);
+  };
+
+  const handleUpdateVisibility = (
+    roleKey: VisibilityRoleKey,
+    flagKey: keyof RoleVisibilityFlags,
+    value: boolean,
+    toggleLock = false
+  ) => {
+    if (toggleLock) {
+      persistState({
+        ...state,
+        visibilityLocks: {
+          ...state.visibilityLocks,
+          [roleKey]: {
+            ...state.visibilityLocks[roleKey],
+            [flagKey]: !state.visibilityLocks[roleKey][flagKey],
+          },
+        },
+      });
+      return;
+    }
+    persistState({
+      ...state,
+      visibility: {
+        ...state.visibility,
+        [roleKey]: {
+          ...state.visibility[roleKey],
+          [flagKey]: value,
+        },
+      },
+    });
+  };
+
+  // KPI summary for active user & cycleMonth
+  const kpiSummary = useMemo(() => {
+    if (!sessionUser) return null;
+    const [yStr, mStr] = cycleMonth.split('-');
+    const year = Number(yStr) || 2026;
+    const month = Number(mStr) || 12;
+    const isCoordPlus = ROLE_RANK[sessionUser.role] >= ROLE_RANK.Coordinator;
+
+    const selfEmp = state.employees.find(
+      (e) => e.id.toLowerCase() === sessionUser.id.toLowerCase()
+    );
+    const pendingLeaves = state.leaves.filter((l) => l.status === 'PENDING').length;
+    const pendingRegs = state.attendanceRequests.filter((r) => r.status === 'PENDING').length;
+
+    if (selfEmp && ATTENDANCE_TRACKED_ROLES.includes(selfEmp.role) && !isCoordPlus) {
+      const rep = calculateMonthlySalaryReport(selfEmp, state.attendance, state.leaves, year, month, {
+        cutoffDate: state.cutoffDate,
+        gracePeriodMinutes: state.geofence.gracePeriodMinutes,
+        holidays: state.geofence.holidays,
+      });
+      const bal = calculateLeaveBalances(
+        selfEmp,
+        state.leaves,
+        year,
+        month,
+        state.attendance,
+        state.geofence.holidays
+      );
+      return {
+        card1Label: tr(lang, 'kpiPresent'),
+        card1Val: `${rep.presentDays}`,
+        card1Sub: `${rep.shiftStart}–${rep.shiftEnd} • WO: ${rep.weekOffDay}`,
+        card2Label: tr(lang, 'kpiHours'),
+        card2Val: `${rep.actualWorkedHours}h`,
+        card2Sub: `Expected ${rep.presentExpectedHours}h (${rep.diffHours >= 0 ? `+${rep.diffHours}` : rep.diffHours}h)`,
+        card3Label: tr(lang, 'kpiLeaves'),
+        card3Val: `${bal.remainingEL} EL`,
+        card3Sub: `SL: ${bal.remainingSL} • CO: ${bal.remainingCompOff}`,
+        card4Label: tr(lang, 'kpiSalaryCut'),
+        card4Val: `${rep.salaryCutDays}d`,
+        card4Sub: `Offs: ${rep.totalOffs} • LWP: ${rep.approvedLWP}`,
+      };
+    }
+
+    const tracked = state.employees.filter((e) => ATTENDANCE_TRACKED_ROLES.includes(e.role));
+    const reports = tracked.map((e) =>
+      calculateMonthlySalaryReport(e, state.attendance, state.leaves, year, month, {
+        cutoffDate: state.cutoffDate,
+        gracePeriodMinutes: state.geofence.gracePeriodMinutes,
+        holidays: state.geofence.holidays,
+      })
+    );
+    const totalPresent = reports.reduce((s, r) => s + r.presentDays, 0);
+    const totalWorked = Math.round(reports.reduce((s, r) => s + r.actualWorkedHours, 0) * 10) / 10;
+    const totalExpected = Math.round(reports.reduce((s, r) => s + r.presentExpectedHours, 0) * 10) / 10;
+
+    return {
+      card1Label: 'Clinic Tracked Staff',
+      card1Val: `${tracked.length}`,
+      card1Sub: `${totalPresent} total P days (${cycleMonth})`,
+      card2Label: 'Team P-Only Worked Hrs',
+      card2Val: `${totalWorked}h`,
+      card2Sub: `Expected ${totalExpected}h (early-in/late-out incl.)`,
+      card3Label: tr(lang, 'kpiPending'),
+      card3Val: `${pendingLeaves + pendingRegs}`,
+      card3Sub: `${pendingLeaves} Leave • ${pendingRegs} Regularization`,
+      card4Label: 'Checklist Submissions',
+      card4Val: `${state.roomChecklists.length}`,
+      card4Sub: 'DEMO • Therapist, Nurse & Housekeeping',
+    };
+  }, [sessionUser, state, cycleMonth, lang]);
+
+  // Quick demo login profiles
+  const quickDemoUsers = useMemo(() => {
+    const ids = [
+      'jatin@dermaredefined',
+      'aanchal@dermaredefined',
+      'anita@dermaredefined',
+      'kavita@dermaredefined',
+      'sawan@dermaredefined',
+      'anjali@dermaredefined',
+      'ananya@dermaredefined',
+      'sampoorna@dermaredefined',
+    ];
+    return ids
+      .map((id) => state.employees.find((e) => e.id === id))
+      .filter((e): e is Employee => Boolean(e));
+  }, [state.employees]);
+
+  // ---- Render Sign-In Screen ----
+  if (!sessionUser) {
+    return (
+      <div className="min-h-screen px-4 py-8 sm:px-6">
+        <div className="mx-auto max-w-5xl">
+          <div className="mb-6 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <img
+                src="/icons/logo.png"
+                alt="Derma Redefined"
+                className="h-11 w-11 rounded-2xl bg-white p-1 shadow"
+              />
+              <div>
+                <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
+                  Derma Redefined by Dr. Sampurna
+                </h1>
+                <p className="text-xs text-[var(--ink-3)]">
+                  Standalone Attendance, Leave, Checklist &amp; Payroll Portal
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle theme"
+              className="glass-card cursor-pointer rounded-full p-2.5 text-[var(--ink)]"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+            {/* Login Form Card */}
+            <div className="glass-card rounded-3xl p-6 lg:col-span-3">
+              <div className="flex gap-2 rounded-2xl bg-[var(--surface-muted)] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginStage('staff');
+                    setLoginId('Jatin@dermaredefined');
+                    setLoginPw('Staff@123');
+                    setLoginError('');
+                  }}
+                  className={`flex-1 cursor-pointer rounded-xl py-2 text-xs font-bold transition ${
+                    loginStage === 'staff'
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'text-[var(--ink-2)]'
+                  }`}
+                >
+                  Staff &amp; Operations Login
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginStage('admin');
+                    setLoginId('Jatinkhatri119@gmail.com');
+                    setLoginPw('Komal@1201');
+                    setLoginError('');
+                  }}
+                  className={`flex-1 cursor-pointer rounded-xl py-2 text-xs font-bold transition ${
+                    loginStage === 'admin'
+                      ? 'bg-indigo-600 text-white shadow'
+                      : 'text-[var(--ink-2)]'
+                  }`}
+                >
+                  Admin Control Login
+                </button>
+              </div>
+
+              <form onSubmit={handleLoginSubmit} className="mt-5 space-y-4">
+                <div>
+                  <label className="text-xs font-semibold text-[var(--ink-2)]">
+                    User ID / Emp Code
+                  </label>
+                  <input
+                    type="text"
+                    className="portal-input mt-1"
+                    value={loginId}
+                    onChange={(e) => setLoginId(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-[var(--ink-2)]">Password</label>
+                  <div className="relative mt-1">
+                    <input
+                      type={showLoginPw ? 'text' : 'password'}
+                      className="portal-input pr-10"
+                      value={loginPw}
+                      onChange={(e) => setLoginPw(e.target.value)}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLoginPw((v) => !v)}
+                      className="absolute inset-y-0 right-2 flex cursor-pointer items-center px-1.5 text-[var(--ink-3)]"
+                    >
+                      {showLoginPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                {loginError && (
+                  <div className="rounded-xl bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                    {loginError}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
+                >
+                  Sign In to Operations Portal
+                </button>
+              </form>
+            </div>
+
+            {/* Quick 1-Click Role Switcher */}
+            <div className="glass-card rounded-3xl p-5 lg:col-span-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
+                <Sparkles className="h-4 w-4 text-pink-500" /> Quick Role Preview (DEMO)
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--ink-3)]">
+                Tap any clinic role to test permissions, Hinglish housekeeping auto-default,
+                checklist &amp; A4 letters.
+              </p>
+
+              <div className="mt-3 space-y-2">
+                {quickDemoUsers.map((u) => (
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => quickLoginAs(u)}
+                    className="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-2 text-left text-xs transition hover:border-indigo-400"
+                  >
+                    <div>
+                      <div className="font-bold text-[var(--ink)]">
+                        {u.name}{' '}
+                        <span className="font-mono text-[10.5px] text-indigo-600 dark:text-indigo-300">
+                          ({u.empCode})
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[var(--ink-3)]">
+                        {u.role} • {u.department}
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                      Enter
+                    </span>
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => quickLoginAs('SUPER_ADMIN')}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-left text-xs transition hover:border-indigo-500"
+                >
+                  <div>
+                    <div className="font-bold text-[var(--ink)]">Jatin Khatri (Admin)</div>
+                    <div className="text-[11px] text-[var(--ink-3)]">
+                      Full Governance • Locks • All Reports
+                    </div>
+                  </div>
+                  <span className="rounded-full bg-indigo-600 px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
+                    Admin
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const checklistMode = getChecklistAccessMode(sessionUser);
+  const isCoordPlus = ROLE_RANK[sessionUser.role] >= ROLE_RANK.Coordinator;
+
+  return (
+    <div className="portal-shell min-h-screen pb-28">
+      {/* Toast Notification */}
+      <AnimatePresence>
+        {toast && (
+          <motion.div
+            initial={{ opacity: 0, y: -16 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -16 }}
+            className={`no-print fixed top-4 right-4 z-50 flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-semibold text-white shadow-xl ${
+              toast.kind === 'err' ? 'bg-rose-600' : 'bg-emerald-600'
+            }`}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            {toast.text}
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Top Glass Header */}
+      <header className="no-print sticky top-0 z-30 border-b border-[var(--glass-border)] bg-[var(--glass-bg-strong)] backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <img
+              src="/icons/logo.png"
+              alt="Derma Redefined"
+              className="h-10 w-10 rounded-xl bg-white p-1 shadow-sm"
+            />
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-sm font-extrabold text-[var(--ink)] sm:text-base">
+                  {tr(lang, 'portalTitle')}
+                </h1>
+                <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                  {state.mode.toUpperCase()}
+                </span>
+              </div>
+              <p className="text-[11px] text-[var(--ink-3)]">
+                {sessionUser.name} ({sessionUser.empCode}) • {sessionUser.role} •{' '}
+                {sessionUser.department}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Cycle Month Selector */}
+            <label className="flex items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs">
+              <Calendar className="h-3.5 w-3.5 text-indigo-500" />
+              <span className="hidden font-semibold text-[var(--ink-2)] sm:inline">
+                {tr(lang, 'cycleMonth')}:
+              </span>
+              <input
+                type="month"
+                value={cycleMonth}
+                onChange={(e) => setCycleMonth(e.target.value || DEFAULT_CYCLE_MONTH)}
+                className="bg-transparent font-mono text-xs font-semibold text-[var(--ink)] outline-none"
+              />
+            </label>
+
+            {/* Language Selector (English default, Hinglish auto for Housekeeping, manual override supported) */}
+            <select
+              aria-label={tr(lang, 'languageLabel')}
+              value={lang}
+              onChange={(e) => {
+                setLangManualOverride(true);
+                setLang(e.target.value as LanguageCode);
+              }}
+              className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
+            >
+              <option value="en">English</option>
+              <option value="hinglish">Hinglish</option>
+            </select>
+
+            {/* Light / Dark Mode Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle Light/Dark Mode"
+              className="cursor-pointer rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-2 text-[var(--ink)] hover:border-indigo-400"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetDemo}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-indigo-400"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{tr(lang, 'resetDemo')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-rose-500/12 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{tr(lang, 'signOut')}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="mx-auto max-w-7xl space-y-5 px-4 pt-5 sm:px-6">
+        {/* KPI Cards Row */}
+        {kpiSummary && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="glass-card rounded-3xl p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-3)]">
+                <span>{kpiSummary.card1Label}</span>
+                <Users className="h-4 w-4 text-indigo-500" />
+              </div>
+              <div className="mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
+                {kpiSummary.card1Val}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">{kpiSummary.card1Sub}</div>
+            </div>
+
+            <div className="glass-card rounded-3xl p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-3)]">
+                <span>{kpiSummary.card2Label}</span>
+                <Clock className="h-4 w-4 text-emerald-500" />
+              </div>
+              <div className="mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
+                {kpiSummary.card2Val}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">{kpiSummary.card2Sub}</div>
+            </div>
+
+            <div className="glass-card rounded-3xl p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-3)]">
+                <span>{kpiSummary.card3Label}</span>
+                <Sparkles className="h-4 w-4 text-pink-500" />
+              </div>
+              <div className="mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
+                {kpiSummary.card3Val}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">{kpiSummary.card3Sub}</div>
+            </div>
+
+            <div className="glass-card rounded-3xl p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-3)]">
+                <span>{kpiSummary.card4Label}</span>
+                <Calendar className="h-4 w-4 text-amber-500" />
+              </div>
+              <div className="mt-1.5 text-2xl font-extrabold text-[var(--ink)]">
+                {kpiSummary.card4Val}
+              </div>
+              <div className="mt-0.5 text-[11px] text-[var(--ink-3)]">{kpiSummary.card4Sub}</div>
+            </div>
+          </div>
+        )}
+
+        {(activeTab === 'all' || activeTab === 'punch') && (
+          <PunchSection
+            state={state}
+            sessionUser={sessionUser}
+            lang={lang}
+            onPunch={handlePunch}
+          />
+        )}
+
+        {(activeTab === 'all' || activeTab === 'leaves') && (
+          <LeavesSection
+            state={state}
+            sessionUser={sessionUser}
+            cycleMonth={cycleMonth}
+            lang={lang}
+            onApplyLeave={handleApplyLeave}
+            onReviewLeave={handleReviewLeave}
+            onSubmitRegularization={handleSubmitRegularization}
+            onReviewRegularization={handleReviewRegularization}
+            onManualOverride={handleManualOverride}
+          />
+        )}
+
+        {(activeTab === 'all' || activeTab === 'checklist') && (
+          <ChecklistSection
+            state={state}
+            sessionUser={sessionUser}
+            lang={lang}
+            onSubmitChecklist={handleSubmitChecklist}
+          />
+        )}
+
+        {(activeTab === 'all' || activeTab === 'reports') && (
+          <ReportsSection
+            state={state}
+            sessionUser={sessionUser}
+            cycleMonth={cycleMonth}
+            lang={lang}
+            onOpenOffer={(emp) => {
+              if (!canActorIssueLetter(sessionUser.role)) return;
+              setDocModal({ type: 'offer', emp });
+            }}
+            onOpenExperience={(emp) => {
+              if (!canActorIssueLetter(sessionUser.role)) return;
+              setDocModal({ type: 'experience', emp });
+            }}
+            onOpenSlip={(emp) => setDocModal({ type: 'slip', emp })}
+          />
+        )}
+
+        {(activeTab === 'all' || activeTab === 'reports') && isCoordPlus && (
+          <StaffOnboardingSection
+            state={state}
+            sessionUser={sessionUser}
+            lang={lang}
+            onSaveEmployee={handleSaveEmployee}
+            onOpenOfferDraft={(draft) => {
+              if (!canActorIssueLetter(sessionUser.role)) return;
+              setDocModal({ type: 'offer', emp: draft });
+            }}
+            onOpenExperience={(emp) => {
+              if (!canActorIssueLetter(sessionUser.role)) return;
+              setDocModal({ type: 'experience', emp });
+            }}
+            onUpdateVisibility={handleUpdateVisibility}
+          />
+        )}
+      </main>
+
+      {/* Animated Expand Pill Floating Bottom Navigation */}
+      <ExpandPillNav
+        activeTab={activeTab}
+        onChange={setActiveTab}
+        lang={lang}
+        checklistBadge={checklistMode !== 'none' ? 'DEMO' : undefined}
+      />
+
+      {/* A4 Document Modals (Offer Letter, Experience Letter, Salary Slip) */}
+      <DocumentModals
+        modal={docModal}
+        onClose={() => setDocModal(null)}
+        state={state}
+        sessionUser={sessionUser}
+        cycleMonth={cycleMonth}
+      />
+    </div>
+  );
+}

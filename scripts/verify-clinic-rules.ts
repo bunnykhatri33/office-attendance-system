@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import {
+  buildExperienceLetterData,
+  buildOfferLetterData,
+  buildStaffProfileCardSummary,
+  calculateMonthlySalaryReport,
+  canActorIssueLetter,
+  estimatePasswordStrength,
+  filterAttendanceRequestsForMonth,
+  filterLeavesForMonth,
+  getChecklistAccessMode,
+  getRoleSpecificLetterDuties,
+  resolveDayAttendanceCell,
+  suggestStrongPassword,
+  validateUploadAttachmentFile,
+} from '../src/lib/attendance-engine';
+import {
+  CLINIC_CUTOFF_DATE,
+  LETTER_DESIGNATION_PRESETS,
+} from '../src/lib/clinic-config';
+import { buildInitialPortalState } from '../src/lib/clinic-seed';
+import { getDefaultLanguageForUser } from '../src/lib/i18n';
+
+const state = buildInitialPortalState();
+
+// 1. Jatin Khatri (EMP006) 11:00 AM - 8:00 PM
+const jatin = state.employees.find((e) => e.empCode === 'EMP006');
+assert.ok(jatin, 'Jatin Khatri EMP006 should exist');
+assert.equal(jatin.name, 'Jatin Khatri');
+assert.equal(jatin.shiftStart, '11:00');
+assert.equal(jatin.shiftEnd, '20:00');
+
+// 2. P-only working hours + early-in/late-out
+const jatinRep = calculateMonthlySalaryReport(jatin, state.attendance, state.leaves, 2026, 12, {
+  cutoffDate: CLINIC_CUTOFF_DATE,
+  holidays: state.geofence.holidays,
+});
+assert.equal(jatinRep.presentDays, 10);
+assert.equal(jatinRep.presentExpectedHours, 90);
+assert.ok(jatinRep.actualWorkedHours > 90, 'Early-in & late-out should increase worked hours above 90');
+
+// 3. Nil pre-joining blank (Sanchari 2026-12-04, Neetika 2026-12-10)
+const sanchari = state.employees.find((e) => e.id === 'sanchari@dermaredefined');
+assert.ok(sanchari);
+assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-01', null, null).empty, true);
+assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-03', null, null).empty, true);
+assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-03', null, null).beforeJoin, true);
+
+// 4. Future dates after 12-12-2026 blank
+assert.equal(resolveDayAttendanceCell(jatin, '2026-12-13', null, null).empty, true);
+assert.equal(resolveDayAttendanceCell(jatin, '2026-12-31', null, null).empty, true);
+assert.equal(resolveDayAttendanceCell(jatin, '2026-12-13', null, null).isFuture, true);
+
+// 5. Default language English, Hinglish default for Housekeeping
+assert.equal(getDefaultLanguageForUser(jatin), 'en');
+const aanchal = state.employees.find((e) => e.id === 'aanchal@dermaredefined');
+assert.ok(aanchal);
+assert.equal(getDefaultLanguageForUser(aanchal), 'hinglish');
+
+// 6. 13-role multi-select & letter duties
+assert.equal(LETTER_DESIGNATION_PRESETS.length, 13);
+const multiDuties = getRoleSpecificLetterDuties('Senior Manager, Social Media Executive', 'Senior Manager', 'Vikram', 'offer');
+assert.ok(multiDuties.toLowerCase().includes('senior leadership') && multiDuties.toLowerCase().includes('social media'));
+
+// 7. Coordinator+ letter access & Documents
+assert.equal(canActorIssueLetter('Staff'), false);
+assert.equal(canActorIssueLetter('Coordinator'), true);
+assert.equal(canActorIssueLetter('Manager'), true);
+const offer = buildOfferLetterData(jatin);
+assert.equal(offer.salaryFormatted, '30,000/-');
+const exp = buildExperienceLetterData(jatin);
+assert.equal(exp.shplEmpId, 'SHPL-EMP-006');
+
+// 8. Checklist role visibility
+const anita = state.employees.find((e) => e.id === 'anita@dermaredefined');
+const kavita = state.employees.find((e) => e.id === 'kavita@dermaredefined');
+const anjali = state.employees.find((e) => e.id === 'anjali@dermaredefined');
+const sawan = state.employees.find((e) => e.id === 'sawan@dermaredefined');
+assert.ok(anita && kavita && anjali && sawan);
+assert.equal(getChecklistAccessMode(anita), 'submit');
+assert.equal(getChecklistAccessMode(kavita), 'submit');
+assert.equal(getChecklistAccessMode(aanchal), 'submit');
+assert.equal(getChecklistAccessMode(jatin), 'none');
+assert.equal(getChecklistAccessMode(sawan), 'none');
+assert.equal(getChecklistAccessMode(anjali), 'review');
+
+// 9. Cycle Month filtering
+assert.equal(filterLeavesForMonth(state.leaves, '2026-12').length, state.leaves.length);
+assert.equal(filterLeavesForMonth(state.leaves, '2027-01').length, 0);
+assert.equal(filterAttendanceRequestsForMonth(state.attendanceRequests, '2026-12').length, 2);
+
+// 10. Password Strength + File Upload + Staff Card
+assert.equal(estimatePasswordStrength('123456').level, 0);
+assert.equal(estimatePasswordStrength(suggestStrongPassword()).level, 4);
+assert.equal(validateUploadAttachmentFile({ name: 'bad.exe', size: 100 }).ok, false);
+assert.equal(validateUploadAttachmentFile({ name: 'ok.webp', size: 102400 }).ok, true);
+const card = buildStaffProfileCardSummary({ name: 'Neha Verma', role: 'Coordinator', department: 'Clinic Staff Coordinator, Front Desk' }, state.employees);
+assert.equal(card.initials, 'NV');
+assert.deepEqual(card.departments, ['Clinic Staff Coordinator', 'Front Desk']);
+
+console.log('ALL CLINIC RULES VERIFIED (10/10 CHECKS PASSED).');
