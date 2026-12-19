@@ -59,7 +59,7 @@ export function isPointInPolygon(
 /**
  * Shared client + backend clinic GPS geofence validator.
  * Rejects mock/zero accuracy, coarse GPS, stale/future timestamps, automated webdriver,
- * points outside clinic radius (60m), and points outside the clinic boundary polygon.
+ * points outside clinic radius (150m), and points outside the clinic boundary polygon.
  * `zone_verified` is strictly true ONLY when every single check passes.
  */
 export function validateClinicGeofencePunch(

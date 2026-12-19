@@ -103,7 +103,8 @@ const card = buildStaffProfileCardSummary({ name: 'Neha Verma', role: 'Coordinat
 assert.equal(card.initials, 'NV');
 assert.deepEqual(card.departments, ['Clinic Staff Coordinator', 'Front Desk']);
 
-// 11. GPS Geofence validation (inside clinic vs outside/mock)
+// 11. GPS Geofence validation (150m radius + polygon: inside clinic vs 95m vs outside/mock)
+assert.equal(state.geofence.allowedRadiusMeters, 150);
 const insideCheck = validateClinicGeofencePunch(
   {
     lat: state.geofence.officeLat + 0.00004,
@@ -117,6 +118,21 @@ const insideCheck = validateClinicGeofencePunch(
 assert.equal(insideCheck.ok, true);
 assert.equal(insideCheck.zone_verified, true);
 assert.equal(insideCheck.insidePolygon, true);
+
+const radius95mCheck = validateClinicGeofencePunch(
+  {
+    lat: 28.65935,
+    lng: 77.3235,
+    accuracy_m: 15,
+    gpsTimestamp: Date.now(),
+    webdriver: false,
+  },
+  state.geofence
+);
+assert.equal(radius95mCheck.ok, true);
+assert.equal(radius95mCheck.zone_verified, true);
+assert.equal(radius95mCheck.insidePolygon, true);
+assert.ok((radius95mCheck.distanceMeters || 0) > 60 && (radius95mCheck.distanceMeters || 0) <= 150);
 
 const outsideCheck = validateClinicGeofencePunch(
   {

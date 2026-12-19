@@ -60,9 +60,21 @@ export function isDemoLeaveRecord(lv: Partial<LeaveRequest>): boolean {
  * from a portal state or backup payload.
  */
 export function stripDemoRecordsFromState(state: PortalState): PortalState {
+  const prevRadius = Number(state.geofence?.allowedRadiusMeters || 0);
+  const upgradedGeofence =
+    !prevRadius || prevRadius === 60
+      ? {
+          ...DEFAULT_GEOFENCE_CONFIG,
+          ...(state.geofence || {}),
+          allowedRadiusMeters: DEFAULT_GEOFENCE_CONFIG.allowedRadiusMeters,
+          polygonPoints: DEFAULT_GEOFENCE_CONFIG.polygonPoints,
+        }
+      : { ...DEFAULT_GEOFENCE_CONFIG, ...(state.geofence || {}) };
+
   return {
     ...state,
     mode: 'live',
+    geofence: upgradedGeofence,
     roomChecklists: (state.roomChecklists || []).filter((c) => !isDemoChecklistRecord(c)),
     leaves: (state.leaves || []).filter((l) => !isDemoLeaveRecord(l)),
   };

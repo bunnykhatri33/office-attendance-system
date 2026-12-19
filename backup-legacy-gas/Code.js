@@ -115,18 +115,35 @@ var DEFAULT_LOCKS = {
   }
 };
 
+var CLINIC_CONFIG = {
+  officeLat: 28.6585,
+  officeLng: 77.3235,
+  radiusMeters: 150,
+  maxAccuracyMeters: 100,
+  maxTimestampAgeMs: 120000
+};
+
 var DEFAULT_POLYGON = [
-  [28.65878, 77.32318],
-  [28.65878, 77.32382],
-  [28.65822, 77.32382],
-  [28.65822, 77.32318]
+  [28.65985, 77.32196],
+  [28.65985, 77.32504],
+  [28.65715, 77.32504],
+  [28.65715, 77.32196]
 ];
 
 function doGet(e) {
   ensureInitialized_();
   var action = (e && e.parameter && e.parameter.action) || 'ping';
-  if (action === 'ping') {
-    return jsonResponse_({ ok: true, service: 'Derma Redefined Attendance API', version: '3.0' });
+  if (action === 'ping' || action === 'health') {
+    var cfg = getSettingsMap_();
+    return jsonResponse_({
+      ok: true,
+      service: 'Derma Redefined Attendance API',
+      version: '3.1',
+      officeLat: cfg.officeLat,
+      officeLng: cfg.officeLng,
+      radiusMeters: cfg.allowedRadiusMeters,
+      allowedRadiusMeters: cfg.allowedRadiusMeters
+    });
   }
   if (action === 'getVisibilityConfig') {
     var vis = getVisibilityAndLocks_();
@@ -374,16 +391,27 @@ function ensureInitialized_() {
     sSheet.appendRow(['key', 'value']);
     sSheet.appendRow(['officeName', 'डर्मा रीडिफाइंड बाय डॉ संपूर्ण (Derma Redefined by Dr. Sampoorna)']);
     sSheet.appendRow(['officeAddress', 'A64/ G II, Ramprastha Colony, Block A, Surya Nagar, Ghaziabad, Uttar Pradesh 201011 (Ramprastha Rd / Maharana Pratap Marg)']);
-    sSheet.appendRow(['officeLat', '28.6585']);
-    sSheet.appendRow(['officeLng', '77.3235']);
-    sSheet.appendRow(['allowedRadiusMeters', '60']);
-    sSheet.appendRow(['maxAccuracyMeters', '100']);
+    sSheet.appendRow(['officeLat', String(CLINIC_CONFIG.officeLat)]);
+    sSheet.appendRow(['officeLng', String(CLINIC_CONFIG.officeLng)]);
+    sSheet.appendRow(['allowedRadiusMeters', String(CLINIC_CONFIG.radiusMeters)]);
+    sSheet.appendRow(['maxAccuracyMeters', String(CLINIC_CONFIG.maxAccuracyMeters)]);
     sSheet.appendRow(['maxTravelSpeedKmh', '120']);
-    sSheet.appendRow(['maxTimestampAgeMs', '120000']);
+    sSheet.appendRow(['maxTimestampAgeMs', String(CLINIC_CONFIG.maxTimestampAgeMs)]);
     sSheet.appendRow(['gracePeriodMinutes', '15']);
     sSheet.appendRow(['holidays', getDefaultNationalHolidays_(new Date().getFullYear()).join(',')]);
     sSheet.appendRow(['holidayLabels', JSON.stringify(getDefaultHolidayLabelsMap_(new Date().getFullYear()))]);
     sSheet.appendRow(['polygonPoints', JSON.stringify(DEFAULT_POLYGON)]);
+  } else {
+    var existingSettings = ss.getSheetByName('Settings');
+    var sVals = existingSettings.getDataRange().getValues();
+    for (var si = 1; si < sVals.length; si++) {
+      if (sVals[si][0] === 'allowedRadiusMeters' && Number(sVals[si][1]) === 60) {
+        existingSettings.getRange(si + 1, 2).setValue(String(CLINIC_CONFIG.radiusMeters));
+      }
+      if (sVals[si][0] === 'polygonPoints' && String(sVals[si][1]).indexOf('28.65878') !== -1) {
+        existingSettings.getRange(si + 1, 2).setValue(JSON.stringify(DEFAULT_POLYGON));
+      }
+    }
   }
 }
 
@@ -841,7 +869,7 @@ function getSettingsMap_() {
     officeAddress: String(map.officeAddress || ''),
     officeLat: Number(map.officeLat || 28.6585),
     officeLng: Number(map.officeLng || 77.3235),
-    allowedRadiusMeters: Number(map.allowedRadiusMeters || 60),
+    allowedRadiusMeters: Number(map.allowedRadiusMeters || CLINIC_CONFIG.radiusMeters),
     maxAccuracyMeters: Number(map.maxAccuracyMeters || 100),
     maxTravelSpeedKmh: Number(map.maxTravelSpeedKmh || 120),
     maxTimestampAgeMs: Number(map.maxTimestampAgeMs || 120000),

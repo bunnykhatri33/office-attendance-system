@@ -82,22 +82,31 @@ export function buildDefaultHolidayLabelsMap(year = 2026): Record<string, string
   return map;
 }
 
+export const DEFAULT_GEOFENCE_RADIUS_METERS = Math.max(
+  1,
+  Number(
+    process.env.GEOFENCE_RADIUS_METERS ||
+      process.env.NEXT_PUBLIC_GEOFENCE_RADIUS_METERS ||
+      150
+  ) || 150
+);
+
 export const DEFAULT_GEOFENCE_CONFIG: GeofenceConfig = {
   officeName: 'Derma Redefined by Dr. Sampurna',
   officeAddress:
     'A64/ G II, Ramprastha Colony, Block A, Surya Nagar, Ghaziabad, Uttar Pradesh 201011',
   officeLat: 28.6585,
   officeLng: 77.3235,
-  allowedRadiusMeters: 60,
+  allowedRadiusMeters: DEFAULT_GEOFENCE_RADIUS_METERS,
   maxAccuracyMeters: 100,
   maxTimestampAgeMs: 120000,
   maxTravelSpeedKmh: 120,
   gracePeriodMinutes: 15,
   polygonPoints: [
-    [28.65878, 77.32318],
-    [28.65878, 77.32382],
-    [28.65822, 77.32382],
-    [28.65822, 77.32318],
+    [28.65985, 77.32196],
+    [28.65985, 77.32504],
+    [28.65715, 77.32504],
+    [28.65715, 77.32196],
   ],
   holidays: buildDefaultNationalHolidaysForYear(2026),
   holidayLabels: buildDefaultHolidayLabelsMap(2026),
