@@ -18,7 +18,9 @@ import {
   CLINIC_CUTOFF_DATE,
   LETTER_DESIGNATION_PRESETS,
 } from '../src/lib/clinic-config';
+import { buildFullPortalBackup } from '../src/lib/backup';
 import { buildInitialPortalState } from '../src/lib/clinic-seed';
+import { validateClinicGeofencePunch } from '../src/lib/geofence';
 import { getDefaultLanguageForUser } from '../src/lib/i18n';
 
 const state = buildInitialPortalState();
@@ -98,4 +100,52 @@ const card = buildStaffProfileCardSummary({ name: 'Neha Verma', role: 'Coordinat
 assert.equal(card.initials, 'NV');
 assert.deepEqual(card.departments, ['Clinic Staff Coordinator', 'Front Desk']);
 
-console.log('ALL CLINIC RULES VERIFIED (10/10 CHECKS PASSED).');
+// 11. GPS Geofence validation (inside clinic vs outside/mock)
+const insideCheck = validateClinicGeofencePunch(
+  {
+    lat: state.geofence.officeLat + 0.00004,
+    lng: state.geofence.officeLng - 0.00005,
+    accuracy_m: 12,
+    gpsTimestamp: Date.now(),
+    webdriver: false,
+  },
+  state.geofence
+);
+assert.equal(insideCheck.ok, true);
+assert.equal(insideCheck.zone_verified, true);
+assert.equal(insideCheck.insidePolygon, true);
+
+const outsideCheck = validateClinicGeofencePunch(
+  {
+    lat: 28.6608,
+    lng: 77.326,
+    accuracy_m: 15,
+    gpsTimestamp: Date.now(),
+  },
+  state.geofence
+);
+assert.equal(outsideCheck.ok, false);
+assert.equal(outsideCheck.zone_verified, false);
+
+const mockCheck = validateClinicGeofencePunch(
+  {
+    lat: state.geofence.officeLat,
+    lng: state.geofence.officeLng,
+    accuracy_m: 0,
+    gpsTimestamp: Date.now(),
+  },
+  state.geofence
+);
+assert.equal(mockCheck.ok, false);
+assert.equal(mockCheck.zone_verified, false);
+
+// 12. Full JSON Backup structure (staff, attendance, leaves, salarySlips, gpsLogs)
+const backup = buildFullPortalBackup(state, '2026-12');
+assert.ok(backup.staff.length >= 12);
+assert.ok(backup.attendance.length > 0);
+assert.ok(backup.leaves.length > 0);
+assert.ok(backup.salarySlips.length > 0);
+assert.ok(backup.gpsLogs.length > 0);
+assert.ok('lat' in backup.gpsLogs[0] && 'lng' in backup.gpsLogs[0] && 'accuracy_m' in backup.gpsLogs[0] && 'zone_verified' in backup.gpsLogs[0]);
+
+console.log('ALL CLINIC RULES VERIFIED (12/12 CHECKS PASSED).');

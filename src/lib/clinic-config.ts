@@ -90,7 +90,15 @@ export const DEFAULT_GEOFENCE_CONFIG: GeofenceConfig = {
   officeLng: 77.3235,
   allowedRadiusMeters: 60,
   maxAccuracyMeters: 100,
+  maxTimestampAgeMs: 120000,
+  maxTravelSpeedKmh: 120,
   gracePeriodMinutes: 15,
+  polygonPoints: [
+    [28.65878, 77.32318],
+    [28.65878, 77.32382],
+    [28.65822, 77.32382],
+    [28.65822, 77.32318],
+  ],
   holidays: buildDefaultNationalHolidaysForYear(2026),
   holidayLabels: buildDefaultHolidayLabelsMap(2026),
 };

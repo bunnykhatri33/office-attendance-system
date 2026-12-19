@@ -6,6 +6,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Download,
   Eye,
   EyeOff,
   LogOut,
@@ -29,7 +30,9 @@ import {
   normalizeDateToYmd,
   verifyPassword,
 } from '@/lib/attendance-engine';
+import { buildFullPortalBackup } from '@/lib/backup';
 import { buildInitialPortalState } from '@/lib/clinic-seed';
+import { type GpsPayload, validateClinicGeofencePunch } from '@/lib/geofence';
 import { getDefaultLanguageForUser, tr } from '@/lib/i18n';
 import type {
   AttendanceRecord,
@@ -258,53 +261,91 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
     showToast('Portal data reset to clean December 2026 clinic state.');
   };
 
-  // Actions
-  const handlePunch = (action: 'CHECK_IN' | 'CHECK_OUT') => {
+  // Actions — client AND backend geofence enforcement before zone_verified = true
+  const handlePunch = async (action: 'CHECK_IN' | 'CHECK_OUT', gps: GpsPayload) => {
     if (!sessionUser) return;
     const date = state.cutoffDate || CLINIC_CUTOFF_DATE;
     const nowTime = new Date().toTimeString().slice(0, 5);
-    const empLower = sessionUser.id.toLowerCase();
-    const existingIdx = state.attendance.findIndex(
-      (a) => a.empId.toLowerCase() === empLower && a.date === date
-    );
 
-    const nextAtt = [...state.attendance];
-    if (action === 'CHECK_IN') {
-      if (existingIdx >= 0 && nextAtt[existingIdx].checkIn) {
-        showToast(`Already checked in at ${nextAtt[existingIdx].checkIn}.`, 'err');
-        return;
-      }
-      const rec: AttendanceRecord = {
-        id: `ATT-${sessionUser.empCode}-${date}`,
+    // 1. Client-side clinic GPS geofence validation
+    const clientCheck = validateClinicGeofencePunch(gps, state.geofence);
+    if (!clientCheck.ok || !clientCheck.zone_verified) {
+      const blockedAudit = {
+        id: `AUD-CLI-${Date.now()}`,
         empId: sessionUser.id,
         date,
-        checkIn: nowTime,
-        checkOut: '',
-        status: 'PRESENT',
-        offUnits: 0,
-        durationUnits: 1,
-        antiSpoofStatus: 'VERIFIED',
-        antiSpoofNotes: 'Verified inside Derma Redefined geofence (14m)',
+        actionType: action,
+        lat: clientCheck.lat,
+        lng: clientCheck.lng,
+        accuracy_m: clientCheck.accuracy_m,
+        distanceMeters: clientCheck.distanceMeters,
+        accuracy: clientCheck.accuracy_m,
+        insidePolygon: clientCheck.insidePolygon,
+        zone_verified: false,
+        antiSpoofStatus: 'BLOCKED',
+        reasons: clientCheck.reasons,
         timestamp: Date.now(),
       };
-      if (existingIdx >= 0) nextAtt[existingIdx] = rec;
-      else nextAtt.unshift(rec);
-      persistState({ ...state, attendance: nextAtt });
-      showToast(`Checked In at ${nowTime} (${date}).`);
-    } else {
-      if (existingIdx < 0 || !nextAtt[existingIdx].checkIn) {
-        showToast('Please Check In first before checking out.', 'err');
+      persistState({
+        ...state,
+        auditLogs: [blockedAudit, ...(state.auditLogs || [])],
+      });
+      showToast(`Geofence blocked: ${clientCheck.reasons.join(' ')}`, 'err');
+      return;
+    }
+
+    // 2. Backend GPS geofence validation via POST /api/attendance/punch
+    try {
+      const res = await fetch('/api/attendance/punch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          empId: sessionUser.id,
+          action,
+          gps,
+          date,
+          time: nowTime,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        state?: PortalState;
+        record?: AttendanceRecord;
+      };
+      if (data?.state) {
+        setState(data.state);
+        try {
+          window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(data.state));
+        } catch {
+          // ignore
+        }
+      }
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || 'Backend geofence validation rejected punch.', 'err');
         return;
       }
-      nextAtt[existingIdx] = {
-        ...nextAtt[existingIdx],
-        checkOut: nowTime,
-        status: 'PRESENT',
-        manualOverrideStatus: 'PRESENT',
-      };
-      persistState({ ...state, attendance: nextAtt });
-      showToast(`Checked Out at ${nowTime} (${date}).`);
+      showToast(
+        `${action === 'CHECK_IN' ? 'Checked In' : 'Checked Out'} at ${nowTime} • zone_verified=true (${clientCheck.distanceMeters}m).`
+      );
+    } catch {
+      showToast('Unable to reach backend punch validation endpoint.', 'err');
     }
+  };
+
+  const handleExportFullBackup = () => {
+    const payload = buildFullPortalBackup(state, cycleMonth);
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `derma-redefined-full-backup-${cycleMonth}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(
+      `Exported full JSON backup (${payload.staff.length} staff, ${payload.attendance.length} attendance, ${payload.leaves.length} leaves, ${payload.salarySlips.length} slips, ${payload.gpsLogs.length} GPS logs).`
+    );
   };
 
   const handleApplyLeave = (payload: {
@@ -404,6 +445,7 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
         offUnits: 0,
         durationUnits: 1,
         manualOverrideStatus: 'PRESENT',
+        zone_verified: idx >= 0 ? Boolean(nextAtt[idx].zone_verified) : false,
         antiSpoofStatus: 'VERIFIED',
         antiSpoofNotes: `Regularized by ${sessionUser?.name || 'Manager'}`,
         timestamp: Date.now(),
@@ -438,6 +480,7 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
       durationUnits: payload.status === 'PRESENT' ? 1 : payload.status === 'HALF_DAY' ? 0.5 : 0,
       manualOverrideStatus: payload.status,
       manualOverrideReason: payload.reason,
+      zone_verified: idx >= 0 ? Boolean(nextAtt[idx].zone_verified) : false,
       antiSpoofStatus: 'VERIFIED',
       antiSpoofNotes: `Manual Override (${payload.reason})`,
       timestamp: Date.now(),
@@ -852,6 +895,19 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
+
+            {ROLE_RANK[sessionUser.role] >= ROLE_RANK.Manager && (
+              <button
+                type="button"
+                onClick={handleExportFullBackup}
+                title="Export Full Backup (JSON): staff, attendance, leaves, salary slips & GPS logs"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Export Full Backup (JSON)</span>
+                <span className="md:hidden">Backup</span>
+              </button>
+            )}
 
             <button
               type="button"

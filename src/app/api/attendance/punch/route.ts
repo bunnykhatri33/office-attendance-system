@@ -1,0 +1,160 @@
+import { NextResponse } from 'next/server';
+import { ATTENDANCE_TRACKED_ROLES, CLINIC_CUTOFF_DATE } from '@/lib/clinic-config';
+import { type GpsPayload, validateClinicGeofencePunch } from '@/lib/geofence';
+import { readPortalState, writePortalState } from '@/lib/json-store';
+import type { AttendanceRecord, AuditLog } from '@/lib/types';
+
+export const dynamic = 'force-dynamic';
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      empId?: string;
+      action?: 'CHECK_IN' | 'CHECK_OUT';
+      gps?: Partial<GpsPayload>;
+      date?: string;
+      time?: string;
+    };
+
+    const empId = String(body?.empId || '').trim();
+    const action = body?.action === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN';
+
+    if (!empId) {
+      return NextResponse.json({ ok: false, error: 'Missing employee ID.' }, { status: 400 });
+    }
+
+    const state = await readPortalState();
+    const emp = state.employees.find(
+      (e) => e.id.toLowerCase() === empId.toLowerCase()
+    );
+    if (!emp) {
+      return NextResponse.json({ ok: false, error: 'Employee not found.' }, { status: 404 });
+    }
+    if (!ATTENDANCE_TRACKED_ROLES.includes(emp.role)) {
+      return NextResponse.json(
+        { ok: false, error: `${emp.role} accounts are exempt from GPS punch tracking.` },
+        { status: 403 }
+      );
+    }
+
+    const punchDate = body?.date || state.cutoffDate || CLINIC_CUTOFF_DATE;
+    const punchTime = body?.time || new Date().toTimeString().slice(0, 5);
+
+    // Backend geofence validation MUST pass before zone_verified = true can ever be saved
+    const check = validateClinicGeofencePunch(body?.gps, state.geofence);
+
+    const auditEntry: AuditLog = {
+      id: `AUD-${Date.now()}`,
+      empId: emp.id,
+      date: punchDate,
+      actionType: action,
+      lat: check.lat,
+      lng: check.lng,
+      accuracy_m: check.accuracy_m,
+      distanceMeters: check.distanceMeters,
+      accuracy: check.accuracy_m,
+      insidePolygon: check.insidePolygon,
+      zone_verified: check.zone_verified, // strictly false when blocked, true only when ok
+      antiSpoofStatus: check.antiSpoofStatus,
+      reasons: check.reasons,
+      timestamp: Date.now(),
+    };
+
+    if (!check.ok || !check.zone_verified) {
+      const blockedState = await writePortalState({
+        ...state,
+        auditLogs: [auditEntry, ...(state.auditLogs || [])],
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          error: check.reasons.join(' '),
+          check,
+          state: blockedState,
+        },
+        { status: 403 }
+      );
+    }
+
+    const nextAtt = [...state.attendance];
+    const existingIdx = nextAtt.findIndex(
+      (a) => a.empId.toLowerCase() === emp.id.toLowerCase() && a.date === punchDate
+    );
+
+    if (action === 'CHECK_IN') {
+      if (existingIdx >= 0 && nextAtt[existingIdx].checkIn) {
+        return NextResponse.json(
+          { ok: false, error: `Already checked in at ${nextAtt[existingIdx].checkIn}.`, check },
+          { status: 409 }
+        );
+      }
+      const rec: AttendanceRecord = {
+        id: `ATT-${emp.empCode}-${punchDate}`,
+        empId: emp.id,
+        date: punchDate,
+        checkIn: punchTime,
+        checkOut: '',
+        status: 'PRESENT',
+        offUnits: 0,
+        durationUnits: 1,
+        lat: check.lat,
+        lng: check.lng,
+        accuracy_m: check.accuracy_m,
+        distanceMeters: check.distanceMeters,
+        accuracy: check.accuracy_m,
+        insidePolygon: true,
+        zone_verified: true,
+        antiSpoofStatus: 'VERIFIED',
+        antiSpoofNotes: check.reasons[0] || 'Verified inside clinic geofence',
+        timestamp: Date.now(),
+      };
+      if (existingIdx >= 0) nextAtt[existingIdx] = rec;
+      else nextAtt.unshift(rec);
+
+      const saved = await writePortalState({
+        ...state,
+        attendance: nextAtt,
+        auditLogs: [auditEntry, ...(state.auditLogs || [])],
+      });
+      return NextResponse.json({ ok: true, check, record: rec, state: saved });
+    }
+
+    // CHECK_OUT
+    if (existingIdx < 0 || !nextAtt[existingIdx].checkIn) {
+      return NextResponse.json(
+        { ok: false, error: 'Please Check In first before checking out.', check },
+        { status: 400 }
+      );
+    }
+
+    const updatedRec: AttendanceRecord = {
+      ...nextAtt[existingIdx],
+      checkOut: punchTime,
+      status: 'PRESENT',
+      manualOverrideStatus: 'PRESENT',
+      lat: check.lat,
+      lng: check.lng,
+      accuracy_m: check.accuracy_m,
+      distanceMeters: check.distanceMeters,
+      accuracy: check.accuracy_m,
+      insidePolygon: true,
+      zone_verified: true,
+      antiSpoofStatus: 'VERIFIED',
+      antiSpoofNotes: check.reasons[0] || nextAtt[existingIdx].antiSpoofNotes,
+      timestamp: Date.now(),
+    };
+    nextAtt[existingIdx] = updatedRec;
+
+    const saved = await writePortalState({
+      ...state,
+      attendance: nextAtt,
+      auditLogs: [auditEntry, ...(state.auditLogs || [])],
+    });
+    return NextResponse.json({ ok: true, check, record: updatedRec, state: saved });
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : 'Punch failed' },
+      { status: 500 }
+    );
+  }
+}

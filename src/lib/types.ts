@@ -55,9 +55,13 @@ export interface AttendanceRecord {
   workedOnWeekOff?: boolean;
   compOffEarned?: number;
   shiftCode?: string;
+  lat?: number | null;
+  lng?: number | null;
+  accuracy_m?: number | null;
   distanceMeters?: number | null;
   accuracy?: number | null;
   insidePolygon?: boolean | null;
+  zone_verified: boolean;
   antiSpoofStatus: string;
   antiSpoofNotes: string;
   timestamp: number;
@@ -118,9 +122,13 @@ export interface AuditLog {
   empId: string;
   date: string;
   actionType: string;
+  lat?: number | null;
+  lng?: number | null;
+  accuracy_m?: number | null;
   distanceMeters?: number | null;
   accuracy?: number | null;
   insidePolygon?: boolean | null;
+  zone_verified: boolean;
   antiSpoofStatus: string;
   reasons: string[];
   timestamp: number;
@@ -156,7 +164,10 @@ export interface GeofenceConfig {
   officeLng: number;
   allowedRadiusMeters: number;
   maxAccuracyMeters: number;
+  maxTimestampAgeMs: number;
+  maxTravelSpeedKmh: number;
   gracePeriodMinutes: number;
+  polygonPoints: [number, number][];
   holidays: string[];
   holidayLabels: Record<string, string>;
 }
