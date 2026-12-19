@@ -57,11 +57,11 @@ export function DocumentModals({
 
   return (
     <div
-      className="print-modal-backdrop fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-950/65 p-3 backdrop-blur-sm sm:p-6"
+      className="print-modal-backdrop fixed inset-0 z-50 flex items-start justify-center overflow-x-hidden overflow-y-auto bg-slate-950/65 p-2 backdrop-blur-sm sm:p-6"
       role="dialog"
       aria-modal="true"
     >
-      <div className="print-modal-card glass-surface-strong w-full max-w-5xl rounded-3xl p-4 sm:p-6">
+      <div className="print-modal-card glass-surface-strong min-w-0 w-full max-w-5xl overflow-x-hidden rounded-2xl p-3 sm:rounded-3xl sm:p-6">
         {modal.type === 'offer' && (
           <OfferLetterContent emp={modal.emp} onClose={onClose} />
         )}
@@ -207,6 +207,7 @@ function OfferLetterContent({
       </div>
 
       {/* 1/1 Single-Page A4 Sheet */}
+      <div className="a4-sheet-scroll">
       <div className="a4-doc-sheet shadow-xl">
         <div className="a4-watermark" aria-hidden="true">
           <img src="/icons/logo.png" alt="" />
@@ -299,6 +300,7 @@ function OfferLetterContent({
             </div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );
@@ -431,6 +433,7 @@ function ExperienceLetterContent({
       </div>
 
       {/* Balanced Single-Page A4 Experience Sheet */}
+      <div className="a4-sheet-scroll">
       <div className="a4-doc-sheet shadow-xl">
         <div className="a4-watermark" aria-hidden="true">
           <img src="/icons/logo.png" alt="" />
@@ -456,7 +459,8 @@ function ExperienceLetterContent({
             TO WHOMSOEVER IT MAY CONCERN
           </p>
 
-          <table className="w-full border-collapse border border-[#132a4a] text-[9.5pt]">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[460px] border-collapse border border-[#132a4a] text-[9.5pt] sm:min-w-0">
             <tbody>
               <tr>
                 <td className="border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-bold">Employee Name</td>
@@ -478,6 +482,7 @@ function ExperienceLetterContent({
               </tr>
             </tbody>
           </table>
+          </div>
 
           <p>
             This is to certify that <strong>{exp.name}</strong> (Employee ID:{' '}
@@ -514,6 +519,7 @@ function ExperienceLetterContent({
             {exp.clinicAddress}).
           </div>
         </div>
+      </div>
       </div>
     </div>
   );
@@ -602,7 +608,7 @@ function SalarySlipContent({
       </div>
 
       {canEditPayroll && (
-        <div className="no-print grid grid-cols-2 gap-3 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-3 sm:grid-cols-5">
+        <div className="no-print grid grid-cols-1 gap-3 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-3 sm:grid-cols-2 md:grid-cols-5">
           <div>
             <label className="text-[11px] font-semibold text-[var(--ink-2)]">Payment Mode</label>
             <input className="portal-input mt-1" value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} />
@@ -649,19 +655,20 @@ function SalarySlipContent({
         </div>
       )}
 
-      <div className="a4-doc-sheet shadow-xl">
+      <div className="a4-sheet-scroll">
+      <div className="a4-doc-sheet salary-slip-sheet shadow-xl">
         <div className="a4-watermark" aria-hidden="true">
           <img src="/icons/logo.png" alt="" />
         </div>
-        <div className="a4-content space-y-4 font-sans text-[10pt]">
-          <div className="flex items-center gap-4 border-b-2 border-[#132a4a] pb-3">
-            <img src="/icons/logo.png" alt="Clinic Logo" className="h-14 w-14 object-contain" />
-            <div>
-              <h2 className="text-base font-extrabold tracking-wide text-[#132a4a]">
+        <div className="a4-content space-y-3.5 font-sans text-[10pt]">
+          <div className="flex flex-wrap items-center gap-3 border-b-2 border-[#132a4a] pb-3 sm:gap-4">
+            <img src="/icons/logo.png" alt="Clinic Logo" className="h-12 w-12 shrink-0 object-contain sm:h-14 sm:w-14" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-extrabold tracking-wide text-[#132a4a] sm:text-base">
                 {SLIP_CORP_NAME}
               </h2>
               <div className="text-xs font-semibold text-slate-700">{SLIP_CORP_SUBHEADER}</div>
-              <div className="text-[9pt] text-slate-500">{SLIP_CORP_ADDRESS}</div>
+              <div className="text-[8.5pt] text-slate-500 sm:text-[9pt]">{SLIP_CORP_ADDRESS}</div>
             </div>
           </div>
 
@@ -669,7 +676,8 @@ function SalarySlipContent({
             SALARY SLIP — {payPeriodLabel.toUpperCase()}
           </div>
 
-          <table className="w-full border-collapse border border-[#132a4a] text-[9.2pt]">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] border-collapse border border-[#132a4a] text-[9.2pt] sm:min-w-0">
             <tbody>
               <tr>
                 <td className="border border-slate-300 bg-slate-50 px-2.5 py-1.5 font-semibold">Employee Name</td>
@@ -703,8 +711,10 @@ function SalarySlipContent({
               </tr>
             </tbody>
           </table>
+          </div>
 
-          <table className="w-full border-collapse border border-[#132a4a] text-[9.5pt]">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] border-collapse border border-[#132a4a] text-[9.5pt] sm:min-w-0">
             <thead>
               <tr className="bg-[#132a4a] text-white">
                 <th className="px-2.5 py-1.5 text-left">EARNINGS</th>
@@ -764,6 +774,7 @@ function SalarySlipContent({
               </tr>
             </tbody>
           </table>
+          </div>
 
           <div className="pt-2 text-[8.8pt] text-slate-600">
             <div>
@@ -773,13 +784,14 @@ function SalarySlipContent({
             <div>Computer-generated statement; physical signature/stamp not required.</div>
           </div>
 
-          <div className="flex justify-between pt-8 text-[9pt] font-semibold">
+          <div className="flex flex-wrap justify-between gap-4 pt-6 text-[9pt] font-semibold sm:pt-8">
             <div className="border-t border-slate-400 pt-1">Employee Signature</div>
             <div className="border-t border-slate-400 pt-1">
               For Samkull Healthcare Pvt. Ltd.
             </div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

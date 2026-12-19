@@ -771,7 +771,7 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
   const isCoordPlus = ROLE_RANK[sessionUser.role] >= ROLE_RANK.Coordinator;
 
   return (
-    <div className="portal-shell min-h-screen pb-28">
+    <div className="portal-shell min-h-screen overflow-x-hidden pb-28">
       {/* Toast Notification */}
       <AnimatePresence>
         {toast && (
@@ -875,7 +875,7 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl space-y-5 px-4 pt-5 sm:px-6">
+      <main className="mx-auto max-w-7xl min-w-0 space-y-5 px-3 pt-5 sm:px-6">
         {/* KPI Cards Row */}
         {kpiSummary && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

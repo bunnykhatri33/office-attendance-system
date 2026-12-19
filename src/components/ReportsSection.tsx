@@ -189,9 +189,9 @@ export function ReportsSection({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-5">
       {/* Attendance Calendar Matrix */}
-      <section className="glass-card rounded-3xl p-5">
+      <section className="glass-card min-w-0 rounded-3xl p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 className="text-lg font-bold text-[var(--ink)]">
@@ -279,7 +279,7 @@ export function ReportsSection({
       </section>
 
       {/* Monthly Payroll, Working Hours & Letters Table */}
-      <section className="glass-card rounded-3xl p-5">
+      <section className="glass-card min-w-0 rounded-3xl p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-lg font-bold text-[var(--ink)]">

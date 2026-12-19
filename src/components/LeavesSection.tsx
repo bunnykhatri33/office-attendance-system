@@ -440,8 +440,22 @@ export function LeavesSection({
           )}
         </div>
 
+        {monthLeaves.length === 0 && monthRegs.length === 0 ? (
+          <div className="mt-4 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-4 py-6 text-center text-xs text-[var(--ink-3)]">
+            {tr(lang, 'noRecordsMonth')}
+          </div>
+        ) : (
         <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="overflow-x-auto rounded-2xl border border-[var(--glass-border)]">
+          {monthLeaves.length > 0 && (
+          <div className={`overflow-x-auto rounded-2xl border border-[var(--glass-border)] ${monthRegs.length === 0 ? 'lg:col-span-2' : ''}`}>
+            <div className="flex items-center justify-between border-b border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--ink-2)]">
+                {tr(lang, 'leaveHistoryTitle')}
+              </span>
+              <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                {monthLeaves.length}
+              </span>
+            </div>
             <table className="w-full text-left text-xs">
               <thead className="bg-[var(--surface-muted)] text-[11px] uppercase text-[var(--ink-3)]">
                 <tr>
@@ -452,89 +466,91 @@ export function LeavesSection({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--glass-border)]">
-                {monthLeaves.length ? (
-                  monthLeaves.map((lv) => (
-                    <tr key={lv.id}>
-                      <td className="px-3 py-2.5">
-                        <div className="font-semibold text-[var(--ink)]">{getEmpLabel(lv.empId)}</div>
-                        <div className="text-[11px] text-[var(--ink-3)]">{lv.reason}</div>
-                        {lv.attachments && lv.attachments.length > 0 && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            {lv.attachments.map((a) => (
-                              <span
-                                key={a.id}
-                                className="rounded-md bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300"
-                              >
-                                📎 {a.name}
-                              </span>
-                            ))}
+                {monthLeaves.map((lv) => (
+                  <tr key={lv.id}>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-[var(--ink)]">{getEmpLabel(lv.empId)}</div>
+                      <div className="text-[11px] text-[var(--ink-3)]">{lv.reason}</div>
+                      {lv.attachments && lv.attachments.length > 0 && (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {lv.attachments.map((a) => (
+                            <span
+                              key={a.id}
+                              className="rounded-md bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300"
+                            >
+                              📎 {a.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 font-bold text-indigo-700 dark:text-indigo-300">
+                        {lv.type} ({lv.days}d)
+                      </span>
+                      <div className="mt-0.5 font-mono text-[11px] text-[var(--ink-3)]">
+                        {lv.startDate}
+                        {lv.endDate !== lv.startDate ? ` → ${lv.endDate}` : ''}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          lv.status === 'APPROVED'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : lv.status === 'REJECTED'
+                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {lv.status}
+                      </span>
+                    </td>
+                    {canApprove && (
+                      <td className="px-3 py-2.5 text-right">
+                        {lv.status === 'PENDING' ? (
+                          <div className="inline-flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onReviewLeave(lv.id, 'APPROVED')}
+                              aria-label="Approve leave"
+                              className="cursor-pointer rounded-lg bg-emerald-600 p-1.5 text-white hover:bg-emerald-700"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onReviewLeave(lv.id, 'REJECTED')}
+                              aria-label="Reject leave"
+                              className="cursor-pointer rounded-lg bg-rose-600 p-1.5 text-white hover:bg-rose-700"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
                           </div>
+                        ) : (
+                          <span className="text-[11px] text-[var(--ink-3)]">
+                            {lv.reviewedBy || '—'}
+                          </span>
                         )}
                       </td>
-                      <td className="px-3 py-2.5">
-                        <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 font-bold text-indigo-700 dark:text-indigo-300">
-                          {lv.type} ({lv.days}d)
-                        </span>
-                        <div className="mt-0.5 font-mono text-[11px] text-[var(--ink-3)]">
-                          {lv.startDate}
-                          {lv.endDate !== lv.startDate ? ` → ${lv.endDate}` : ''}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                            lv.status === 'APPROVED'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : lv.status === 'REJECTED'
-                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                          }`}
-                        >
-                          {lv.status}
-                        </span>
-                      </td>
-                      {canApprove && (
-                        <td className="px-3 py-2.5 text-right">
-                          {lv.status === 'PENDING' ? (
-                            <div className="inline-flex gap-1">
-                              <button
-                                type="button"
-                                onClick={() => onReviewLeave(lv.id, 'APPROVED')}
-                                aria-label="Approve leave"
-                                className="cursor-pointer rounded-lg bg-emerald-600 p-1.5 text-white hover:bg-emerald-700"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onReviewLeave(lv.id, 'REJECTED')}
-                                aria-label="Reject leave"
-                                className="cursor-pointer rounded-lg bg-rose-600 p-1.5 text-white hover:bg-rose-700"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-[var(--ink-3)]">
-                              {lv.reviewedBy || '—'}
-                            </span>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4} className="px-3 py-4 text-center text-[var(--ink-3)]">
-                      {tr(lang, 'noRecordsMonth')}
-                    </td>
+                    )}
                   </tr>
-                )}
+                ))}
               </tbody>
             </table>
           </div>
+          )}
 
-          <div className="overflow-x-auto rounded-2xl border border-[var(--glass-border)]">
+          {monthRegs.length > 0 && (
+          <div className={`overflow-x-auto rounded-2xl border border-[var(--glass-border)] ${monthLeaves.length === 0 ? 'lg:col-span-2' : ''}`}>
+            <div className="flex items-center justify-between border-b border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-2">
+              <span className="text-[11px] font-bold uppercase tracking-wide text-[var(--ink-2)]">
+                {tr(lang, 'regHistoryTitle')}
+              </span>
+              <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                {monthRegs.length}
+              </span>
+            </div>
             <table className="w-full text-left text-xs">
               <thead className="bg-[var(--surface-muted)] text-[11px] uppercase text-[var(--ink-3)]">
                 <tr>
@@ -545,73 +561,67 @@ export function LeavesSection({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--glass-border)]">
-                {monthRegs.length ? (
-                  monthRegs.map((rq) => (
-                    <tr key={rq.id}>
-                      <td className="px-3 py-2.5">
-                        <div className="font-semibold text-[var(--ink)]">{getEmpLabel(rq.empId)}</div>
-                        <div className="text-[11px] text-[var(--ink-3)]">{rq.reason}</div>
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px]">
-                        <div>{rq.date}</div>
-                        <div className="text-[var(--ink-3)]">
-                          {rq.requestedCheckIn} – {rq.requestedCheckOut}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                            rq.status === 'APPROVED'
-                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                              : rq.status === 'REJECTED'
-                              ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
-                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                          }`}
-                        >
-                          {rq.status}
-                        </span>
-                      </td>
-                      {canApprove && (
-                        <td className="px-3 py-2.5 text-right">
-                          {rq.status === 'PENDING' ? (
-                            <div className="inline-flex gap-1">
-                              <button
-                                type="button"
-                                onClick={() => onReviewRegularization(rq.id, 'APPROVED')}
-                                aria-label="Approve regularization"
-                                className="cursor-pointer rounded-lg bg-emerald-600 p-1.5 text-white hover:bg-emerald-700"
-                              >
-                                <Check className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onReviewRegularization(rq.id, 'REJECTED')}
-                                aria-label="Reject regularization"
-                                className="cursor-pointer rounded-lg bg-rose-600 p-1.5 text-white hover:bg-rose-700"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="text-[11px] text-[var(--ink-3)]">
-                              {rq.reviewedBy || '—'}
-                            </span>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={4} className="px-3 py-4 text-center text-[var(--ink-3)]">
-                      {tr(lang, 'noRecordsMonth')}
+                {monthRegs.map((rq) => (
+                  <tr key={rq.id}>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-[var(--ink)]">{getEmpLabel(rq.empId)}</div>
+                      <div className="text-[11px] text-[var(--ink-3)]">{rq.reason}</div>
                     </td>
+                    <td className="px-3 py-2.5 font-mono text-[11px]">
+                      <div>{rq.date}</div>
+                      <div className="text-[var(--ink-3)]">
+                        {rq.requestedCheckIn} – {rq.requestedCheckOut}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                          rq.status === 'APPROVED'
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : rq.status === 'REJECTED'
+                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {rq.status}
+                      </span>
+                    </td>
+                    {canApprove && (
+                      <td className="px-3 py-2.5 text-right">
+                        {rq.status === 'PENDING' ? (
+                          <div className="inline-flex gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onReviewRegularization(rq.id, 'APPROVED')}
+                              aria-label="Approve regularization"
+                              className="cursor-pointer rounded-lg bg-emerald-600 p-1.5 text-white hover:bg-emerald-700"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onReviewRegularization(rq.id, 'REJECTED')}
+                              aria-label="Reject regularization"
+                              className="cursor-pointer rounded-lg bg-rose-600 p-1.5 text-white hover:bg-rose-700"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-[var(--ink-3)]">
+                            {rq.reviewedBy || '—'}
+                          </span>
+                        )}
+                      </td>
+                    )}
                   </tr>
-                )}
+                ))}
               </tbody>
             </table>
           </div>
+          )}
         </div>
+        )}
       </section>
     </div>
   );
