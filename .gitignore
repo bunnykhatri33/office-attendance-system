@@ -1,4 +1,7 @@
 .DS_Store
 node_modules/
+.next/
+next-env.d.ts
 *.log
 .netlify/
+.env*.local
