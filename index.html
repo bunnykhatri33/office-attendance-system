@@ -11,9 +11,9 @@
   <meta name="apple-mobile-web-app-title" content="Derma Attendance" />
   <title>Derma Redefined — Attendance &amp; Leave Portal</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=41" />
-  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=41" />
-  <link rel="stylesheet" href="css/styles.css?v=41" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=42" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=42" />
+  <link rel="stylesheet" href="css/styles.css?v=42" />
 </head>
 <body>
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
@@ -41,110 +41,171 @@
     </div>
   </div>
 
-  <!-- LOGIN VIEW: Strictly 2 Entry Options ("Login" and "Admin Login") + Language Selector -->
+  <!-- LOGIN VIEW: Aurora Sliding Split-Stage ("Login" <-> "Admin Login") + Language Selector -->
   <main id="login-view" class="login-shell">
-    <section class="login-card">
-      <div class="login-top-row">
-        <div class="brand-header" style="margin-bottom:0">
-          <div class="brand-logo"><img src="icons/logo.png?v=17" alt="Derma Redefined Logo" /></div>
-          <div>
-            <h1 id="login-brand-title">Derma Redefined — Attendance Portal</h1>
-            <p id="login-brand-subtitle" class="subtitle"></p>
+    <section id="login-stage" class="login-card su-login-stage" data-login-stage="normal">
+      <!-- Sliding Aurora Showcase Panel -->
+      <aside class="su-login-panel" aria-hidden="true">
+        <span class="su-panel-glow"></span>
+        <div class="su-panel-top">
+          <span class="su-glass-chip su-chip-normal">✨ Derma Redefined Clinic Portal</span>
+          <span class="su-glass-chip su-chip-admin">🛡️ Authorized Admin Console</span>
+        </div>
+
+        <div class="su-showcase-cards">
+          <div class="su-mini-card su-mini-card--a">
+            <div class="su-mini-head">
+              <img src="icons/logo.png?v=17" alt="" class="su-mini-logo" />
+              <div>
+                <div class="su-mini-title">Marked-Zone Attendance</div>
+                <div class="su-mini-sub">Shift Grace • Auto Week-Off</div>
+              </div>
+              <span class="su-mini-pill">Live</span>
+            </div>
+            <div class="su-mini-bar"><span style="width:82%"></span></div>
+          </div>
+          <div class="su-mini-card su-mini-card--b">
+            <div class="su-mini-head">
+              <div class="su-mini-badge">₹</div>
+              <div>
+                <div class="su-mini-title">Payroll &amp; Offer Desk</div>
+                <div class="su-mini-sub">Salary Slip • EL/SL/CO • LWP</div>
+              </div>
+              <span class="su-mini-pill su-pill-pink">A4 PDF</span>
+            </div>
           </div>
         </div>
 
-        <div class="login-utility-bar">
-          <label class="lang-select-wrap" for="login-lang-select">
-            <span id="login-lang-label">Language</span>
-            <select id="login-lang-select" class="lang-select">
-              <option value="en">English</option>
-              <option value="hi">हिन्दी (Hindi)</option>
-              <option value="hinglish">Hinglish</option>
-            </select>
-          </label>
-          <button id="login-install-btn" type="button" class="btn btn-outline btn-sm install-btn">Install App</button>
-          <span id="login-installed-badge" class="badge badge-success hidden">Installed</span>
+        <div class="su-panel-copy">
+          <h2 class="su-panel-heading su-heading-normal">
+            Clinic attendance, shifts &amp; payroll in one place.
+          </h2>
+          <h2 class="su-panel-heading su-heading-admin">
+            Team visibility, approvals &amp; clinic security.
+          </h2>
+          <p class="su-panel-unit">Derma Redefined By Dr. Sampurna • Ghaziabad</p>
+          <div class="su-panel-stats">
+            <div>
+              <div class="su-stat-val">15+</div>
+              <div class="su-stat-lbl">Clinic Team</div>
+            </div>
+            <div>
+              <div class="su-stat-val">100%</div>
+              <div class="su-stat-lbl">Zone Verified</div>
+            </div>
+            <div>
+              <div class="su-stat-val">1-Click</div>
+              <div class="su-stat-lbl">Payslip &amp; Letters</div>
+            </div>
+          </div>
         </div>
+      </aside>
+
+      <!-- Sliding Form Column -->
+      <div class="su-login-form-pane">
+        <div class="login-top-row">
+          <div class="brand-header" style="margin-bottom:0">
+            <div class="brand-logo"><img src="icons/logo.png?v=17" alt="Derma Redefined Logo" /></div>
+            <div>
+              <h1 id="login-brand-title">Derma Redefined — Attendance Portal</h1>
+              <p id="login-brand-subtitle" class="subtitle"></p>
+            </div>
+          </div>
+
+          <div class="login-utility-bar">
+            <label class="lang-select-wrap" for="login-lang-select">
+              <span id="login-lang-label">Language</span>
+              <select id="login-lang-select" class="lang-select">
+                <option value="en">English</option>
+                <option value="hi">हिन्दी (Hindi)</option>
+                <option value="hinglish">Hinglish</option>
+              </select>
+            </label>
+            <button id="login-install-btn" type="button" class="btn btn-outline btn-sm install-btn">Install App</button>
+            <span id="login-installed-badge" class="badge badge-success hidden">Installed</span>
+          </div>
+        </div>
+
+        <!-- Exactly 2 Entry Tabs with Sliding Pill -->
+        <div class="login-tabs" role="tablist" aria-label="Login Entry Options">
+          <span class="login-tabs-pill" aria-hidden="true"></span>
+          <button
+            id="tab-normal-login"
+            type="button"
+            class="login-tab active"
+            role="tab"
+            aria-selected="true"
+            data-login-mode="normal"
+          >
+            Login
+          </button>
+          <button
+            id="tab-admin-login"
+            type="button"
+            class="login-tab"
+            role="tab"
+            aria-selected="false"
+            data-login-mode="admin"
+          >
+            Admin Login
+          </button>
+        </div>
+
+        <!-- Normal Login Form (Staff / Coordinator / Manager / Senior Manager / Owner) -->
+        <form id="normal-login-form" class="login-form" autocomplete="off">
+          <p id="normal-login-hint" class="login-hint"></p>
+
+          <div class="form-group">
+            <label id="normal-id-label" for="normal-id">User ID</label>
+            <input id="normal-id" type="text" required />
+          </div>
+
+          <div class="form-group">
+            <label id="normal-pw-label" for="normal-password">Password</label>
+            <div class="pw-input-wrap">
+              <input id="normal-password" type="password" required />
+              <button type="button" class="pw-toggle-btn" data-toggle-pw="normal-password" aria-label="Show password" aria-pressed="false">Show</button>
+            </div>
+          </div>
+
+          <div id="normal-login-error" class="inline-error hidden"></div>
+
+          <button id="normal-submit-btn" type="submit" class="btn btn-primary btn-full su-primary-login-btn">Login</button>
+
+          <div id="normal-demo-box" class="demo-box">
+            <div id="normal-demo-title" class="demo-box-title">Demo Mode Quick Fill</div>
+            <div class="demo-chips">
+              <button type="button" class="chip-btn" data-fill-normal="EMP101" data-fill-pw="Staff@123">Staff (EMP101)</button>
+              <button type="button" class="chip-btn" data-fill-normal="CRD201" data-fill-pw="Coord@123">Coordinator (CRD201)</button>
+              <button type="button" class="chip-btn" data-fill-normal="MGR301" data-fill-pw="Mgr@123">Manager (MGR301)</button>
+              <button type="button" class="chip-btn" data-fill-normal="SMG401" data-fill-pw="Smgr@123">Senior Manager (SMG401)</button>
+              <button type="button" class="chip-btn" data-fill-normal="OWN501" data-fill-pw="Owner@123">Owner (OWN501)</button>
+            </div>
+          </div>
+        </form>
+
+        <!-- Admin Login Form (Super Admin ID + Password only; no plain-text secrets in DOM) -->
+        <form id="admin-login-form" class="login-form hidden" autocomplete="off">
+          <p id="admin-login-hint" class="login-hint"></p>
+
+          <div class="form-group">
+            <label id="admin-id-label" for="admin-id">Admin ID</label>
+            <input id="admin-id" type="text" required />
+          </div>
+
+          <div class="form-group">
+            <label id="admin-pw-label" for="admin-password">Password</label>
+            <div class="pw-input-wrap">
+              <input id="admin-password" type="password" required />
+              <button type="button" class="pw-toggle-btn" data-toggle-pw="admin-password" aria-label="Show password" aria-pressed="false">Show</button>
+            </div>
+          </div>
+
+          <div id="admin-login-error" class="inline-error hidden"></div>
+
+          <button id="admin-submit-btn" type="submit" class="btn btn-dark btn-full su-admin-login-btn">Admin Login</button>
+        </form>
       </div>
-
-      <!-- Exactly 2 Entry Tabs -->
-      <div class="login-tabs" role="tablist" aria-label="Login Entry Options">
-        <button
-          id="tab-normal-login"
-          type="button"
-          class="login-tab active"
-          role="tab"
-          aria-selected="true"
-          data-login-mode="normal"
-        >
-          Login
-        </button>
-        <button
-          id="tab-admin-login"
-          type="button"
-          class="login-tab"
-          role="tab"
-          aria-selected="false"
-          data-login-mode="admin"
-        >
-          Admin Login
-        </button>
-      </div>
-
-      <!-- Normal Login Form (Staff / Coordinator / Manager / Senior Manager / Owner) -->
-      <form id="normal-login-form" class="login-form" autocomplete="off">
-        <p id="normal-login-hint" class="login-hint"></p>
-
-        <div class="form-group">
-          <label id="normal-id-label" for="normal-id">User ID</label>
-          <input id="normal-id" type="text" required />
-        </div>
-
-        <div class="form-group">
-          <label id="normal-pw-label" for="normal-password">Password</label>
-          <div class="pw-input-wrap">
-            <input id="normal-password" type="password" required />
-            <button type="button" class="pw-toggle-btn" data-toggle-pw="normal-password" aria-label="Show password" aria-pressed="false">Show</button>
-          </div>
-        </div>
-
-        <div id="normal-login-error" class="inline-error hidden"></div>
-
-        <button id="normal-submit-btn" type="submit" class="btn btn-primary btn-full">Login</button>
-
-        <div id="normal-demo-box" class="demo-box">
-          <div id="normal-demo-title" class="demo-box-title">Demo Mode Quick Fill</div>
-          <div class="demo-chips">
-            <button type="button" class="chip-btn" data-fill-normal="EMP101" data-fill-pw="Staff@123">Staff (EMP101)</button>
-            <button type="button" class="chip-btn" data-fill-normal="CRD201" data-fill-pw="Coord@123">Coordinator (CRD201)</button>
-            <button type="button" class="chip-btn" data-fill-normal="MGR301" data-fill-pw="Mgr@123">Manager (MGR301)</button>
-            <button type="button" class="chip-btn" data-fill-normal="SMG401" data-fill-pw="Smgr@123">Senior Manager (SMG401)</button>
-            <button type="button" class="chip-btn" data-fill-normal="OWN501" data-fill-pw="Owner@123">Owner (OWN501)</button>
-          </div>
-        </div>
-      </form>
-
-      <!-- Admin Login Form (Super Admin ID + Password only; no plain-text secrets in DOM) -->
-      <form id="admin-login-form" class="login-form hidden" autocomplete="off">
-        <p id="admin-login-hint" class="login-hint"></p>
-
-        <div class="form-group">
-          <label id="admin-id-label" for="admin-id">Admin ID</label>
-          <input id="admin-id" type="text" required />
-        </div>
-
-        <div class="form-group">
-          <label id="admin-pw-label" for="admin-password">Password</label>
-          <div class="pw-input-wrap">
-            <input id="admin-password" type="password" required />
-            <button type="button" class="pw-toggle-btn" data-toggle-pw="admin-password" aria-label="Show password" aria-pressed="false">Show</button>
-          </div>
-        </div>
-
-        <div id="admin-login-error" class="inline-error hidden"></div>
-
-        <button id="admin-submit-btn" type="submit" class="btn btn-dark btn-full">Admin Login</button>
-      </form>
     </section>
   </main>
 
@@ -274,6 +335,6 @@
     </div>
   </div>
 
-  <script type="module" src="js/app.js?v=41"></script>
+  <script type="module" src="js/app.js?v=42"></script>
 </body>
 </html>

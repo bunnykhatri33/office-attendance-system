@@ -6,12 +6,12 @@ import {
   buildDefaultNationalHolidaysForYear,
   buildDefaultHolidayLabelsMap,
   DEFAULT_ROOM_CHECKLIST_TEMPLATES,
-} from './config.js?v=41';
+} from './config.js?v=42';
 import {
   t,
   getDefaultLanguageForLoginTab,
   getDefaultLanguageForRole,
-} from './i18n.js?v=41';
+} from './i18n.js?v=42';
 import {
   getDaysInMonth,
   getLocalTodayYmd,
@@ -76,7 +76,7 @@ import {
   CHECKLIST_TRACK_LABELS,
   getAllowedChecklistTracksForUser,
   getChecklistAccessMode,
-} from './leave-engine.js?v=41';
+} from './leave-engine.js?v=42';
 import {
   loadState,
   saveState,
@@ -113,7 +113,7 @@ import {
   callAppsScript,
   applyLiveDashboardSnapshot,
   syncSessionWithState,
-} from './storage.js?v=41';
+} from './storage.js?v=42';
 
 let isLiveSyncInFlight = false;
 let hasShownAuthWarn = false;
@@ -1211,6 +1211,10 @@ function switchLoginTab(mode, applyDefaultLang = true) {
   const adminForm = document.getElementById('admin-login-form');
   const normalErr = document.getElementById('normal-login-error');
   const adminErr = document.getElementById('admin-login-error');
+  const loginStage = document.getElementById('login-stage');
+  if (loginStage) {
+    loginStage.setAttribute('data-login-stage', loginMode);
+  }
 
   normalErr.classList.add('hidden');
   adminErr.classList.add('hidden');
@@ -5608,7 +5612,7 @@ function initApp() {
       window.location.reload();
     });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js?v=41', { updateViaCache: 'none' })
+      navigator.serviceWorker.register('./sw.js?v=42', { updateViaCache: 'none' })
         .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     });
