@@ -113,7 +113,7 @@ export interface RoomChecklistEntry {
   checkedItems: string[];
   notes: string;
   attachments: UploadedAttachment[];
-  status: 'DEMO_RECORDED';
+  status: 'RECORDED' | 'DEMO_RECORDED';
   timestamp: number;
 }
 

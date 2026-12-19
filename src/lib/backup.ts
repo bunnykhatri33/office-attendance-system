@@ -1,6 +1,7 @@
 import {
   calculateMonthlySalaryReport,
   calculateSalarySlipBreakdown,
+  formatAsciiInr,
   formatShplEmpId,
   formatSlipDesignation,
 } from './attendance-engine';
@@ -23,6 +24,69 @@ export interface GpsLogEntry {
   zone_verified: boolean;
   antiSpoofStatus: string;
   reasons: string[];
+}
+
+export interface PayrollAuditNote {
+  empCode: string;
+  name: string;
+  role: string;
+  severity: 'warning' | 'info';
+  message: string;
+}
+
+/**
+ * Flags Dec 2026 payroll edge cases (without altering salary math silently):
+ * - Ananya Mehta (EMP014): 0 present / 11 LOP days
+ * - Dr. Sampoorna (EMP015, Owner): attendance-exempt, no Salary Slip
+ */
+export function buildPayrollSanityNotes(
+  state: PortalState,
+  cycleMonth: string
+): PayrollAuditNote[] {
+  const [yStr, mStr] = cycleMonth.split('-');
+  const year = Number(yStr) || 2026;
+  const month = Number(mStr) || 12;
+  const notes: PayrollAuditNote[] = [];
+
+  for (const emp of state.employees) {
+    if (emp.role === 'Owner') {
+      notes.push({
+        empCode: emp.empCode,
+        name: emp.name,
+        role: emp.role,
+        severity: 'info',
+        message: `${emp.name} (${emp.empCode}, Owner): attendance-exempt executive profile; no Salary Slip generated.`,
+      });
+      continue;
+    }
+
+    if (!ATTENDANCE_TRACKED_ROLES.includes(emp.role)) continue;
+
+    const report = calculateMonthlySalaryReport(
+      emp,
+      state.attendance,
+      state.leaves,
+      year,
+      month,
+      {
+        cutoffDate: state.cutoffDate,
+        gracePeriodMinutes: state.geofence.gracePeriodMinutes,
+        holidays: state.geofence.holidays,
+      }
+    );
+
+    if (report.presentDays === 0 && report.salaryCutDays > 0) {
+      notes.push({
+        empCode: emp.empCode,
+        name: emp.name,
+        role: emp.role,
+        severity: 'warning',
+        message: `${emp.name} (${emp.empCode}, ${emp.role}): ${report.presentDays} Present / ${report.salaryCutDays} LOP days in ${cycleMonth} (no biometric punches imported; salary math preserved at ${formatAsciiInr(report.netPayable)} net).`,
+      });
+    }
+  }
+
+  return notes;
 }
 
 export function buildFullPortalBackup(state: PortalState, cycleMonth: string) {
@@ -127,6 +191,8 @@ export function buildFullPortalBackup(state: PortalState, cycleMonth: string) {
     (a, b) => (b.timestamp || 0) - (a.timestamp || 0)
   );
 
+  const payrollAuditNotes = buildPayrollSanityNotes(state, cycleMonth);
+
   return {
     meta: {
       exportedAt: new Date().toISOString(),
@@ -144,5 +210,6 @@ export function buildFullPortalBackup(state: PortalState, cycleMonth: string) {
     roomChecklists: state.roomChecklists,
     salarySlips,
     gpsLogs,
+    payrollAuditNotes,
   };
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Calendar,
@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Sparkles,
   Sun,
+  Upload,
   Users,
 } from 'lucide-react';
 import {
@@ -34,6 +35,7 @@ import { buildFullPortalBackup } from '@/lib/backup';
 import { buildInitialPortalState } from '@/lib/clinic-seed';
 import { type GpsPayload, validateClinicGeofencePunch } from '@/lib/geofence';
 import { getDefaultLanguageForUser, tr } from '@/lib/i18n';
+import { stripDemoRecordsFromState } from '@/lib/live-import';
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -61,8 +63,15 @@ const LOCAL_STATE_KEY = 'derma_portal_v1_state';
 const LOCAL_SESSION_KEY = 'derma_portal_v1_session';
 const LOCAL_THEME_KEY = 'derma_portal_v1_theme';
 
-export function PortalApp({ initialState }: { initialState: PortalState }) {
-  const [state, setState] = useState<PortalState>(initialState);
+export function PortalApp({
+  initialState,
+  appsScriptConfigured = false,
+}: {
+  initialState: PortalState;
+  appsScriptConfigured?: boolean;
+}) {
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const [state, setState] = useState<PortalState>(() => stripDemoRecordsFromState(initialState));
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [lang, setLang] = useState<LanguageCode>('en');
@@ -98,7 +107,11 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
     if (savedStateRaw) {
       try {
         const parsed = JSON.parse(savedStateRaw) as PortalState;
-        if (parsed && Array.isArray(parsed.employees)) setState(parsed);
+        if (parsed && Array.isArray(parsed.employees)) {
+          const cleaned = stripDemoRecordsFromState(parsed);
+          setState(cleaned);
+          window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(cleaned));
+        }
       } catch {
         // ignore invalid local cache
       }
@@ -106,7 +119,7 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
       fetch('/api/state')
         .then((r) => r.json())
         .then((res) => {
-          if (res?.ok && res.state) setState(res.state);
+          if (res?.ok && res.state) setState(stripDemoRecordsFromState(res.state));
         })
         .catch(() => {});
     }
@@ -251,6 +264,45 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
     setLangManualOverride(false);
     setLang('en');
     window.localStorage.removeItem(LOCAL_SESSION_KEY);
+  };
+
+  const handleImportBackupFile = async (file: File | null) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const backup = JSON.parse(text);
+      const res = await fetch('/api/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup, pushToGas: appsScriptConfigured }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        state?: PortalState;
+        importSummary?: {
+          staffAdded: number;
+          attendanceAdded: number;
+          leavesAdded: number;
+          demoRecordsSkipped: number;
+        };
+      };
+      if (!res.ok || !data?.ok || !data.state) {
+        showToast(data?.error || 'Failed to import backup JSON.', 'err');
+        return;
+      }
+      const cleaned = stripDemoRecordsFromState(data.state);
+      setState(cleaned);
+      window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(cleaned));
+      const s = data.importSummary;
+      showToast(
+        s
+          ? `Idempotent import complete (+${s.attendanceAdded} att, +${s.leavesAdded} leaves, ${s.demoRecordsSkipped} demo skipped).`
+          : 'Live state synchronized.'
+      );
+    } catch {
+      showToast('Invalid JSON backup file.', 'err');
+    }
   };
 
   const handleResetDemo = async () => {
@@ -497,14 +549,14 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
     const fullEntry: RoomChecklistEntry = {
       ...entry,
       id: `CHK-${Date.now()}`,
-      status: 'DEMO_RECORDED',
+      status: state.mode === 'live' ? 'RECORDED' : 'DEMO_RECORDED',
       timestamp: Date.now(),
     };
     persistState({
       ...state,
       roomChecklists: [fullEntry, ...state.roomChecklists],
     });
-    showToast(`${entry.track} checklist saved (DEMO).`);
+    showToast(`${entry.track} checklist saved.`);
   };
 
   const handleSaveEmployee = (emp: Employee, isEdit: boolean) => {
@@ -614,7 +666,7 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
       card3Sub: `${pendingLeaves} Leave • ${pendingRegs} Regularization`,
       card4Label: 'Checklist Submissions',
       card4Val: `${state.roomChecklists.length}`,
-      card4Sub: 'DEMO • Therapist, Nurse & Housekeeping',
+      card4Sub: 'Therapist, Nurse & Housekeeping',
     };
   }, [sessionUser, state, cycleMonth, lang]);
 
@@ -756,7 +808,7 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
             {/* Quick 1-Click Role Switcher */}
             <div className="glass-card rounded-3xl p-5 lg:col-span-2">
               <div className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
-                <Sparkles className="h-4 w-4 text-pink-500" /> Quick Role Preview (DEMO)
+                <Sparkles className="h-4 w-4 text-pink-500" /> Quick Role Access
               </div>
               <p className="mt-0.5 text-xs text-[var(--ink-3)]">
                 Tap any clinic role to test permissions, Hinglish housekeeping auto-default,
@@ -846,9 +898,15 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
                 <h1 className="text-sm font-extrabold text-[var(--ink)] sm:text-base">
                   {tr(lang, 'portalTitle')}
                 </h1>
-                <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                  {state.mode.toUpperCase()}
-                </span>
+                {!appsScriptConfigured && state.mode !== 'live' ? (
+                  <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                    DEMO
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                    {appsScriptConfigured ? 'LIVE • GAS' : 'LIVE'}
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-[var(--ink-3)]">
                 {sessionUser.name} ({sessionUser.empCode}) • {sessionUser.role} •{' '}
@@ -897,16 +955,37 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
             </button>
 
             {ROLE_RANK[sessionUser.role] >= ROLE_RANK.Manager && (
-              <button
-                type="button"
-                onClick={handleExportFullBackup}
-                title="Export Full Backup (JSON): staff, attendance, leaves, salary slips & GPS logs"
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="hidden md:inline">Export Full Backup (JSON)</span>
-                <span className="md:hidden">Backup</span>
-              </button>
+              <>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleImportBackupFile(e.target.files?.[0] || null);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  title="Idempotent JSON Backup Import (strips CHK-DEMO-* / LV-DEMO-*)"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-indigo-400"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Import Backup</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportFullBackup}
+                  title="Export Full Backup (JSON): staff, attendance, leaves, salary slips & GPS logs"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span className="hidden md:inline">Export Full Backup (JSON)</span>
+                  <span className="md:hidden">Backup</span>
+                </button>
+              </>
             )}
 
             <button
@@ -1055,7 +1134,13 @@ export function PortalApp({ initialState }: { initialState: PortalState }) {
         activeTab={activeTab}
         onChange={setActiveTab}
         lang={lang}
-        checklistBadge={checklistMode !== 'none' ? 'DEMO' : undefined}
+        checklistBadge={
+          state.mode === 'live' || appsScriptConfigured
+            ? undefined
+            : checklistMode !== 'none'
+            ? 'DEMO'
+            : undefined
+        }
       />
 
       {/* A4 Document Modals (Offer Letter, Experience Letter, Salary Slip) */}

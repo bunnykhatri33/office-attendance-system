@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { forwardPunchToLegacyGas } from '@/lib/apps-script-bridge';
 import { ATTENDANCE_TRACKED_ROLES, CLINIC_CUTOFF_DATE } from '@/lib/clinic-config';
 import { type GpsPayload, validateClinicGeofencePunch } from '@/lib/geofence';
 import { readPortalState, writePortalState } from '@/lib/json-store';
@@ -116,7 +117,19 @@ export async function POST(request: Request) {
         attendance: nextAtt,
         auditLogs: [auditEntry, ...(state.auditLogs || [])],
       });
-      return NextResponse.json({ ok: true, check, record: rec, state: saved });
+      const gasSync = await forwardPunchToLegacyGas({
+        empId: emp.id,
+        actionType: 'CHECK_IN',
+        lat: check.lat,
+        lng: check.lng,
+        accuracy_m: check.accuracy_m,
+        distanceMeters: check.distanceMeters,
+        insidePolygon: check.insidePolygon,
+        zone_verified: true,
+        antiSpoofStatus: 'VERIFIED',
+        timestamp: auditEntry.timestamp,
+      });
+      return NextResponse.json({ ok: true, check, record: rec, state: saved, gasSync });
     }
 
     // CHECK_OUT
@@ -150,7 +163,19 @@ export async function POST(request: Request) {
       attendance: nextAtt,
       auditLogs: [auditEntry, ...(state.auditLogs || [])],
     });
-    return NextResponse.json({ ok: true, check, record: updatedRec, state: saved });
+    const gasSync = await forwardPunchToLegacyGas({
+      empId: emp.id,
+      actionType: 'CHECK_OUT',
+      lat: check.lat,
+      lng: check.lng,
+      accuracy_m: check.accuracy_m,
+      distanceMeters: check.distanceMeters,
+      insidePolygon: check.insidePolygon,
+      zone_verified: true,
+      antiSpoofStatus: 'VERIFIED',
+      timestamp: auditEntry.timestamp,
+    });
+    return NextResponse.json({ ok: true, check, record: updatedRec, state: saved, gasSync });
   } catch (err) {
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : 'Punch failed' },

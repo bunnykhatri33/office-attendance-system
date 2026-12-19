@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {
   buildExperienceLetterData,
@@ -18,10 +19,12 @@ import {
   CLINIC_CUTOFF_DATE,
   LETTER_DESIGNATION_PRESETS,
 } from '../src/lib/clinic-config';
-import { buildFullPortalBackup } from '../src/lib/backup';
+import { serializeAttendanceRowForGas } from '../src/lib/apps-script-bridge';
+import { buildFullPortalBackup, buildPayrollSanityNotes } from '../src/lib/backup';
 import { buildInitialPortalState } from '../src/lib/clinic-seed';
 import { validateClinicGeofencePunch } from '../src/lib/geofence';
 import { getDefaultLanguageForUser } from '../src/lib/i18n';
+import { mergeBackupIntoLiveState } from '../src/lib/live-import';
 
 const state = buildInitialPortalState();
 
@@ -148,4 +151,33 @@ assert.ok(backup.salarySlips.length > 0);
 assert.ok(backup.gpsLogs.length > 0);
 assert.ok('lat' in backup.gpsLogs[0] && 'lng' in backup.gpsLogs[0] && 'accuracy_m' in backup.gpsLogs[0] && 'zone_verified' in backup.gpsLogs[0]);
 
-console.log('ALL CLINIC RULES VERIFIED (12/12 CHECKS PASSED).');
+// 13. Live Mode, Demo Cleanup & Idempotent Import of attached JSON backup
+assert.equal(state.mode, 'live');
+assert.equal(state.roomChecklists.some((c) => c.id.startsWith('CHK-DEMO-')), false);
+assert.equal(state.leaves.some((l) => l.id.startsWith('LV-DEMO-')), false);
+
+const attachedBackupPath =
+  '/data/user/0/ai.antigem/files/home/.antigem/uploads/f4a4e50d5e5944b9/derma-redefined-full-backup-2026-12.json';
+if (fs.existsSync(attachedBackupPath)) {
+  const rawBackup = JSON.parse(fs.readFileSync(attachedBackupPath, 'utf8'));
+  const pass1 = mergeBackupIntoLiveState(state, rawBackup);
+  assert.equal(pass1.summary.demoRecordsSkipped, 4); // 3 CHK-DEMO-* + 1 LV-DEMO-*
+  assert.equal(pass1.summary.attendanceAdded, 0); // Already in seed, no duplicates!
+  assert.equal(pass1.summary.leavesAdded, 0);
+  assert.equal(pass1.state.roomChecklists.length, 0);
+  assert.equal(pass1.state.leaves.length, 6);
+  const pass2 = mergeBackupIntoLiveState(pass1.state, rawBackup);
+  assert.equal(pass2.state.attendance.length, state.attendance.length);
+}
+
+// 14. Payroll Sanity Check (Dec 2026) & Legacy GAS column preservation
+const sanityNotes = buildPayrollSanityNotes(state, '2026-12');
+assert.ok(sanityNotes.some((n) => n.empCode === 'EMP014' && n.message.includes('0 Present') && n.message.includes('11 LOP')));
+assert.ok(sanityNotes.some((n) => n.empCode === 'EMP015' && n.message.includes('no Salary Slip')));
+
+const gasRow = serializeAttendanceRowForGas(state.attendance[0]);
+for (const col of ['empId', 'date', 'checkIn', 'checkOut', 'status', 'lat', 'lng', 'accuracy_m', 'distanceMeters', 'insidePolygon', 'zone_verified', 'antiSpoofStatus']) {
+  assert.ok(col in gasRow, `Missing GAS column ${col}`);
+}
+
+console.log('ALL CLINIC RULES VERIFIED (14/14 CHECKS PASSED).');

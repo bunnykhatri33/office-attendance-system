@@ -1,10 +1,11 @@
 'use client';
 
-import { Download, FileSpreadsheet, FileText, ReceiptIndianRupee } from 'lucide-react';
+import { AlertTriangle, Download, FileSpreadsheet, FileText, Info, ReceiptIndianRupee } from 'lucide-react';
 import {
   ATTENDANCE_TRACKED_ROLES,
   ROLE_RANK,
 } from '@/lib/clinic-config';
+import { buildPayrollSanityNotes } from '@/lib/backup';
 import {
   buildMonthlyGraceMap,
   calculateMonthlySalaryReport,
@@ -75,6 +76,8 @@ export function ReportsSection({
   const graceMinutes = state.geofence.gracePeriodMinutes;
 
   const isCoordPlus = ROLE_RANK[sessionUser.role] >= ROLE_RANK.Coordinator;
+  const isManagerPlus = ROLE_RANK[sessionUser.role] >= ROLE_RANK.Manager;
+  const payrollNotes = isManagerPlus ? buildPayrollSanityNotes(state, cycleMonth) : [];
   const canIssueLetters = canActorIssueLetter(sessionUser.role);
   const showSalaryCols = hasVisibilityPermission(state, sessionUser.role, 'showSalaryColumns');
   const canExport =
@@ -297,6 +300,27 @@ export function ReportsSection({
             </button>
           )}
         </div>
+
+        {payrollNotes.length > 0 && (
+          <div className="mt-3 space-y-1.5 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs">
+            <div className="font-bold text-amber-800 dark:text-amber-200">
+              Payroll Sanity Check ({cycleMonth})
+            </div>
+            {payrollNotes.map((note) => (
+              <div
+                key={note.empCode}
+                className="flex items-start gap-2 text-[11.5px] text-[var(--ink-2)]"
+              >
+                {note.severity === 'warning' ? (
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-300" />
+                ) : (
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-300" />
+                )}
+                <span>{note.message}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="mt-4 overflow-x-auto rounded-2xl border border-[var(--glass-border)]">
           <table className="w-full text-left text-xs">

@@ -2,7 +2,6 @@ import { hashPasswordSync } from './attendance-engine';
 import {
   CLINIC_CUTOFF_DATE,
   DEFAULT_GEOFENCE_CONFIG,
-  DEFAULT_ROOM_CHECKLIST_TEMPLATES,
   DEFAULT_VISIBILITY_CONFIG,
   DEFAULT_VISIBILITY_LOCKS,
 } from './clinic-config';
@@ -576,21 +575,6 @@ export function buildInitialPortalState(): PortalState {
       createdAt: '2026-12-04',
       requestKind: 'REGULAR',
     },
-    {
-      id: 'LV-DEMO-anita-20261205-LWP',
-      empId: 'anita@dermaredefined',
-      type: 'LWP',
-      days: 1,
-      durationMode: 'FULL',
-      startDate: '2026-12-05',
-      endDate: '2026-12-05',
-      year: 2026,
-      month: 12,
-      reason: 'Unplanned personal leave (LWP)',
-      status: 'PENDING',
-      createdAt: '2026-12-05',
-      requestKind: 'REGULAR',
-    },
   ];
 
   const attendanceRequests: RegularizationRequest[] = [
@@ -617,60 +601,7 @@ export function buildInitialPortalState(): PortalState {
     },
   ];
 
-  const roomChecklists: RoomChecklistEntry[] = [
-    {
-      id: 'CHK-DEMO-1',
-      empId: 'anita@dermaredefined',
-      empName: 'Anita',
-      empCode: 'EMP004',
-      department: 'Skin Therapist',
-      track: 'THERAPIST',
-      roomName: 'Treatment Room 1 (DEMO)',
-      date: '2026-12-11',
-      submittedTime: '10:55 AM',
-      checkedItems: [...DEFAULT_ROOM_CHECKLIST_TEMPLATES.THERAPIST],
-      notes: 'HydraFacial & RF probes sanitised before first slot',
-      attachments: [
-        { id: 'ATT-CHK-1', name: 'room1-prep.jpg', sizeBytes: 248000, sizeLabel: '242.2 KB', ext: 'jpg' },
-      ],
-      status: 'DEMO_RECORDED',
-      timestamp: new Date('2026-12-11T10:55:00').getTime(),
-    },
-    {
-      id: 'CHK-DEMO-2',
-      empId: 'kavita@dermaredefined',
-      empName: 'Kavita Sharma',
-      empCode: 'EMP013',
-      department: 'Nurse',
-      track: 'NURSE',
-      roomName: 'Procedure Suite A (DEMO)',
-      date: '2026-12-11',
-      submittedTime: '09:35 AM',
-      checkedItems: [...DEFAULT_ROOM_CHECKLIST_TEMPLATES.NURSE],
-      notes: 'Autoclave cycle & emergency tray verified',
-      attachments: [],
-      status: 'DEMO_RECORDED',
-      timestamp: new Date('2026-12-11T09:35:00').getTime(),
-    },
-    {
-      id: 'CHK-DEMO-3',
-      empId: 'aanchal@dermaredefined',
-      empName: 'Aanchal',
-      empCode: 'EMP007',
-      department: 'Housekeeping',
-      track: 'HOUSEKEEPING',
-      roomName: 'Reception, Washrooms & Common Area (DEMO)',
-      date: '2026-12-11',
-      submittedTime: '09:42 AM',
-      checkedItems: [...DEFAULT_ROOM_CHECKLIST_TEMPLATES.HOUSEKEEPING],
-      notes: 'Lobby aur washrooms sanitised ho gaye hain',
-      attachments: [
-        { id: 'ATT-CHK-2', name: 'lobby-clean.webp', sizeBytes: 185000, sizeLabel: '180.7 KB', ext: 'webp' },
-      ],
-      status: 'DEMO_RECORDED',
-      timestamp: new Date('2026-12-11T09:42:00').getTime(),
-    },
-  ];
+  const roomChecklists: RoomChecklistEntry[] = [];
 
   const auditLogs: AuditLog[] = [
     {
@@ -692,7 +623,7 @@ export function buildInitialPortalState(): PortalState {
   ];
 
   return {
-    mode: 'demo',
+    mode: 'live',
     cutoffDate: CLINIC_CUTOFF_DATE,
     superAdminAuth: {
       id: 'jatinkhatri119@gmail.com',
