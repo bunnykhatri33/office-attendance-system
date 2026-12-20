@@ -11,10 +11,22 @@ import type { AttendanceRecord, AuditLog } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
+const EXEMPT_EMPLOYEES = new Set(['EMP015', 'SAMPOORNA@DERMAREDEFINED']);
+const EXEMPT_ROLES = new Set(['OWNER', 'SUPER_ADMIN', 'SUPER ADMIN']);
+
+function assertPunchAllowed(payload: { empId?: string; role?: string }) {
+  const empKey = String(payload.empId || '').trim().toUpperCase();
+  const roleKey = String(payload.role || '').trim().toUpperCase();
+  if (EXEMPT_EMPLOYEES.has(empKey) || EXEMPT_ROLES.has(roleKey)) {
+    throw new Error('EXEMPT_NO_PUNCH_REQUIRED');
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as {
       empId?: string;
+      role?: string;
       action?: 'CHECK_IN' | 'CHECK_OUT';
       gps?: Partial<GpsPayload>;
       date?: string;
@@ -26,6 +38,19 @@ export async function POST(request: Request) {
 
     if (!empId) {
       return NextResponse.json({ ok: false, error: 'Missing employee ID.' }, { status: 400 });
+    }
+
+    try {
+      assertPunchAllowed({ empId, role: body?.role });
+    } catch {
+      return NextResponse.json(
+        {
+          ok: false,
+          exempt: true,
+          error: 'Exempt (No Punch Required): Owner and Super Admin accounts do not punch attendance.',
+        },
+        { status: 403 }
+      );
     }
 
     const state = await readPortalState();
@@ -45,10 +70,22 @@ export async function POST(request: Request) {
     }
 
     const emp = state.employees.find(
-      (e) => e.id.toLowerCase() === empLower
+      (e) => e.id.toLowerCase() === empLower || e.empCode.toLowerCase() === empLower
     );
     if (!emp) {
       return NextResponse.json({ ok: false, error: 'Employee not found.' }, { status: 404 });
+    }
+    try {
+      assertPunchAllowed({ empId: emp.empCode || emp.id, role: emp.role });
+    } catch {
+      return NextResponse.json(
+        {
+          ok: false,
+          exempt: true,
+          error: `Exempt (No Punch Required): ${emp.role} accounts do not punch attendance.`,
+        },
+        { status: 403 }
+      );
     }
     if (!ATTENDANCE_TRACKED_ROLES.includes(emp.role)) {
       return NextResponse.json(

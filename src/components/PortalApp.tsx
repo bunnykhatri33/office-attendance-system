@@ -57,9 +57,9 @@ import type {
 import { ChecklistSection } from './ChecklistSection';
 import { type ActiveDocumentModal, DocumentModals } from './DocumentModals';
 import { ExpandPillNav } from './ExpandPillNav';
+import { InstallBanner } from './InstallBanner';
 import { LeavesSection } from './LeavesSection';
 import { PunchSection } from './PunchSection';
-import { PwaInstallBanner } from './PwaInstallBanner';
 import { ReportsSection } from './ReportsSection';
 import { StaffOnboardingSection } from './StaffOnboardingSection';
 
@@ -687,7 +687,7 @@ export function PortalApp({
   if (!effectiveSessionUser) {
     return (
       <div className="min-h-screen">
-        <PwaInstallBanner />
+        <InstallBanner />
         <div className="px-4 py-8 sm:px-6">
           <div className="mx-auto max-w-xl">
             <div className="mb-6 flex items-center justify-between">
@@ -821,7 +821,7 @@ export function PortalApp({
 
   return (
     <div className="portal-shell min-h-screen overflow-x-hidden pb-24">
-      <PwaInstallBanner />
+      <InstallBanner />
       {/* Toast Notification */}
       <AnimatePresence>
         {toast && (

@@ -903,22 +903,43 @@ function isPointInPolygon_(lat, lng, poly) {
   return inside;
 }
 
+const EXEMPT_EMPLOYEES = new Set(['EMP015', 'SAMPOORNA@DERMAREDEFINED']);
+const EXEMPT_ROLES = new Set(['OWNER', 'SUPER_ADMIN', 'SUPER ADMIN']);
+
+function assertPunchAllowed(payload) {
+  var empId = String((payload && (payload.empId || payload.empCode)) || '').trim().toUpperCase();
+  var role = String((payload && payload.role) || '').trim().toUpperCase();
+  if (EXEMPT_EMPLOYEES.has(empId) || EXEMPT_ROLES.has(role) || isSuperAdminActor_(empId)) {
+    throw new Error('EXEMPT_NO_PUNCH_REQUIRED');
+  }
+}
+
 function handlePunchAttendance_(body) {
-  if (isSuperAdminActor_(body.empId)) {
-    return {
-      ok: false,
-      exempt: true,
-      error: 'Exempt (No Punch Required): Owner and Super Admin accounts do not punch attendance.'
-    };
+  try {
+    assertPunchAllowed(body || {});
+  } catch (err) {
+    if (String(err && err.message) === 'EXEMPT_NO_PUNCH_REQUIRED') {
+      return {
+        ok: false,
+        exempt: true,
+        error: 'Exempt (No Punch Required): Owner and Super Admin accounts do not punch attendance.'
+      };
+    }
+    throw err;
   }
   var actor = resolveActor_(body.empId);
   if (!actor) return { ok: false, error: 'User not found.' };
-  if (actor.role === 'Owner' || actor.role === 'Super Admin') {
-    return {
-      ok: false,
-      exempt: true,
-      error: 'Exempt (No Punch Required): Owner and Super Admin accounts do not punch attendance.'
-    };
+  try {
+    assertPunchAllowed({ empId: actor.empCode || actor.id, role: actor.role });
+  } catch (err) {
+    if (String(err && err.message) === 'EXEMPT_NO_PUNCH_REQUIRED') {
+      return {
+        ok: false,
+        exempt: true,
+        error: 'Exempt (No Punch Required): Owner and Super Admin accounts do not punch attendance.'
+      };
+    }
+    throw err;
   }
 
   var empIdLower = String(actor.id).toLowerCase();
