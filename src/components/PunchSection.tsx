@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import {
   ATTENDANCE_TRACKED_ROLES,
-  CLINIC_CUTOFF_DATE,
+  getIstTodayYmd,
 } from '@/lib/clinic-config';
 import {
   formatCompactAmPm,
@@ -38,13 +38,12 @@ export function PunchSection({
   onPunch,
 }: PunchSectionProps) {
   const isTracked = ATTENDANCE_TRACKED_ROLES.includes(sessionUser.role);
-  const activeDate = state.cutoffDate || CLINIC_CUTOFF_DATE;
+  const activeDate = getIstTodayYmd();
   const empLower = sessionUser.id.toLowerCase();
   const todayRec = state.attendance.find(
     (a) => a.empId.toLowerCase() === empLower && a.date === activeDate
   );
 
-  const [gpsMode, setGpsMode] = useState<'live' | 'clinic_demo' | 'outside_test'>('live');
   const [acquiring, setAcquiring] = useState(false);
   const [lastGpsInfo, setLastGpsInfo] = useState<string>('');
 
@@ -55,39 +54,8 @@ export function PunchSection({
   );
 
   const acquireGpsAndPunch = async (action: 'CHECK_IN' | 'CHECK_OUT') => {
+    if (!isTracked) return;
     const webdriver = typeof navigator !== 'undefined' && Boolean(navigator.webdriver);
-
-    if (gpsMode === 'clinic_demo') {
-      const gps: GpsPayload = {
-        lat: state.geofence.officeLat + 0.00004,
-        lng: state.geofence.officeLng - 0.00005,
-        accuracy_m: 12,
-        gpsTimestamp: Date.now(),
-        webdriver: false,
-      };
-      const check = validateClinicGeofencePunch(gps, state.geofence);
-      setLastGpsInfo(
-        `lat ${gps.lat.toFixed(5)}, lng ${gps.lng.toFixed(5)}, acc ${gps.accuracy_m}m • ${check.distanceMeters}m • zone_verified=${check.zone_verified}`
-      );
-      await onPunch(action, gps);
-      return;
-    }
-
-    if (gpsMode === 'outside_test') {
-      const gps: GpsPayload = {
-        lat: state.geofence.officeLat + 0.0023,
-        lng: state.geofence.officeLng + 0.0025,
-        accuracy_m: 15,
-        gpsTimestamp: Date.now(),
-        webdriver: false,
-      };
-      const check = validateClinicGeofencePunch(gps, state.geofence);
-      setLastGpsInfo(
-        `lat ${gps.lat.toFixed(5)}, lng ${gps.lng.toFixed(5)}, acc ${gps.accuracy_m}m • ${check.distanceMeters}m • zone_verified=${check.zone_verified}`
-      );
-      await onPunch(action, gps);
-      return;
-    }
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setLastGpsInfo('Geolocation unavailable — blocked by geofence check.');
@@ -161,12 +129,25 @@ export function PunchSection({
               <p className="mt-0.5 text-xs text-[var(--ink-3)]">{state.geofence.officeAddress}</p>
             </div>
             <div className="text-right text-xs">
-              <div className="font-semibold text-[var(--ink-2)]">
-                Shift: {formatShiftRange12h(sessionUser.shiftStart, sessionUser.shiftEnd)}
-              </div>
-              <div className="text-[var(--ink-3)]">
-                Week Off: {sessionUser.weekOffDay} • Date: {activeDate}
-              </div>
+              {isTracked ? (
+                <>
+                  <div className="font-semibold text-[var(--ink-2)]">
+                    Shift: {formatShiftRange12h(sessionUser.shiftStart, sessionUser.shiftEnd)}
+                  </div>
+                  <div className="text-[var(--ink-3)]">
+                    Week Off: {sessionUser.weekOffDay} • Date: {activeDate}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="font-semibold text-indigo-700 dark:text-indigo-300">
+                    Exempt (No Punch Required)
+                  </div>
+                  <div className="text-[var(--ink-3)]">
+                    {sessionUser.role} • Date: {activeDate}
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
@@ -176,12 +157,16 @@ export function PunchSection({
                 NH • {getHolidayLabel(activeDate, state.geofence.holidayLabels)}
               </span>
             )}
-            {isWo && (
+            {isTracked && isWo && (
               <span className="rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
                 Scheduled Week Off ({sessionUser.weekOffDay})
               </span>
             )}
-            {todayRec ? (
+            {!isTracked ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/15 px-3 py-1 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                <Sparkles className="h-3.5 w-3.5" /> Exempt (No Punch Required)
+              </span>
+            ) : todayRec ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {todayRec.status} • In:{' '}
@@ -199,31 +184,9 @@ export function PunchSection({
           {isTracked ? (
             <div className="mt-4 space-y-3">
               <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                <span className="inline-flex items-center gap-1 font-semibold text-[var(--ink-2)]">
-                  <LocateFixed className="h-3.5 w-3.5 text-indigo-500" /> GPS Source:
+                <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
+                  <LocateFixed className="h-3.5 w-3.5" /> Live Device GPS • {state.geofence.allowedRadiusMeters}m Geofence Active
                 </span>
-                {(
-                  [
-                    { id: 'live', label: 'Live Device GPS' },
-                    { id: 'clinic_demo', label: 'Clinic Coords (DEMO)' },
-                    { id: 'outside_test', label: 'Outside 350m (Test Block)' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setGpsMode(opt.id)}
-                    className={`cursor-pointer rounded-full px-2.5 py-1 font-semibold transition ${
-                      gpsMode === opt.id
-                        ? opt.id === 'outside_test'
-                          ? 'bg-rose-600 text-white'
-                          : 'bg-indigo-600 text-white'
-                        : 'bg-[var(--glass-bg)] text-[var(--ink-2)]'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
               </div>
 
               {lastGpsInfo && (
@@ -259,7 +222,7 @@ export function PunchSection({
           ) : (
             <div className="mt-4 flex items-center gap-2 rounded-xl bg-indigo-500/10 px-3 py-2 text-xs text-indigo-700 dark:text-indigo-300">
               <Sparkles className="h-4 w-4 shrink-0" />
-              {sessionUser.role} account is exempt from daily biometric punch tracking.
+              Exempt (No Punch Required) — {sessionUser.role} accounts have executive overview access without daily check-in/check-out tracking.
             </div>
           )}
         </div>
@@ -273,7 +236,7 @@ export function PunchSection({
             <li>• Grace Window: {state.geofence.gracePeriodMinutes}m (max 3/month)</li>
             <li>• Late &gt;15m auto-flags Half Day (HD)</li>
             <li>• Working Hours: P-only days + early-in/late-out</li>
-            <li>• Pre-joining (Nil) &amp; dates &gt; {state.cutoffDate} stay blank</li>
+            <li>• Pre-joining (Nil) &amp; dates &gt; {activeDate} stay blank</li>
           </ul>
         </div>
       </div>

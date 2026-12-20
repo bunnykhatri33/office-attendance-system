@@ -11,12 +11,15 @@ import {
   filterLeavesForMonth,
   getChecklistAccessMode,
   getRoleSpecificLetterDuties,
+  getStaffCounts,
   resolveDayAttendanceCell,
+  resolveEffectiveCycleCutoff,
   suggestStrongPassword,
   validateUploadAttachmentFile,
 } from '../src/lib/attendance-engine';
 import {
-  CLINIC_CUTOFF_DATE,
+  ATTENDANCE_TRACKED_ROLES,
+  getIstTodayYmd,
   LETTER_DESIGNATION_PRESETS,
 } from '../src/lib/clinic-config';
 import { serializeAttendanceRowForGas } from '../src/lib/apps-script-bridge';
@@ -35,26 +38,26 @@ assert.equal(jatin.name, 'Jatin Khatri');
 assert.equal(jatin.shiftStart, '11:00');
 assert.equal(jatin.shiftEnd, '20:00');
 
-// 2. P-only working hours + early-in/late-out
+// 2. P-only working hours + early-in/late-out (Dec 1-12 cutoff)
 const jatinRep = calculateMonthlySalaryReport(jatin, state.attendance, state.leaves, 2026, 12, {
-  cutoffDate: CLINIC_CUTOFF_DATE,
+  cutoffDate: '2026-12-12',
   holidays: state.geofence.holidays,
 });
 assert.equal(jatinRep.presentDays, 10);
 assert.equal(jatinRep.presentExpectedHours, 90);
-assert.ok(jatinRep.actualWorkedHours > 90, 'Early-in & late-out should increase worked hours above 90');
+assert.equal(jatinRep.actualWorkedHours, 95.03);
 
 // 3. Nil pre-joining blank (Sanchari 2026-12-04, Neetika 2026-12-10)
 const sanchari = state.employees.find((e) => e.id === 'sanchari@dermaredefined');
 assert.ok(sanchari);
-assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-01', null, null).empty, true);
-assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-03', null, null).empty, true);
-assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-03', null, null).beforeJoin, true);
+assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-01', null, null, { cutoffDate: '2026-12-12' }).empty, true);
+assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-03', null, null, { cutoffDate: '2026-12-12' }).empty, true);
+assert.equal(resolveDayAttendanceCell(sanchari, '2026-12-03', null, null, { cutoffDate: '2026-12-12' }).beforeJoin, true);
 
-// 4. Future dates after 12-12-2026 blank
-assert.equal(resolveDayAttendanceCell(jatin, '2026-12-13', null, null).empty, true);
-assert.equal(resolveDayAttendanceCell(jatin, '2026-12-31', null, null).empty, true);
-assert.equal(resolveDayAttendanceCell(jatin, '2026-12-13', null, null).isFuture, true);
+// 4. Future dates after cutoff (e.g. 12-12-2026) blank
+assert.equal(resolveDayAttendanceCell(jatin, '2026-12-13', null, null, { cutoffDate: '2026-12-12' }).empty, true);
+assert.equal(resolveDayAttendanceCell(jatin, '2026-12-31', null, null, { cutoffDate: '2026-12-12' }).empty, true);
+assert.equal(resolveDayAttendanceCell(jatin, '2026-12-13', null, null, { cutoffDate: '2026-12-12' }).isFuture, true);
 
 // 5. Default language English, Hinglish default for Housekeeping
 assert.equal(getDefaultLanguageForUser(jatin), 'en');
@@ -187,13 +190,28 @@ if (fs.existsSync(attachedBackupPath)) {
 }
 
 // 14. Payroll Sanity Check (Dec 2026) & Legacy GAS column preservation
-const sanityNotes = buildPayrollSanityNotes(state, '2026-12');
+const sanityNotes = buildPayrollSanityNotes(state, '2026-12', '2026-12-12');
 assert.ok(sanityNotes.some((n) => n.empCode === 'EMP014' && n.message.includes('0 Present') && n.message.includes('11 LOP')));
 assert.ok(sanityNotes.some((n) => n.empCode === 'EMP015' && n.message.includes('no Salary Slip')));
+const liveSanityNotes = buildPayrollSanityNotes(state, '2026-12');
+assert.ok(liveSanityNotes.some((n) => n.empCode === 'EMP014' && n.message.includes('0 Present')));
+assert.ok(liveSanityNotes.some((n) => n.empCode === 'EMP015' && n.message.includes('no Salary Slip')));
 
 const gasRow = serializeAttendanceRowForGas(state.attendance[0]);
 for (const col of ['empId', 'date', 'checkIn', 'checkOut', 'status', 'lat', 'lng', 'accuracy_m', 'distanceMeters', 'insidePolygon', 'zone_verified', 'antiSpoofStatus']) {
   assert.ok(col in gasRow, `Missing GAS column ${col}`);
 }
 
-console.log('ALL CLINIC RULES VERIFIED (14/14 CHECKS PASSED).');
+// 15. Single-source staff counts, Owner/Admin exempt & dynamic IST date
+const staffCounts = getStaffCounts(state.employees);
+assert.equal(staffCounts.totalActive, state.employees.length);
+assert.equal(staffCounts.totalActive, 15);
+assert.equal(staffCounts.trackedCount, 14);
+assert.equal(staffCounts.exemptCount, 1);
+assert.equal(ATTENDANCE_TRACKED_ROLES.includes('Owner'), false);
+assert.equal(ATTENDANCE_TRACKED_ROLES.includes('Super Admin'), false);
+assert.match(getIstTodayYmd(), /^\d{4}-\d{2}-\d{2}$/);
+assert.equal(resolveEffectiveCycleCutoff('2026-11', '2026-12-20'), '2026-11-30');
+assert.equal(resolveEffectiveCycleCutoff('2026-12', '2026-12-20'), '2026-12-20');
+
+console.log('ALL CLINIC RULES VERIFIED (15/15 CHECKS PASSED).');

@@ -1,9 +1,9 @@
 import { hashPasswordSync, normalizeDateToYmd } from './attendance-engine';
 import {
-  CLINIC_CUTOFF_DATE,
   DEFAULT_GEOFENCE_CONFIG,
   DEFAULT_VISIBILITY_CONFIG,
   DEFAULT_VISIBILITY_LOCKS,
+  getIstTodayYmd,
 } from './clinic-config';
 import type {
   AttendanceRecord,
@@ -71,10 +71,19 @@ export function stripDemoRecordsFromState(state: PortalState): PortalState {
         }
       : { ...DEFAULT_GEOFENCE_CONFIG, ...(state.geofence || {}) };
 
+  // Ensure EMP006 (Jatin Khatri) canonical shift 11:00–20:00 never drifts in cached state
+  const employees = (state.employees || []).map((emp) =>
+    emp.empCode === 'EMP006' || emp.id.toLowerCase() === 'jatin@dermaredefined'
+      ? { ...emp, empCode: 'EMP006', shiftStart: '11:00', shiftEnd: '20:00' }
+      : emp
+  );
+
   return {
     ...state,
     mode: 'live',
+    cutoffDate: getIstTodayYmd(),
     geofence: upgradedGeofence,
+    employees,
     roomChecklists: (state.roomChecklists || []).filter((c) => !isDemoChecklistRecord(c)),
     leaves: (state.leaves || []).filter((l) => !isDemoLeaveRecord(l)),
   };
@@ -144,7 +153,7 @@ export function mergeBackupIntoLiveState(
       shiftStart: String(s.shiftStart || '10:30'),
       shiftEnd: String(s.shiftEnd || '19:30'),
       weekOffDay: String(s.weekOffDay || 'None'),
-      joinDate: normalizeDateToYmd(s.joinDate) || CLINIC_CUTOFF_DATE,
+      joinDate: normalizeDateToYmd(s.joinDate) || getIstTodayYmd(),
       dob: s.dob || undefined,
       anniversaryDate: s.anniversaryDate || undefined,
       salt,
@@ -346,7 +355,7 @@ export function mergeBackupIntoLiveState(
   const nextState: PortalState = {
     ...currentState,
     mode: 'live',
-    cutoffDate: backup.meta?.cutoffDate || currentState.cutoffDate || CLINIC_CUTOFF_DATE,
+    cutoffDate: getIstTodayYmd(),
     geofence: {
       ...DEFAULT_GEOFENCE_CONFIG,
       ...(currentState.geofence || {}),

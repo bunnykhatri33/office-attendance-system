@@ -39,8 +39,39 @@ export const ROLE_TO_VIS_KEY: Record<string, VisibilityRoleKey> = {
   Owner: 'owner',
 };
 
-export const CLINIC_CUTOFF_DATE = '2026-12-12';
-export const DEFAULT_CYCLE_MONTH = '2026-12';
+export function getIstTodayYmd(date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  } catch {
+    const d = new Date(date.getTime() + 330 * 60000);
+    return d.toISOString().slice(0, 10);
+  }
+}
+
+export function getIstNowTimeHHMM(date = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(date);
+  } catch {
+    const d = new Date(date.getTime() + 330 * 60000);
+    return d.toISOString().slice(11, 16);
+  }
+}
+
+export function getIstCurrentYm(date = new Date()): string {
+  return getIstTodayYmd(date).slice(0, 7);
+}
+
+export const DEFAULT_CYCLE_MONTH = getIstCurrentYm();
 
 export const SLIP_CORP_NAME = 'SAMKULL HEALTHCARE PVT. LTD.';
 export const SLIP_CORP_SUBHEADER = 'Unit: Derma Redefined By Dr. Sampurna';

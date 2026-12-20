@@ -19,6 +19,7 @@ import {
   normalizeDateToYmd,
   parseHolidayDates,
   resolveDayAttendanceCell,
+  resolveEffectiveCycleCutoff,
 } from '@/lib/attendance-engine';
 import { tr } from '@/lib/i18n';
 import type { Employee, LanguageCode, PortalState, SessionUser } from '@/lib/types';
@@ -72,6 +73,7 @@ export function ReportsSection({
   const year = Number(yStr) || 2026;
   const month = Number(mStr) || 12;
   const daysInMonth = getDaysInMonth(year, month);
+  const effectiveCutoff = resolveEffectiveCycleCutoff(cycleMonth);
   const holidays = parseHolidayDates(state.geofence.holidays);
   const graceMinutes = state.geofence.gracePeriodMinutes;
 
@@ -122,7 +124,7 @@ export function ReportsSection({
         (l) => l.startDate <= dateStr && (l.endDate || l.startDate) >= dateStr
       );
       const cell = resolveDayAttendanceCell(emp, dateStr, rec, approvedLeave, {
-        cutoffDate: state.cutoffDate,
+        cutoffDate: effectiveCutoff,
         holidays,
         holidayLabels: state.geofence.holidayLabels,
         graceMinutes,
@@ -145,7 +147,7 @@ export function ReportsSection({
       year,
       month,
       {
-        cutoffDate: state.cutoffDate,
+        cutoffDate: effectiveCutoff,
         gracePeriodMinutes: graceMinutes,
         holidays,
       }
@@ -203,15 +205,15 @@ export function ReportsSection({
             <p className="text-xs text-[var(--ink-3)]">{tr(lang, 'attendanceMatrixSub')}</p>
           </div>
           <span className="rounded-full bg-indigo-500/12 px-3 py-1 font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-            Cutoff: {state.cutoffDate} • {daysInMonth} days
+            Cutoff: {effectiveCutoff} • {daysInMonth} days
           </span>
         </div>
 
         <div className="mt-4 overflow-x-auto rounded-2xl border border-[var(--glass-border)]">
-          <table className="w-full border-collapse text-left text-[11px]">
+          <table className="w-full min-w-[540px] border-collapse text-left text-[11px]">
             <thead className="bg-[var(--surface-muted)] text-[10px] uppercase text-[var(--ink-3)]">
               <tr>
-                <th className="sticky left-0 z-10 min-w-[155px] bg-[var(--glass-bg-strong)] px-3 py-2">
+                <th className="sticky left-0 z-[2] min-w-[148px] bg-[var(--glass-bg-strong)] px-3 py-2 shadow-[2px_0_8px_-2px_rgba(15,23,42,0.12)]">
                   Staff / Shift
                 </th>
                 {dayNumbers.map((d) => {
@@ -231,9 +233,9 @@ export function ReportsSection({
             <tbody className="divide-y divide-[var(--glass-border)]">
               {matrixRows.map(({ emp, cells, countP, countWO, countL }) => (
                 <tr key={emp.id}>
-                  <td className="sticky left-0 z-10 bg-[var(--glass-bg-strong)] px-3 py-2">
+                  <td className="sticky left-0 z-[2] bg-[var(--glass-bg-strong)] px-3 py-2 shadow-[2px_0_8px_-2px_rgba(15,23,42,0.12)]">
                     <div className="font-semibold text-[var(--ink)]">{emp.name}</div>
-                    <div className="font-mono text-[10px] text-[var(--ink-3)]">
+                    <div className="font-mono text-[10px] text-[var(--ink-3)] whitespace-nowrap">
                       {emp.empCode} • {emp.shiftStart}–{emp.shiftEnd}
                     </div>
                   </td>
@@ -323,17 +325,17 @@ export function ReportsSection({
         )}
 
         <div className="mt-4 overflow-x-auto rounded-2xl border border-[var(--glass-border)]">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[var(--surface-muted)] text-[10.5px] uppercase text-[var(--ink-3)]">
+          <table className="w-full min-w-[680px] text-left text-xs">
+            <thead className="bg-[var(--surface-muted)] text-[10px] uppercase tracking-wide text-[var(--ink-3)]">
               <tr>
-                <th className="px-3 py-2.5">Employee</th>
-                <th className="px-3 py-2.5">Shift</th>
-                <th className="px-3 py-2.5">P Days</th>
-                <th className="px-3 py-2.5">Expected / Worked (P-Only)</th>
-                <th className="px-3 py-2.5">Offs / Paid (EL·SL·CO·LWP)</th>
-                <th className="px-3 py-2.5">Cut Days</th>
-                <th className="px-3 py-2.5">Net Payable</th>
-                <th className="px-3 py-2.5 text-right">Documents</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">Employee</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">Shift</th>
+                <th className="px-2 py-2.5 text-center whitespace-nowrap">P</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">EXP / WORKED</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">OFFS / PAID</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">CUT</th>
+                <th className="px-2.5 py-2.5 whitespace-nowrap">NET PAY</th>
+                <th className="px-2.5 py-2.5 text-right whitespace-nowrap">SLIP</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--glass-border)]">
@@ -349,8 +351,8 @@ export function ReportsSection({
 
                 return (
                   <tr key={emp.id}>
-                    <td className="px-3 py-2.5">
-                      <div className="font-semibold text-[var(--ink)]">
+                    <td className="px-2.5 py-2.5">
+                      <div className="font-semibold text-[var(--ink)] whitespace-nowrap">
                         {report.name}{' '}
                         <span className="font-mono text-[11px] text-[var(--ink-3)]">
                           ({report.empCode})
@@ -360,16 +362,16 @@ export function ReportsSection({
                         {report.role} • {report.department}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 font-mono text-[11px]">
+                    <td className="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">
                       <div>
                         {report.shiftStart}–{report.shiftEnd}
                       </div>
                       <div className="text-[var(--ink-3)]">WO: {report.weekOffDay}</div>
                     </td>
-                    <td className="px-3 py-2.5 font-mono font-bold text-emerald-600 dark:text-emerald-300">
+                    <td className="px-2 py-2.5 text-center font-mono font-bold text-emerald-600 dark:text-emerald-300 whitespace-nowrap">
                       {report.presentDays}
                     </td>
-                    <td className="px-3 py-2.5 font-mono text-[11px]">
+                    <td className="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">
                       <div>
                         {report.actualWorkedHours}h / {report.presentExpectedHours}h
                       </div>
@@ -385,23 +387,23 @@ export function ReportsSection({
                         {diffPositive ? `+${report.diffHours}h Extra` : `${report.diffHours}h`}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 font-mono text-[11px]">
+                    <td className="px-2.5 py-2.5 font-mono text-[11px] whitespace-nowrap">
                       <div>Offs: {report.totalOffs}</div>
                       <div className="text-[var(--ink-3)]">
                         EL:{report.approvedEL} SL:{report.approvedSL} CO:{report.approvedCO} LWP:{report.approvedLWP}
                       </div>
                     </td>
-                    <td className="px-3 py-2.5 font-mono font-bold text-rose-600 dark:text-rose-300">
+                    <td className="px-2 py-2.5 font-mono font-bold text-rose-600 dark:text-rose-300 whitespace-nowrap">
                       {report.salaryCutDays}d
                     </td>
-                    <td className="px-3 py-2.5 font-mono">
+                    <td className="px-2.5 py-2.5 font-mono whitespace-nowrap">
                       {canViewSal ? (
                         <div>
-                          <div className="font-bold text-[var(--ink)]">
+                          <div className="font-bold text-[var(--ink)] whitespace-nowrap">
                             {formatAsciiInr(report.netPayable)}
                           </div>
                           {report.deductionAmount > 0 && (
-                            <div className="text-[10.5px] text-rose-600 dark:text-rose-300">
+                            <div className="text-[10.5px] text-rose-600 dark:text-rose-300 whitespace-nowrap">
                               -{formatAsciiInr(report.deductionAmount)}
                             </div>
                           )}
@@ -410,30 +412,30 @@ export function ReportsSection({
                         <span className="text-[var(--ink-3)]">Restricted</span>
                       )}
                     </td>
-                    <td className="px-3 py-2.5 text-right">
-                      <div className="inline-flex flex-wrap justify-end gap-1.5">
+                    <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
+                      <div className="inline-flex shrink-0 flex-wrap justify-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => onOpenSlip(emp)}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-indigo-500/12 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
+                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-indigo-500/12 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
                         >
-                          <ReceiptIndianRupee className="h-3 w-3" /> {tr(lang, 'salarySlipBtn')}
+                          <ReceiptIndianRupee className="h-3 w-3 shrink-0" /> {tr(lang, 'salarySlipBtn')}
                         </button>
                         {canIssueTarget && (
                           <>
                             <button
                               type="button"
                               onClick={() => onOpenOffer(emp)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-500/12 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-500/12 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
                             >
-                              <FileText className="h-3 w-3" /> {tr(lang, 'offerLetterBtn')}
+                              <FileText className="h-3 w-3 shrink-0" /> {tr(lang, 'offerLetterBtn')}
                             </button>
                             <button
                               type="button"
                               onClick={() => onOpenExperience(emp)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-pink-500/12 px-2 py-1 text-[11px] font-semibold text-pink-700 hover:bg-pink-500/20 dark:text-pink-300"
+                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-pink-500/12 px-2 py-1 text-[11px] font-semibold text-pink-700 hover:bg-pink-500/20 dark:text-pink-300"
                             >
-                              <FileSpreadsheet className="h-3 w-3" /> {tr(lang, 'expLetterBtn')}
+                              <FileSpreadsheet className="h-3 w-3 shrink-0" /> {tr(lang, 'expLetterBtn')}
                             </button>
                           </>
                         )}

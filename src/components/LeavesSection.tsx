@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Check, X } from 'lucide-react';
 import {
   ATTENDANCE_TRACKED_ROLES,
-  CLINIC_CUTOFF_DATE,
+  getIstTodayYmd,
   ROLE_RANK,
 } from '@/lib/clinic-config';
 import {
@@ -95,24 +95,26 @@ export function LeavesSection({
     ATTENDANCE_TRACKED_ROLES.includes(e.role)
   );
 
+  const todayIst = getIstTodayYmd();
+
   // Leave form state
   const [leaveTargetEmp, setLeaveTargetEmp] = useState(sessionUser.id);
   const [leaveType, setLeaveType] = useState<LeaveType>('EL');
   const [durationMode, setDurationMode] = useState<'FULL' | 'HALF'>('FULL');
-  const [startDate, setStartDate] = useState(CLINIC_CUTOFF_DATE);
-  const [endDate, setEndDate] = useState(CLINIC_CUTOFF_DATE);
+  const [startDate, setStartDate] = useState(todayIst);
+  const [endDate, setEndDate] = useState(todayIst);
   const [reason, setReason] = useState('');
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);
 
   // Regularization form state
-  const [regDate, setRegDate] = useState('2026-12-11');
+  const [regDate, setRegDate] = useState(todayIst);
   const [regIn, setRegIn] = useState(sessionUser.shiftStart || '11:00');
   const [regOut, setRegOut] = useState(sessionUser.shiftEnd || '20:00');
   const [regReason, setRegReason] = useState('');
 
   // Manual override form state
   const [ovEmpId, setOvEmpId] = useState(trackedEmployees[0]?.id || sessionUser.id);
-  const [ovDate, setOvDate] = useState('2026-12-11');
+  const [ovDate, setOvDate] = useState(todayIst);
   const [ovStatus, setOvStatus] = useState<AttendanceStatus>('PRESENT');
   const [ovReason, setOvReason] = useState('');
 

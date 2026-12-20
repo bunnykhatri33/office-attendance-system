@@ -5,7 +5,7 @@ import {
   syncBatchToLegacyGas,
 } from '@/lib/apps-script-bridge';
 import { buildPayrollSanityNotes } from '@/lib/backup';
-import { DEFAULT_CYCLE_MONTH } from '@/lib/clinic-config';
+import { DEFAULT_CYCLE_MONTH, getIstTodayYmd } from '@/lib/clinic-config';
 import { readPortalState, writePortalState } from '@/lib/json-store';
 import { type BackupImportInput, mergeBackupIntoLiveState } from '@/lib/live-import';
 
@@ -48,8 +48,8 @@ export async function POST(request: Request) {
         employees: nextState.employees,
         attendance: nextState.attendance,
         leaves: nextState.leaves,
-        startDate: body.startDate || '2026-12-01',
-        endDate: body.endDate || nextState.cutoffDate || '2026-12-12',
+        startDate: body.startDate || `${DEFAULT_CYCLE_MONTH}-01`,
+        endDate: body.endDate || getIstTodayYmd(),
       });
     }
 

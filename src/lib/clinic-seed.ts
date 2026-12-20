@@ -1,9 +1,9 @@
 import { hashPasswordSync } from './attendance-engine';
 import {
-  CLINIC_CUTOFF_DATE,
   DEFAULT_GEOFENCE_CONFIG,
   DEFAULT_VISIBILITY_CONFIG,
   DEFAULT_VISIBILITY_LOCKS,
+  getIstTodayYmd,
 } from './clinic-config';
 import type {
   AttendanceRecord,
@@ -624,7 +624,7 @@ export function buildInitialPortalState(): PortalState {
 
   return {
     mode: 'live',
-    cutoffDate: CLINIC_CUTOFF_DATE,
+    cutoffDate: getIstTodayYmd(),
     superAdminAuth: {
       id: 'jatinkhatri119@gmail.com',
       displayId: 'Jatinkhatri119@gmail.com',

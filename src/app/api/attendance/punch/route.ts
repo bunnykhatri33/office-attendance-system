@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { forwardPunchToLegacyGas } from '@/lib/apps-script-bridge';
-import { ATTENDANCE_TRACKED_ROLES, CLINIC_CUTOFF_DATE } from '@/lib/clinic-config';
+import {
+  ATTENDANCE_TRACKED_ROLES,
+  getIstNowTimeHHMM,
+  getIstTodayYmd,
+} from '@/lib/clinic-config';
 import { type GpsPayload, validateClinicGeofencePunch } from '@/lib/geofence';
 import { readPortalState, writePortalState } from '@/lib/json-store';
 import type { AttendanceRecord, AuditLog } from '@/lib/types';
@@ -25,21 +29,40 @@ export async function POST(request: Request) {
     }
 
     const state = await readPortalState();
+    const empLower = empId.toLowerCase();
+    if (
+      empLower === state.superAdminAuth.id.toLowerCase() ||
+      empLower === state.superAdminAuth.displayId.toLowerCase()
+    ) {
+      return NextResponse.json(
+        {
+          ok: false,
+          exempt: true,
+          error: 'Exempt (No Punch Required): Super Admin accounts do not punch attendance.',
+        },
+        { status: 403 }
+      );
+    }
+
     const emp = state.employees.find(
-      (e) => e.id.toLowerCase() === empId.toLowerCase()
+      (e) => e.id.toLowerCase() === empLower
     );
     if (!emp) {
       return NextResponse.json({ ok: false, error: 'Employee not found.' }, { status: 404 });
     }
     if (!ATTENDANCE_TRACKED_ROLES.includes(emp.role)) {
       return NextResponse.json(
-        { ok: false, error: `${emp.role} accounts are exempt from GPS punch tracking.` },
+        {
+          ok: false,
+          exempt: true,
+          error: `Exempt (No Punch Required): ${emp.role} accounts do not punch attendance.`,
+        },
         { status: 403 }
       );
     }
 
-    const punchDate = body?.date || state.cutoffDate || CLINIC_CUTOFF_DATE;
-    const punchTime = body?.time || new Date().toTimeString().slice(0, 5);
+    const punchDate = body?.date || getIstTodayYmd();
+    const punchTime = body?.time || getIstNowTimeHHMM();
 
     // Backend geofence validation MUST pass before zone_verified = true can ever be saved
     const check = validateClinicGeofencePunch(body?.gps, state.geofence);

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { FileSpreadsheet, FileText, Lock, Shield, Unlock, UserPlus } from 'lucide-react';
 import {
-  CLINIC_CUTOFF_DATE,
+  getIstTodayYmd,
   LETTER_DESIGNATION_PRESETS,
   ROLE_RANK,
 } from '@/lib/clinic-config';
@@ -11,6 +11,7 @@ import {
   canActorIssueLetter,
   generateNextEmpCode,
   getAllowedCreatableRolesForActor,
+  getStaffCounts,
   hashPasswordSync,
 } from '@/lib/attendance-engine';
 import { tr } from '@/lib/i18n';
@@ -72,11 +73,13 @@ export function StaffOnboardingSection({
   const [shiftStart, setShiftStart] = useState('11:00');
   const [shiftEnd, setShiftEnd] = useState('20:00');
   const [weekOffDay, setWeekOffDay] = useState('Wednesday');
-  const [joinDate, setJoinDate] = useState(CLINIC_CUTOFF_DATE);
+  const [joinDate, setJoinDate] = useState(getIstTodayYmd);
   const [monthlySalary, setMonthlySalary] = useState('25000');
   const [password, setPassword] = useState('');
 
   if (!isCoordPlus) return null;
+
+  const staffCounts = getStaffCounts(state.employees);
 
   const combinedDepartment = [...selectedRoles, customDept.trim()]
     .filter(Boolean)
@@ -102,7 +105,7 @@ export function StaffOnboardingSection({
     setShiftStart('11:00');
     setShiftEnd('20:00');
     setWeekOffDay('Wednesday');
-    setJoinDate(CLINIC_CUTOFF_DATE);
+    setJoinDate(getIstTodayYmd());
     setMonthlySalary('25000');
     setPassword('');
   };
@@ -168,7 +171,7 @@ export function StaffOnboardingSection({
             <p className="text-xs text-[var(--ink-3)]">{tr(lang, 'staffMgmtSub')}</p>
           </div>
           <span className="rounded-full bg-indigo-500/12 px-3 py-1 font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-300">
-            {state.employees.length} Active Staff
+            {staffCounts.totalActive} Active Staff ({staffCounts.trackedCount} tracked)
           </span>
         </div>
 

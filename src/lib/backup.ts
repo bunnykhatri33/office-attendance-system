@@ -4,6 +4,7 @@ import {
   formatAsciiInr,
   formatShplEmpId,
   formatSlipDesignation,
+  resolveEffectiveCycleCutoff,
 } from './attendance-engine';
 import { ATTENDANCE_TRACKED_ROLES } from './clinic-config';
 import type { PortalState } from './types';
@@ -41,11 +42,13 @@ export interface PayrollAuditNote {
  */
 export function buildPayrollSanityNotes(
   state: PortalState,
-  cycleMonth: string
+  cycleMonth: string,
+  cutoffOverride?: string
 ): PayrollAuditNote[] {
   const [yStr, mStr] = cycleMonth.split('-');
   const year = Number(yStr) || 2026;
   const month = Number(mStr) || 12;
+  const cutoffDate = cutoffOverride || resolveEffectiveCycleCutoff(cycleMonth);
   const notes: PayrollAuditNote[] = [];
 
   for (const emp of state.employees) {
@@ -69,7 +72,7 @@ export function buildPayrollSanityNotes(
       year,
       month,
       {
-        cutoffDate: state.cutoffDate,
+        cutoffDate,
         gracePeriodMinutes: state.geofence.gracePeriodMinutes,
         holidays: state.geofence.holidays,
       }
@@ -93,6 +96,7 @@ export function buildFullPortalBackup(state: PortalState, cycleMonth: string) {
   const [yStr, mStr] = cycleMonth.split('-');
   const year = Number(yStr) || 2026;
   const month = Number(mStr) || 12;
+  const cutoffDate = resolveEffectiveCycleCutoff(cycleMonth);
   const empCodeMap = new Map(
     state.employees.map((e) => [e.id.toLowerCase(), e.empCode])
   );
@@ -131,7 +135,7 @@ export function buildFullPortalBackup(state: PortalState, cycleMonth: string) {
         year,
         month,
         {
-          cutoffDate: state.cutoffDate,
+          cutoffDate,
           gracePeriodMinutes: state.geofence.gracePeriodMinutes,
           holidays: state.geofence.holidays,
         }

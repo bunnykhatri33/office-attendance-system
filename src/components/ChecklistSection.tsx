@@ -4,8 +4,8 @@ import { useState } from 'react';
 import { ClipboardCheck, Eye, Lock } from 'lucide-react';
 import {
   CHECKLIST_TRACK_LABELS,
-  CLINIC_CUTOFF_DATE,
   DEFAULT_ROOM_CHECKLIST_TEMPLATES,
+  getIstTodayYmd,
 } from '@/lib/clinic-config';
 import {
   getAllowedChecklistTracksForUser,
@@ -55,7 +55,7 @@ export function ChecklistSection({
       ? 'Reception, Washrooms & Common Area'
       : 'Treatment Room 1'
   );
-  const [date, setDate] = useState(CLINIC_CUTOFF_DATE);
+  const [date, setDate] = useState(getIstTodayYmd);
   const [notes, setNotes] = useState('');
   const [checkedItems, setCheckedItems] = useState<string[]>([templates[0]]);
   const [attachments, setAttachments] = useState<UploadedAttachment[]>([]);

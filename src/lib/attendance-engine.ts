@@ -1,5 +1,5 @@
 import {
-  CLINIC_CUTOFF_DATE,
+  ATTENDANCE_TRACKED_ROLES,
   DEFAULT_EXPERIENCE_CONDUCT_NOTE,
   DEFAULT_EXPERIENCE_LETTER_DUTIES,
   DEFAULT_NATIONAL_HOLIDAY_SPECS,
@@ -12,6 +12,7 @@ import {
   ROLE_TO_VIS_KEY,
   SLIP_CORP_ADDRESS,
   SLIP_CORP_NAME,
+  getIstTodayYmd,
 } from './clinic-config';
 import type {
   AttendanceRecord,
@@ -355,11 +356,36 @@ export function resolveLeaveDisplayCategory(lv?: LeaveRequest | null): string {
   return 'SL';
 }
 
+export function resolveEffectiveCycleCutoff(
+  cycleMonth: string,
+  todayYmd = getIstTodayYmd()
+): string {
+  const m = String(cycleMonth || '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!m) return todayYmd;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const currentYm = todayYmd.slice(0, 7);
+  if (cycleMonth < currentYm) {
+    return `${cycleMonth}-${String(getDaysInMonth(year, month)).padStart(2, '0')}`;
+  }
+  if (cycleMonth > currentYm) {
+    return `${cycleMonth}-00`;
+  }
+  return todayYmd;
+}
+
+export function getStaffCounts(employees: Employee[] = []) {
+  const totalActive = employees.length;
+  const trackedCount = employees.filter((e) => ATTENDANCE_TRACKED_ROLES.includes(e.role)).length;
+  const exemptCount = Math.max(0, totalActive - trackedCount);
+  return { totalActive, trackedCount, exemptCount };
+}
+
 export function evaluateShiftAttendanceStatus(
   emp: Employee,
   rec: AttendanceRecord | null | undefined,
   approvedLeave: LeaveRequest | null = null,
-  cutoffDate = CLINIC_CUTOFF_DATE,
+  cutoffDate = getIstTodayYmd(),
   graceMinutes = DEFAULT_SHIFT.gracePeriodMinutes,
   graceEntry: GraceEntry | null = null
 ): string {
@@ -411,7 +437,7 @@ export interface DayCellResult {
 /**
  * Resolves a single calendar cell for an employee:
  * - Pre-joining dates (< joinDate): blank (Nil)
- * - Future dates (> cutoffDate e.g. 2026-12-12) without explicit punch/leave: blank
+ * - Today (when unpunched) & future dates (> cutoffDate) without explicit punch/leave: blank
  */
 export function resolveDayAttendanceCell(
   employee: Employee,
@@ -426,7 +452,8 @@ export function resolveDayAttendanceCell(
     graceEntry?: GraceEntry | null;
   } = {}
 ): DayCellResult {
-  const cutoffDate = options.cutoffDate ?? CLINIC_CUTOFF_DATE;
+  const todayIst = getIstTodayYmd();
+  const cutoffDate = options.cutoffDate ?? todayIst;
   const holidays = parseHolidayDates(options.holidays || []);
   const holidayLabels = options.holidayLabels || {};
   const graceMinutes = options.graceMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes;
@@ -435,11 +462,12 @@ export function resolveDayAttendanceCell(
   const joinYmd = normalizeDateToYmd(employee?.joinDate || '');
   const isBeforeJoin = Boolean(joinYmd && dateStr < joinYmd);
   const isFutureDate = Boolean(cutoffDate && dateStr > cutoffDate);
+  const isUnpunchedToday = dateStr === todayIst && dateStr === cutoffDate;
 
   if (isBeforeJoin && !rec && !approvedLeave) {
     return { dateStr, empty: true, beforeJoin: true };
   }
-  if (isFutureDate && !rec && !approvedLeave) {
+  if ((isFutureDate || isUnpunchedToday) && !rec && !approvedLeave) {
     return { dateStr, empty: true, isFuture: true };
   }
 
@@ -671,7 +699,7 @@ export interface MonthlySalaryReportRow {
 /**
  * Clinic Payroll & Working Hours Engine:
  * - P-only working hours (includes early-in & late-out; non-P days excluded)
- * - Pre-joining dates (Nil) & future dates (> cutoffDate e.g. 2026-12-12) blank / not absent
+ * - Pre-joining dates (Nil), today (when unpunched), & future dates (> cutoffDate) blank / not absent
  * - Formula: Salary Cut = max(0, Total Offs - Paid Coverage)
  */
 export function calculateMonthlySalaryReport(
@@ -691,7 +719,8 @@ export function calculateMonthlySalaryReport(
   const dailyShiftHours = calculateShiftHours(employee.shiftStart, employee.shiftEnd);
   const graceMinutes = options.gracePeriodMinutes ?? DEFAULT_SHIFT.gracePeriodMinutes;
   const holidays = parseHolidayDates(options.holidays || []);
-  const cutoffDate = options.cutoffDate ?? CLINIC_CUTOFF_DATE;
+  const todayIst = getIstTodayYmd();
+  const cutoffDate = options.cutoffDate ?? resolveEffectiveCycleCutoff(ym, todayIst);
   const joinYmd = normalizeDateToYmd(employee.joinDate);
 
   const empAttendance = attendance.filter(
@@ -835,7 +864,8 @@ export function calculateMonthlySalaryReport(
     const dateStr = `${ym}-${String(d).padStart(2, '0')}`;
     const isBeforeJoin = Boolean(joinYmd && dateStr < joinYmd);
     const isFutureDate = Boolean(cutoffDate && dateStr > cutoffDate);
-    if (isBeforeJoin || isFutureDate) continue;
+    const isUnpunchedToday = dateStr === todayIst && dateStr === cutoffDate;
+    if (isBeforeJoin || isFutureDate || isUnpunchedToday) continue;
 
     const isBDay = isOccasionOnDate(employee.dob, dateStr, employee.joinDate);
     const isAnniv = isOccasionOnDate(employee.anniversaryDate, dateStr, employee.joinDate);
@@ -1187,7 +1217,7 @@ export function buildOfferLetterData(
       : formatSlipDesignation(empOrInput.role, empOrInput.department);
   const designation = desigRaw && desigRaw !== '-' ? desigRaw : String(empOrInput.role || 'Staff');
   const reportingTo = String(overrides.reportingTo || 'Medical Director / Clinic Manager').trim();
-  const joinDateRaw = normalizeDateToYmd(overrides.joinDate ?? empOrInput.joinDate) || CLINIC_CUTOFF_DATE;
+  const joinDateRaw = normalizeDateToYmd(overrides.joinDate ?? empOrInput.joinDate) || getIstTodayYmd();
   const monthlySalary = Math.max(
     0,
     Math.round(Number(overrides.monthlySalary ?? empOrInput.monthlySalary ?? 20000) || 0)
@@ -1236,10 +1266,10 @@ export function buildExperienceLetterData(
       : formatSlipDesignation(empOrInput.role, empOrInput.department);
   const designation = desigRaw && desigRaw !== '-' ? desigRaw : String(empOrInput.role || 'Staff');
   const shplEmpId = formatShplEmpId(overrides.empCode ?? empOrInput.empCode ?? empOrInput.displayId ?? 'EMP001');
-  const joinDateRaw = normalizeDateToYmd(overrides.joinDate ?? empOrInput.joinDate) || CLINIC_CUTOFF_DATE;
+  const joinDateRaw = normalizeDateToYmd(overrides.joinDate ?? empOrInput.joinDate) || getIstTodayYmd();
   const lastWorkingDateRaw =
-    normalizeDateToYmd(overrides.lastWorkingDate ?? empOrInput.lastWorkingDate) || CLINIC_CUTOFF_DATE;
-  const issueDateRaw = normalizeDateToYmd(overrides.issueDate) || CLINIC_CUTOFF_DATE;
+    normalizeDateToYmd(overrides.lastWorkingDate ?? empOrInput.lastWorkingDate) || getIstTodayYmd();
+  const issueDateRaw = normalizeDateToYmd(overrides.issueDate) || getIstTodayYmd();
   const autoExpDuties = getRoleSpecificLetterDuties(designation, empOrInput.role, name, 'experience');
 
   return {
@@ -1420,7 +1450,7 @@ export function buildStaffProfileCardSummary(
   const shiftStart = String(input.shiftStart || DEFAULT_SHIFT.shiftStart).trim();
   const shiftEnd = String(input.shiftEnd || DEFAULT_SHIFT.shiftEnd).trim();
   const weekOffDay = String(input.weekOffDay || 'None').trim() || 'None';
-  const joinDate = normalizeDateToYmd(input.joinDate) || CLINIC_CUTOFF_DATE;
+  const joinDate = normalizeDateToYmd(input.joinDate) || getIstTodayYmd();
 
   return {
     name: name || 'New Staff Member',

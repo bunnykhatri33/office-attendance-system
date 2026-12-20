@@ -19,8 +19,9 @@ import {
 } from 'lucide-react';
 import {
   ATTENDANCE_TRACKED_ROLES,
-  CLINIC_CUTOFF_DATE,
   DEFAULT_CYCLE_MONTH,
+  getIstNowTimeHHMM,
+  getIstTodayYmd,
   ROLE_RANK,
 } from '@/lib/clinic-config';
 import {
@@ -28,7 +29,9 @@ import {
   calculateMonthlySalaryReport,
   canActorIssueLetter,
   getChecklistAccessMode,
+  getStaffCounts,
   normalizeDateToYmd,
+  resolveEffectiveCycleCutoff,
   verifyPassword,
 } from '@/lib/attendance-engine';
 import { buildFullPortalBackup } from '@/lib/backup';
@@ -56,6 +59,7 @@ import { type ActiveDocumentModal, DocumentModals } from './DocumentModals';
 import { ExpandPillNav } from './ExpandPillNav';
 import { LeavesSection } from './LeavesSection';
 import { PunchSection } from './PunchSection';
+import { PwaInstallBanner } from './PwaInstallBanner';
 import { ReportsSection } from './ReportsSection';
 import { StaffOnboardingSection } from './StaffOnboardingSection';
 
@@ -81,10 +85,10 @@ export function PortalApp({
   const [docModal, setDocModal] = useState<ActiveDocumentModal>(null);
   const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
 
-  // Login form state
+  // Login form state (credentials must be entered explicitly; no prefilled bypass)
   const [loginStage, setLoginStage] = useState<'staff' | 'admin'>('staff');
-  const [loginId, setLoginId] = useState('Jatin@dermaredefined');
-  const [loginPw, setLoginPw] = useState('Staff@123');
+  const [loginId, setLoginId] = useState('');
+  const [loginPw, setLoginPw] = useState('');
   const [showLoginPw, setShowLoginPw] = useState(false);
   const [loginError, setLoginError] = useState('');
 
@@ -191,9 +195,9 @@ export function PortalApp({
         empCode: 'ADMIN',
         name: 'Jatin Khatri',
         role: 'Super Admin',
-        department: 'Clinic Super Admin',
-        shiftStart: '10:00',
-        shiftEnd: '19:00',
+        department: 'Clinic Super Admin • Exempt (No Punch Required)',
+        shiftStart: '',
+        shiftEnd: '',
         weekOffDay: 'Sunday',
         joinDate: '2024-01-01',
       });
@@ -228,36 +232,35 @@ export function PortalApp({
     });
   };
 
-  const quickLoginAs = (emp: Employee | 'SUPER_ADMIN') => {
-    if (emp === 'SUPER_ADMIN') {
-      const adm = state.superAdminAuth;
-      startSession({
-        id: adm.id,
-        displayId: adm.displayId,
-        empCode: 'ADMIN',
-        name: 'Jatin Khatri',
-        role: 'Super Admin',
-        department: 'Clinic Super Admin',
-        shiftStart: '10:00',
-        shiftEnd: '19:00',
-        weekOffDay: 'Sunday',
-        joinDate: '2024-01-01',
-      });
-      return;
+  // Always hydrate live employee attributes (e.g. canonical shift) & explicit Super Admin exempt state
+  const effectiveSessionUser = useMemo<SessionUser | null>(() => {
+    if (!sessionUser) return null;
+    if (sessionUser.role === 'Super Admin') {
+      return {
+        ...sessionUser,
+        department: 'Clinic Super Admin • Exempt (No Punch Required)',
+        shiftStart: '',
+        shiftEnd: '',
+      };
     }
-    startSession({
-      id: emp.id,
-      displayId: emp.displayId,
-      empCode: emp.empCode,
-      name: emp.name,
-      role: emp.role,
-      department: emp.department,
-      shiftStart: emp.shiftStart,
-      shiftEnd: emp.shiftEnd,
-      weekOffDay: emp.weekOffDay,
-      joinDate: emp.joinDate,
-    });
-  };
+    const liveEmp = state.employees.find(
+      (e) => e.id.toLowerCase() === sessionUser.id.toLowerCase()
+    );
+    if (!liveEmp) return sessionUser;
+    return {
+      ...sessionUser,
+      name: liveEmp.name,
+      role: liveEmp.role,
+      department:
+        liveEmp.role === 'Owner'
+          ? `${liveEmp.department} • Exempt (No Punch Required)`
+          : liveEmp.department,
+      shiftStart: liveEmp.shiftStart,
+      shiftEnd: liveEmp.shiftEnd,
+      weekOffDay: liveEmp.weekOffDay,
+      joinDate: liveEmp.joinDate,
+    };
+  }, [sessionUser, state.employees]);
 
   const handleLogout = () => {
     setSessionUser(null);
@@ -315,16 +318,24 @@ export function PortalApp({
 
   // Actions — client AND backend geofence enforcement before zone_verified = true
   const handlePunch = async (action: 'CHECK_IN' | 'CHECK_OUT', gps: GpsPayload) => {
-    if (!sessionUser) return;
-    const date = state.cutoffDate || CLINIC_CUTOFF_DATE;
-    const nowTime = new Date().toTimeString().slice(0, 5);
+    const actor = effectiveSessionUser;
+    if (!actor) return;
+    if (!ATTENDANCE_TRACKED_ROLES.includes(actor.role)) {
+      showToast(
+        `Exempt (No Punch Required): ${actor.role} accounts do not punch attendance.`,
+        'err'
+      );
+      return;
+    }
+    const date = getIstTodayYmd();
+    const nowTime = getIstNowTimeHHMM();
 
     // 1. Client-side clinic GPS geofence validation
     const clientCheck = validateClinicGeofencePunch(gps, state.geofence);
     if (!clientCheck.ok || !clientCheck.zone_verified) {
       const blockedAudit = {
         id: `AUD-CLI-${Date.now()}`,
-        empId: sessionUser.id,
+        empId: actor.id,
         date,
         actionType: action,
         lat: clientCheck.lat,
@@ -352,7 +363,7 @@ export function PortalApp({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          empId: sessionUser.id,
+          empId: actor.id,
           action,
           gps,
           date,
@@ -437,7 +448,7 @@ export function PortalApp({
       reason: payload.reason,
       status: payload.autoApprove ? 'APPROVED' : 'PENDING',
       reviewedBy: payload.autoApprove ? sessionUser?.name : undefined,
-      createdAt: CLINIC_CUTOFF_DATE,
+      createdAt: getIstTodayYmd(),
       attachments: payload.attachments,
       requestKind: 'REGULAR',
     };
@@ -468,7 +479,7 @@ export function PortalApp({
       requestedCheckOut: payload.requestedCheckOut,
       reason: payload.reason,
       status: 'PENDING' as const,
-      createdAt: CLINIC_CUTOFF_DATE,
+      createdAt: getIstTodayYmd(),
     };
     persistState({
       ...state,
@@ -600,21 +611,22 @@ export function PortalApp({
 
   // KPI summary for active user & cycleMonth
   const kpiSummary = useMemo(() => {
-    if (!sessionUser) return null;
+    if (!effectiveSessionUser) return null;
     const [yStr, mStr] = cycleMonth.split('-');
     const year = Number(yStr) || 2026;
     const month = Number(mStr) || 12;
-    const isCoordPlus = ROLE_RANK[sessionUser.role] >= ROLE_RANK.Coordinator;
+    const effectiveCutoff = resolveEffectiveCycleCutoff(cycleMonth);
+    const isCoordPlus = ROLE_RANK[effectiveSessionUser.role] >= ROLE_RANK.Coordinator;
 
     const selfEmp = state.employees.find(
-      (e) => e.id.toLowerCase() === sessionUser.id.toLowerCase()
+      (e) => e.id.toLowerCase() === effectiveSessionUser.id.toLowerCase()
     );
     const pendingLeaves = state.leaves.filter((l) => l.status === 'PENDING').length;
     const pendingRegs = state.attendanceRequests.filter((r) => r.status === 'PENDING').length;
 
     if (selfEmp && ATTENDANCE_TRACKED_ROLES.includes(selfEmp.role) && !isCoordPlus) {
       const rep = calculateMonthlySalaryReport(selfEmp, state.attendance, state.leaves, year, month, {
-        cutoffDate: state.cutoffDate,
+        cutoffDate: effectiveCutoff,
         gracePeriodMinutes: state.geofence.gracePeriodMinutes,
         holidays: state.geofence.holidays,
       });
@@ -642,10 +654,11 @@ export function PortalApp({
       };
     }
 
+    const staffCounts = getStaffCounts(state.employees);
     const tracked = state.employees.filter((e) => ATTENDANCE_TRACKED_ROLES.includes(e.role));
     const reports = tracked.map((e) =>
       calculateMonthlySalaryReport(e, state.attendance, state.leaves, year, month, {
-        cutoffDate: state.cutoffDate,
+        cutoffDate: effectiveCutoff,
         gracePeriodMinutes: state.geofence.gracePeriodMinutes,
         holidays: state.geofence.holidays,
       })
@@ -655,9 +668,9 @@ export function PortalApp({
     const totalExpected = Math.round(reports.reduce((s, r) => s + r.presentExpectedHours, 0) * 10) / 10;
 
     return {
-      card1Label: 'Clinic Tracked Staff',
-      card1Val: `${tracked.length}`,
-      card1Sub: `${totalPresent} total P days (${cycleMonth})`,
+      card1Label: 'Clinic Active Staff',
+      card1Val: `${staffCounts.totalActive}`,
+      card1Sub: `${staffCounts.trackedCount} tracked • ${staffCounts.exemptCount} exempt • ${totalPresent} P (${cycleMonth})`,
       card2Label: 'Team P-Only Worked Hrs',
       card2Val: `${totalWorked}h`,
       card2Sub: `Expected ${totalExpected}h (early-in/late-out incl.)`,
@@ -668,66 +681,50 @@ export function PortalApp({
       card4Val: `${state.roomChecklists.length}`,
       card4Sub: 'Therapist, Nurse & Housekeeping',
     };
-  }, [sessionUser, state, cycleMonth, lang]);
-
-  // Quick demo login profiles
-  const quickDemoUsers = useMemo(() => {
-    const ids = [
-      'jatin@dermaredefined',
-      'aanchal@dermaredefined',
-      'anita@dermaredefined',
-      'kavita@dermaredefined',
-      'sawan@dermaredefined',
-      'anjali@dermaredefined',
-      'ananya@dermaredefined',
-      'sampoorna@dermaredefined',
-    ];
-    return ids
-      .map((id) => state.employees.find((e) => e.id === id))
-      .filter((e): e is Employee => Boolean(e));
-  }, [state.employees]);
+  }, [effectiveSessionUser, state, cycleMonth, lang]);
 
   // ---- Render Sign-In Screen ----
-  if (!sessionUser) {
+  if (!effectiveSessionUser) {
     return (
-      <div className="min-h-screen px-4 py-8 sm:px-6">
-        <div className="mx-auto max-w-5xl">
-          <div className="mb-6 flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <img
-                src="/icons/logo.png"
-                alt="Derma Redefined"
-                className="h-11 w-11 rounded-2xl bg-white p-1 shadow"
-              />
-              <div>
-                <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
-                  Derma Redefined by Dr. Sampurna
-                </h1>
-                <p className="text-xs text-[var(--ink-3)]">
-                  Standalone Attendance, Leave, Checklist &amp; Payroll Portal
-                </p>
+      <div className="min-h-screen">
+        <PwaInstallBanner />
+        <div className="px-4 py-8 sm:px-6">
+          <div className="mx-auto max-w-xl">
+            <div className="mb-6 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <img
+                  src="/icons/logo.png"
+                  alt="Derma Redefined"
+                  className="h-11 w-11 rounded-2xl bg-white p-1 shadow"
+                />
+                <div>
+                  <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
+                    Derma Redefined by Dr. Sampurna
+                  </h1>
+                  <p className="text-xs text-[var(--ink-3)]">
+                    Clinic Attendance, Leave, Checklist &amp; Payroll Operations Portal
+                  </p>
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label="Toggle theme"
+                className="glass-card cursor-pointer rounded-full p-2.5 text-[var(--ink)]"
+              >
+                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              className="glass-card cursor-pointer rounded-full p-2.5 text-[var(--ink)]"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-          </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
             {/* Login Form Card */}
-            <div className="glass-card rounded-3xl p-6 lg:col-span-3">
+            <div className="glass-card rounded-3xl p-6">
               <div className="flex gap-2 rounded-2xl bg-[var(--surface-muted)] p-1">
                 <button
                   type="button"
                   onClick={() => {
                     setLoginStage('staff');
-                    setLoginId('Jatin@dermaredefined');
-                    setLoginPw('Staff@123');
+                    setLoginId('');
+                    setLoginPw('');
                     setLoginError('');
                   }}
                   className={`flex-1 cursor-pointer rounded-xl py-2 text-xs font-bold transition ${
@@ -742,8 +739,8 @@ export function PortalApp({
                   type="button"
                   onClick={() => {
                     setLoginStage('admin');
-                    setLoginId('Jatinkhatri119@gmail.com');
-                    setLoginPw('Komal@1201');
+                    setLoginId('');
+                    setLoginPw('');
                     setLoginError('');
                   }}
                   className={`flex-1 cursor-pointer rounded-xl py-2 text-xs font-bold transition ${
@@ -764,8 +761,14 @@ export function PortalApp({
                   <input
                     type="text"
                     className="portal-input mt-1"
+                    placeholder={
+                      loginStage === 'admin'
+                        ? 'Enter Admin email / ID'
+                        : 'e.g. EMP006 or name@dermaredefined'
+                    }
                     value={loginId}
                     onChange={(e) => setLoginId(e.target.value)}
+                    autoComplete="username"
                     required
                   />
                 </div>
@@ -776,13 +779,16 @@ export function PortalApp({
                     <input
                       type={showLoginPw ? 'text' : 'password'}
                       className="portal-input pr-10"
+                      placeholder="Enter your password"
                       value={loginPw}
                       onChange={(e) => setLoginPw(e.target.value)}
+                      autoComplete="current-password"
                       required
                     />
                     <button
                       type="button"
                       onClick={() => setShowLoginPw((v) => !v)}
+                      aria-label={showLoginPw ? 'Hide password' : 'Show password'}
                       className="absolute inset-y-0 right-2 flex cursor-pointer items-center px-1.5 text-[var(--ink-3)]"
                     >
                       {showLoginPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -804,69 +810,18 @@ export function PortalApp({
                 </button>
               </form>
             </div>
-
-            {/* Quick 1-Click Role Switcher */}
-            <div className="glass-card rounded-3xl p-5 lg:col-span-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-[var(--ink)]">
-                <Sparkles className="h-4 w-4 text-pink-500" /> Quick Role Access
-              </div>
-              <p className="mt-0.5 text-xs text-[var(--ink-3)]">
-                Tap any clinic role to test permissions, Hinglish housekeeping auto-default,
-                checklist &amp; A4 letters.
-              </p>
-
-              <div className="mt-3 space-y-2">
-                {quickDemoUsers.map((u) => (
-                  <button
-                    key={u.id}
-                    type="button"
-                    onClick={() => quickLoginAs(u)}
-                    className="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-2 text-left text-xs transition hover:border-indigo-400"
-                  >
-                    <div>
-                      <div className="font-bold text-[var(--ink)]">
-                        {u.name}{' '}
-                        <span className="font-mono text-[10.5px] text-indigo-600 dark:text-indigo-300">
-                          ({u.empCode})
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[var(--ink-3)]">
-                        {u.role} • {u.department}
-                      </div>
-                    </div>
-                    <span className="rounded-full bg-indigo-500/12 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                      Enter
-                    </span>
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => quickLoginAs('SUPER_ADMIN')}
-                  className="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-left text-xs transition hover:border-indigo-500"
-                >
-                  <div>
-                    <div className="font-bold text-[var(--ink)]">Jatin Khatri (Admin)</div>
-                    <div className="text-[11px] text-[var(--ink-3)]">
-                      Full Governance • Locks • All Reports
-                    </div>
-                  </div>
-                  <span className="rounded-full bg-indigo-600 px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
-                    Admin
-                  </span>
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       </div>
     );
   }
 
-  const checklistMode = getChecklistAccessMode(sessionUser);
-  const isCoordPlus = ROLE_RANK[sessionUser.role] >= ROLE_RANK.Coordinator;
+  const checklistMode = getChecklistAccessMode(effectiveSessionUser);
+  const isCoordPlus = ROLE_RANK[effectiveSessionUser.role] >= ROLE_RANK.Coordinator;
 
   return (
-    <div className="portal-shell min-h-screen overflow-x-hidden pb-28">
+    <div className="portal-shell min-h-screen overflow-x-hidden pb-24">
+      <PwaInstallBanner />
       {/* Toast Notification */}
       <AnimatePresence>
         {toast && (
@@ -909,8 +864,8 @@ export function PortalApp({
                 )}
               </div>
               <p className="text-[11px] text-[var(--ink-3)]">
-                {sessionUser.name} ({sessionUser.empCode}) • {sessionUser.role} •{' '}
-                {sessionUser.department}
+                {effectiveSessionUser.name} ({effectiveSessionUser.empCode}) •{' '}
+                {effectiveSessionUser.role} • {effectiveSessionUser.department}
               </p>
             </div>
           </div>
@@ -954,7 +909,7 @@ export function PortalApp({
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
 
-            {ROLE_RANK[sessionUser.role] >= ROLE_RANK.Manager && (
+            {ROLE_RANK[effectiveSessionUser.role] >= ROLE_RANK.Manager && (
               <>
                 <input
                   ref={importInputRef}
@@ -1063,7 +1018,7 @@ export function PortalApp({
         {(activeTab === 'all' || activeTab === 'punch') && (
           <PunchSection
             state={state}
-            sessionUser={sessionUser}
+            sessionUser={effectiveSessionUser}
             lang={lang}
             onPunch={handlePunch}
           />
@@ -1072,7 +1027,7 @@ export function PortalApp({
         {(activeTab === 'all' || activeTab === 'leaves') && (
           <LeavesSection
             state={state}
-            sessionUser={sessionUser}
+            sessionUser={effectiveSessionUser}
             cycleMonth={cycleMonth}
             lang={lang}
             onApplyLeave={handleApplyLeave}
@@ -1086,7 +1041,7 @@ export function PortalApp({
         {(activeTab === 'all' || activeTab === 'checklist') && (
           <ChecklistSection
             state={state}
-            sessionUser={sessionUser}
+            sessionUser={effectiveSessionUser}
             lang={lang}
             onSubmitChecklist={handleSubmitChecklist}
           />
@@ -1095,15 +1050,15 @@ export function PortalApp({
         {(activeTab === 'all' || activeTab === 'reports') && (
           <ReportsSection
             state={state}
-            sessionUser={sessionUser}
+            sessionUser={effectiveSessionUser}
             cycleMonth={cycleMonth}
             lang={lang}
             onOpenOffer={(emp) => {
-              if (!canActorIssueLetter(sessionUser.role)) return;
+              if (!canActorIssueLetter(effectiveSessionUser.role)) return;
               setDocModal({ type: 'offer', emp });
             }}
             onOpenExperience={(emp) => {
-              if (!canActorIssueLetter(sessionUser.role)) return;
+              if (!canActorIssueLetter(effectiveSessionUser.role)) return;
               setDocModal({ type: 'experience', emp });
             }}
             onOpenSlip={(emp) => setDocModal({ type: 'slip', emp })}
@@ -1113,15 +1068,15 @@ export function PortalApp({
         {(activeTab === 'all' || activeTab === 'reports') && isCoordPlus && (
           <StaffOnboardingSection
             state={state}
-            sessionUser={sessionUser}
+            sessionUser={effectiveSessionUser}
             lang={lang}
             onSaveEmployee={handleSaveEmployee}
             onOpenOfferDraft={(draft) => {
-              if (!canActorIssueLetter(sessionUser.role)) return;
+              if (!canActorIssueLetter(effectiveSessionUser.role)) return;
               setDocModal({ type: 'offer', emp: draft });
             }}
             onOpenExperience={(emp) => {
-              if (!canActorIssueLetter(sessionUser.role)) return;
+              if (!canActorIssueLetter(effectiveSessionUser.role)) return;
               setDocModal({ type: 'experience', emp });
             }}
             onUpdateVisibility={handleUpdateVisibility}
@@ -1148,7 +1103,7 @@ export function PortalApp({
         modal={docModal}
         onClose={() => setDocModal(null)}
         state={state}
-        sessionUser={sessionUser}
+        sessionUser={effectiveSessionUser}
         cycleMonth={cycleMonth}
       />
     </div>

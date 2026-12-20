@@ -904,10 +904,21 @@ function isPointInPolygon_(lat, lng, poly) {
 }
 
 function handlePunchAttendance_(body) {
+  if (isSuperAdminActor_(body.empId)) {
+    return {
+      ok: false,
+      exempt: true,
+      error: 'Exempt (No Punch Required): Owner and Super Admin accounts do not punch attendance.'
+    };
+  }
   var actor = resolveActor_(body.empId);
   if (!actor) return { ok: false, error: 'User not found.' };
   if (actor.role === 'Owner' || actor.role === 'Super Admin') {
-    return { ok: false, error: 'Self-attendance is disabled for Owner and Super Admin.' };
+    return {
+      ok: false,
+      exempt: true,
+      error: 'Exempt (No Punch Required): Owner and Super Admin accounts do not punch attendance.'
+    };
   }
 
   var empIdLower = String(actor.id).toLowerCase();

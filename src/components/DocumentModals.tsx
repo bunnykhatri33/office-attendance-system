@@ -14,6 +14,7 @@ import {
   formatSlipDesignation,
   getRoleSpecificLetterDuties,
   hasVisibilityPermission,
+  resolveEffectiveCycleCutoff,
 } from '@/lib/attendance-engine';
 import {
   LETTER_DESIGNATION_PRESETS,
@@ -543,7 +544,7 @@ function SalarySlipContent({
   const month = Number(mStr) || 12;
 
   const row = calculateMonthlySalaryReport(emp, state.attendance, state.leaves, year, month, {
-    cutoffDate: state.cutoffDate,
+    cutoffDate: resolveEffectiveCycleCutoff(cycleMonth),
     gracePeriodMinutes: state.geofence.gracePeriodMinutes,
     holidays: state.geofence.holidays,
   });

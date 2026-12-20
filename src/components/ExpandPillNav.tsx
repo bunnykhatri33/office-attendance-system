@@ -182,7 +182,7 @@ export function ExpandPillNav({
             ? { type: 'tween', duration: 0 }
             : { type: 'spring', stiffness: 380, damping: 28 }
         }
-        className={`glass-surface-strong pointer-events-auto flex max-w-[calc(100vw-24px)] select-none items-center gap-1 rounded-full p-1.5 shadow-2xl ${
+        className={`glass-surface-strong pointer-events-auto flex max-w-[calc(100vw-24px)] select-none items-center gap-0.5 rounded-full p-1 shadow-xl ${
           dragging ? 'ring-2 ring-indigo-500/40' : ''
         }`}
       >
@@ -193,11 +193,11 @@ export function ExpandPillNav({
           style={{ touchAction: 'none' }}
           title="Drag to reposition pill"
           aria-label="Drag handle to reposition navigation pill"
-          className={`flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ink-3)] transition hover:bg-indigo-500/10 hover:text-[var(--ink)] ${
+          className={`flex h-7 w-6 shrink-0 items-center justify-center rounded-full text-[var(--ink-3)] transition hover:bg-indigo-500/10 hover:text-[var(--ink)] ${
             dragging ? 'cursor-grabbing text-indigo-500' : 'cursor-grab'
           }`}
         >
-          <GripVertical className="h-4 w-4" />
+          <GripVertical className="h-3.5 w-3.5" />
         </button>
 
         {/* Compact Mode: Active Tab Pill Only */}
@@ -207,9 +207,9 @@ export function ExpandPillNav({
             onClick={toggleExpanded}
             aria-expanded={false}
             aria-label={`Current tab: ${tr(lang, activeItem.labelKey)}. Expand navigation`}
-            className="flex shrink-0 cursor-pointer items-center gap-2 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 px-3.5 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-500/30"
+            className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 px-3 py-1.5 text-[11.5px] font-semibold text-white shadow-md shadow-indigo-500/30"
           >
-            <ActiveIcon className="h-4 w-4 shrink-0" />
+            <ActiveIcon className="h-3.5 w-3.5 shrink-0" />
             <span className="whitespace-nowrap">{tr(lang, activeItem.labelKey)}</span>
             {activeItem.id === 'checklist' && checklistBadge && (
               <span className="rounded-full bg-white/25 px-1.5 py-0.5 text-[9px] font-bold uppercase">
@@ -237,7 +237,7 @@ export function ExpandPillNav({
                     type="button"
                     onClick={() => onChange(id)}
                     aria-current={isActive ? 'page' : undefined}
-                    className="relative flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-2.5 py-2 text-xs font-semibold transition-colors focus:outline-none sm:px-3.5"
+                    className="relative flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1.5 text-[11.5px] font-semibold transition-colors focus:outline-none sm:px-3"
                     style={{
                       color: isActive ? '#ffffff' : 'var(--ink-2)',
                     }}
@@ -278,7 +278,7 @@ export function ExpandPillNav({
           aria-expanded={expanded}
           aria-label={expanded ? 'Collapse navigation tabs' : 'Expand 5 navigation tabs'}
           title={expanded ? 'Compact pill' : 'Expand 5 tabs'}
-          className="flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-muted)] px-2.5 text-[11px] font-semibold text-[var(--ink)] transition hover:bg-indigo-500/15"
+          className="flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--surface-muted)] px-2 text-[11px] font-semibold text-[var(--ink)] transition hover:bg-indigo-500/15"
         >
           {!expanded && <span className="hidden sm:inline">Tabs</span>}
           {expanded ? (
