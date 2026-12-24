@@ -87,10 +87,32 @@ export function PortalApp({
 
   // Login form state (credentials must be entered explicitly; no prefilled bypass)
   const [loginStage, setLoginStage] = useState<'staff' | 'admin'>('staff');
+  const [loginAuthMode, setLoginAuthMode] = useState<'password' | 'otp'>('password');
   const [loginId, setLoginId] = useState('');
   const [loginPw, setLoginPw] = useState('');
   const [showLoginPw, setShowLoginPw] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpChallengeToken, setOtpChallengeToken] = useState('');
+  const [otpMaskedPhone, setOtpMaskedPhone] = useState('');
+  const [otpResendSeconds, setOtpResendSeconds] = useState(0);
+  const [otpBusy, setOtpBusy] = useState(false);
+
+  useEffect(() => {
+    if (otpResendSeconds <= 0) return;
+    const timer = window.setTimeout(() => {
+      setOtpResendSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [otpResendSeconds]);
+
+  const resetOtpFlow = () => {
+    setOtpCode('');
+    setOtpChallengeToken('');
+    setOtpMaskedPhone('');
+    setOtpResendSeconds(0);
+    setOtpBusy(false);
+  };
 
   const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ text, kind });
@@ -230,6 +252,68 @@ export function PortalApp({
       weekOffDay: emp.weekOffDay,
       joinDate: emp.joinDate,
     });
+  };
+
+  const handleSendOtp = async () => {
+    if (otpBusy) return;
+    setLoginError('');
+    setOtpBusy(true);
+    try {
+      const res = await fetch('/api/auth/otp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: loginId, loginStage }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        maskedPhone?: string;
+        challengeToken?: string;
+        cooldownSeconds?: number;
+      };
+      if (!res.ok || !data?.ok || !data.challengeToken) {
+        if (data?.cooldownSeconds) setOtpResendSeconds(data.cooldownSeconds);
+        setLoginError(data?.error || 'Could not send WhatsApp OTP.');
+        return;
+      }
+      setOtpChallengeToken(data.challengeToken);
+      setOtpMaskedPhone(data.maskedPhone || '');
+      setOtpResendSeconds(data.cooldownSeconds || 30);
+      setOtpCode('');
+    } catch {
+      setLoginError('Network error while sending WhatsApp OTP. Please try Password login.');
+    } finally {
+      setOtpBusy(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (otpBusy) return;
+    setLoginError('');
+    setOtpBusy(true);
+    try {
+      const res = await fetch('/api/auth/otp/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ otp: otpCode, challengeToken: otpChallengeToken }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        sessionUser?: SessionUser;
+      };
+      if (!res.ok || !data?.ok || !data.sessionUser) {
+        setLoginError(data?.error || 'Invalid or expired OTP.');
+        return;
+      }
+      resetOtpFlow();
+      startSession(data.sessionUser);
+    } catch {
+      setLoginError('Network error while verifying OTP.');
+    } finally {
+      setOtpBusy(false);
+    }
   };
 
   // Always hydrate live employee attributes (e.g. canonical shift) & explicit Super Admin exempt state
@@ -726,6 +810,7 @@ export function PortalApp({
                     setLoginId('');
                     setLoginPw('');
                     setLoginError('');
+                    resetOtpFlow();
                   }}
                   className={`flex-1 cursor-pointer rounded-xl py-2 text-xs font-bold transition ${
                     loginStage === 'staff'
@@ -742,6 +827,7 @@ export function PortalApp({
                     setLoginId('');
                     setLoginPw('');
                     setLoginError('');
+                    resetOtpFlow();
                   }}
                   className={`flex-1 cursor-pointer rounded-xl py-2 text-xs font-bold transition ${
                     loginStage === 'admin'
@@ -753,62 +839,204 @@ export function PortalApp({
                 </button>
               </div>
 
-              <form onSubmit={handleLoginSubmit} className="mt-5 space-y-4">
-                <div>
-                  <label className="text-xs font-semibold text-[var(--ink-2)]">
-                    User ID / Emp Code
-                  </label>
-                  <input
-                    type="text"
-                    className="portal-input mt-1"
-                    placeholder={
-                      loginStage === 'admin'
-                        ? 'Enter Admin email / ID'
-                        : 'e.g. EMP006 or name@dermaredefined'
-                    }
-                    value={loginId}
-                    onChange={(e) => setLoginId(e.target.value)}
-                    autoComplete="username"
-                    required
-                  />
+              {/* Clean Pill Toggle: Password | WhatsApp OTP */}
+              <div className="mt-3 flex justify-center">
+                <div className="inline-flex rounded-full border border-[var(--glass-border)] bg-[var(--surface-muted)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginAuthMode('password');
+                      setLoginError('');
+                      resetOtpFlow();
+                    }}
+                    className={`cursor-pointer rounded-full px-4 py-1 text-[11px] font-bold transition ${
+                      loginAuthMode === 'password'
+                        ? 'bg-white text-indigo-700 shadow-sm dark:bg-slate-800 dark:text-indigo-300'
+                        : 'text-[var(--ink-3)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    Password
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLoginAuthMode('otp');
+                      setLoginError('');
+                      setLoginPw('');
+                    }}
+                    className={`cursor-pointer rounded-full px-4 py-1 text-[11px] font-bold transition ${
+                      loginAuthMode === 'otp'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-[var(--ink-3)] hover:text-[var(--ink)]'
+                    }`}
+                  >
+                    WhatsApp OTP
+                  </button>
                 </div>
+              </div>
 
-                <div>
-                  <label className="text-xs font-semibold text-[var(--ink-2)]">Password</label>
-                  <div className="relative mt-1">
+              {loginAuthMode === 'password' ? (
+                <form onSubmit={handleLoginSubmit} className="mt-5 space-y-4">
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--ink-2)]">
+                      User ID / Emp Code
+                    </label>
                     <input
-                      type={showLoginPw ? 'text' : 'password'}
-                      className="portal-input pr-10"
-                      placeholder="Enter your password"
-                      value={loginPw}
-                      onChange={(e) => setLoginPw(e.target.value)}
-                      autoComplete="current-password"
+                      type="text"
+                      className="portal-input mt-1"
+                      placeholder={
+                        loginStage === 'admin'
+                          ? 'Enter Admin email / ID'
+                          : 'e.g. EMP006 or name@dermaredefined'
+                      }
+                      value={loginId}
+                      onChange={(e) => setLoginId(e.target.value)}
+                      autoComplete="username"
                       required
                     />
-                    <button
-                      type="button"
-                      onClick={() => setShowLoginPw((v) => !v)}
-                      aria-label={showLoginPw ? 'Hide password' : 'Show password'}
-                      className="absolute inset-y-0 right-2 flex cursor-pointer items-center px-1.5 text-[var(--ink-3)]"
-                    >
-                      {showLoginPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                    </button>
                   </div>
-                </div>
 
-                {loginError && (
-                  <div className="rounded-xl bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
-                    {loginError}
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--ink-2)]">Password</label>
+                    <div className="relative mt-1">
+                      <input
+                        type={showLoginPw ? 'text' : 'password'}
+                        className="portal-input pr-10"
+                        placeholder="Enter your password"
+                        value={loginPw}
+                        onChange={(e) => setLoginPw(e.target.value)}
+                        autoComplete="current-password"
+                        required
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowLoginPw((v) => !v)}
+                        aria-label={showLoginPw ? 'Hide password' : 'Show password'}
+                        className="absolute inset-y-0 right-2 flex cursor-pointer items-center px-1.5 text-[var(--ink-3)]"
+                      >
+                        {showLoginPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
                   </div>
-                )}
 
-                <button
-                  type="submit"
-                  className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
+                  {loginError && (
+                    <div className="rounded-xl bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                      {loginError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110"
+                  >
+                    Sign In to Operations Portal
+                  </button>
+                </form>
+              ) : (
+                <form
+                  onSubmit={(e) => {
+                    if (otpChallengeToken) {
+                      void handleVerifyOtp(e);
+                    } else {
+                      e.preventDefault();
+                      void handleSendOtp();
+                    }
+                  }}
+                  className="mt-5 space-y-4"
                 >
-                  Sign In to Operations Portal
-                </button>
-              </form>
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--ink-2)]">
+                      User ID / Emp Code / Registered Mobile
+                    </label>
+                    <input
+                      type="text"
+                      className="portal-input mt-1"
+                      placeholder={
+                        loginStage === 'admin'
+                          ? 'Enter Admin ID or mobile'
+                          : 'e.g. EMP006, name@dermaredefined, or 9876543210'
+                      }
+                      value={loginId}
+                      onChange={(e) => {
+                        setLoginId(e.target.value);
+                        if (otpChallengeToken) resetOtpFlow();
+                      }}
+                      autoComplete="username"
+                      required
+                    />
+                  </div>
+
+                  {otpChallengeToken && (
+                    <div className="space-y-3 rounded-2xl border border-emerald-500/25 bg-emerald-500/8 p-3.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                          OTP sent to {otpMaskedPhone}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={resetOtpFlow}
+                          className="cursor-pointer text-[11px] font-semibold text-[var(--ink-3)] underline hover:text-[var(--ink)]"
+                        >
+                          Change
+                        </button>
+                      </div>
+                      <div>
+                        <label className="text-xs font-semibold text-[var(--ink-2)]">
+                          6-Digit WhatsApp OTP
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          className="portal-input mt-1 text-center font-mono text-base tracking-[0.35em]"
+                          placeholder="••••••"
+                          value={otpCode}
+                          onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          autoComplete="one-time-code"
+                          required
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-[var(--ink-3)]">
+                        <span>Valid for 5 minutes</span>
+                        {otpResendSeconds > 0 ? (
+                          <span className="font-mono font-semibold">
+                            Resend in {otpResendSeconds}s
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={otpBusy}
+                            onClick={() => void handleSendOtp()}
+                            className="cursor-pointer font-semibold text-indigo-600 hover:underline disabled:opacity-50 dark:text-indigo-400"
+                          >
+                            Resend OTP
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {loginError && (
+                    <div className="rounded-xl bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                      {loginError}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={otpBusy}
+                    className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-emerald-600 via-teal-600 to-indigo-600 py-3 text-sm font-bold text-white shadow-lg shadow-emerald-500/25 transition hover:brightness-110 disabled:opacity-60"
+                  >
+                    {otpBusy
+                      ? otpChallengeToken
+                        ? 'Verifying OTP...'
+                        : 'Sending WhatsApp OTP...'
+                      : otpChallengeToken
+                        ? 'Verify OTP & Sign In'
+                        : 'Send WhatsApp OTP'}
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         </div>
