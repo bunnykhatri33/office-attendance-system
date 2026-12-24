@@ -669,13 +669,14 @@ function normalizeIndianPhone_(raw) {
 function sanitizeUser_(u) {
   var rawId = String(u.id || u.displayId || '').trim();
   var normId = rawId.toLowerCase();
+  var rawPhone = u.phone || u.whatsapp || u.whatsapp_number || u.contact_whatsapp || u.contact || u.mobile || '';
   return {
     id: normId,
     displayId: String(u.displayId || rawId).trim(),
     empCode: String(u.empCode || '').trim().toUpperCase(),
     name: String(u.name || '').trim(),
     email: normalizeEmail_(u.email || ''),
-    phone: normalizeIndianPhone_(u.phone || ''),
+    phone: normalizeIndianPhone_(rawPhone),
     role: String(u.role || 'Staff').trim(),
     department: String(u.department || 'General').trim(),
     monthlySalary: Number(u.monthlySalary || 0),

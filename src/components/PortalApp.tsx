@@ -29,9 +29,11 @@ import {
   calculateMonthlySalaryReport,
   canActorIssueLetter,
   estimatePasswordStrength,
+  extractEmployeePhone,
   getChecklistAccessMode,
   getStaffCounts,
   normalizeDateToYmd,
+  normalizeEmail,
   resolveEffectiveCycleCutoff,
   verifyPassword,
 } from '@/lib/attendance-engine';
@@ -826,11 +828,18 @@ export function PortalApp({
   };
 
   const handleSaveEmployee = (emp: Employee, isEdit: boolean) => {
+    const normalizedEmp: Employee = {
+      ...emp,
+      email: normalizeEmail(emp.email),
+      phone: extractEmployeePhone(emp as unknown as Record<string, unknown>),
+    };
     const nextEmployees = isEdit
-      ? state.employees.map((e) => (e.id === emp.id ? emp : e))
-      : [...state.employees, emp];
+      ? state.employees.map((e) =>
+          e.id.toLowerCase() === normalizedEmp.id.toLowerCase() ? normalizedEmp : e
+        )
+      : [...state.employees, normalizedEmp];
     persistState({ ...state, employees: nextEmployees });
-    showToast(`${emp.name} (${emp.empCode}) ${isEdit ? 'updated' : 'onboarded'}.`);
+    showToast(`${normalizedEmp.name} (${normalizedEmp.empCode}) ${isEdit ? 'updated' : 'onboarded'}.`);
   };
 
   const handleUpdateVisibility = (

@@ -1452,6 +1452,30 @@ export function normalizeIndianPhone(raw?: string | null): string {
   return stripped;
 }
 
+export function extractEmployeePhone(emp?: Record<string, unknown> | null): string {
+  if (!emp) return '';
+  const raw =
+    emp.phone ??
+    emp.whatsapp ??
+    emp.whatsapp_number ??
+    emp.contact_whatsapp ??
+    emp.contact ??
+    emp.mobile ??
+    '';
+  return normalizeIndianPhone(String(raw || ''));
+}
+
+export function phoneDigitsMatch(a?: string | null, b?: string | null): boolean {
+  const da = String(a || '').replace(/\D/g, '');
+  const db = String(b || '').replace(/\D/g, '');
+  if (!da || !db) return false;
+  if (da === db) return true;
+  if (da.length >= 10 && db.length >= 10) {
+    return da.slice(-10) === db.slice(-10);
+  }
+  return false;
+}
+
 export function buildStaffProfileCardSummary(
   input: Partial<Employee>,
   allEmployees: Employee[] = []

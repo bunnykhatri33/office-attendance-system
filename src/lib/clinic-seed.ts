@@ -328,6 +328,7 @@ export function buildInitialPortalState(): PortalState {
       displayId: 'Jatin@dermaredefined',
       empCode: 'EMP006',
       name: 'Jatin Khatri',
+      phone: '919560275756',
       role: 'Staff',
       department: 'Front Desk',
       monthlySalary: 30000,

@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
-import { normalizeEmail, normalizeIndianPhone } from './attendance-engine';
+import {
+  extractEmployeePhone,
+  normalizeEmail,
+  normalizeIndianPhone,
+  phoneDigitsMatch,
+} from './attendance-engine';
 import type { Employee, PortalState, SessionUser } from './types';
 
 export type OtpChannel = 'email' | 'whatsapp';
@@ -216,12 +221,14 @@ export function findActiveEmployeeForOtp(
     const adm = state.superAdminAuth;
     const matchesAdminId =
       clean === adm.id.toLowerCase() || clean === adm.displayId.toLowerCase();
-    const adminEmp = state.employees.find(
-      (e) =>
+    const adminEmp = state.employees.find((e) => {
+      const empPhone = extractEmployeePhone(e as unknown as Record<string, unknown>);
+      return (
         e.id.toLowerCase() === adm.id.toLowerCase() ||
         (normInputEmail && normalizeEmail(e.email) === normInputEmail && (e.role === 'Owner' || e.role === 'Super Admin')) ||
-        (normInputPhone && normalizeIndianPhone(e.phone) === normInputPhone && (e.role === 'Owner' || e.role === 'Super Admin'))
-    );
+        (normInputPhone && phoneDigitsMatch(empPhone, normInputPhone) && (e.role === 'Owner' || e.role === 'Super Admin'))
+      );
+    });
     if (!matchesAdminId && !adminEmp) {
       return { error: 'Admin account not found.' };
     }
@@ -253,8 +260,9 @@ export function findActiveEmployeeForOtp(
       if (normInputEmail && normalizeEmail(x.email) === normInputEmail) {
         return true;
       }
-      if (normInputPhone && normInputPhone.length >= 12) {
-        return normalizeIndianPhone(x.phone) === normInputPhone;
+      const empPhone = extractEmployeePhone(x as unknown as Record<string, unknown>);
+      if (normInputPhone && empPhone && phoneDigitsMatch(empPhone, normInputPhone)) {
+        return true;
       }
       return false;
     });
@@ -280,15 +288,18 @@ export function findActiveEmployeeForOtp(
     return { employee: matched, destination: email };
   }
 
-  const phone = normalizeIndianPhone(matched.phone);
-  if (!phone || phone.length < 12) {
+  const phone = extractEmployeePhone(matched as unknown as Record<string, unknown>);
+  if (!phone || phone.length < 10) {
     return {
       error:
         'WhatsApp number is not registered for this account. Please try Email OTP, use Password login, or ask Admin to add your WhatsApp number.',
     };
   }
 
-  return { employee: matched, destination: phone };
+  const formattedRecipient =
+    phone.length === 10 ? `91${phone}` : phone;
+
+  return { employee: matched, destination: formattedRecipient };
 }
 
 export function buildSessionUserFromEmployee(emp: Employee): SessionUser {
@@ -548,7 +559,7 @@ async function sendWhatsAppOtp(params: {
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const baseUrl = String(process.env.OPENWA_BASE_URL || '').trim().replace(/\/+$/, '');
   const apiKey = String(process.env.OPENWA_API_KEY || '').trim();
-  const appSlug = String(process.env.OPENWA_APP_SLUG || 'derma-portal').trim();
+  const appSlug = String(process.env.OPENWA_APP_SLUG || 'derma-portal-otp').trim();
 
   if (!baseUrl || !apiKey) {
     return {
@@ -558,20 +569,26 @@ async function sendWhatsAppOtp(params: {
     };
   }
 
-  const sendPath = String(process.env.OPENWA_SEND_PATH || '/api/v1/otp/send').trim();
+  const defaultPath = `/api/v1/apps/${encodeURIComponent(appSlug)}/send-otp`;
+  const sendPath = String(process.env.OPENWA_SEND_PATH || defaultPath).trim();
   const endpoint = `${baseUrl}${sendPath.startsWith('/') ? '' : '/'}${sendPath}`;
+  const recipient = normalizeIndianPhone(params.phone);
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 25000);
 
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        phone: params.phone,
-        to: params.phone,
+        phone: recipient,
+        to: recipient,
         otp: params.otp,
         code: params.otp,
         appSlug,
@@ -591,6 +608,14 @@ async function sendWhatsAppOtp(params: {
 
     return { ok: true };
   } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return {
+        ok: false,
+        status: 504,
+        error:
+          'WhatsApp OTP gateway timed out after 25s (gateway may be waking up). Please try again or use Email OTP / Password login.',
+      };
+    }
     return {
       ok: false,
       status: 502,
@@ -599,6 +624,8 @@ async function sendWhatsAppOtp(params: {
           ? `WhatsApp OTP delivery failed: ${err.message}`
           : 'WhatsApp OTP delivery failed. Please try Email OTP or Password login.',
     };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
