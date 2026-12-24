@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
-import { normalizeIndianPhone } from './attendance-engine';
+import net from 'node:net';
+import tls from 'node:tls';
+import { normalizeEmail, normalizeIndianPhone } from './attendance-engine';
 import type { Employee, PortalState, SessionUser } from './types';
+
+export type OtpChannel = 'email' | 'whatsapp';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const RESET_TOKEN_TTL_MS = 10 * 60 * 1000;
@@ -9,7 +13,8 @@ export const OTP_RESEND_COOLDOWN_SECONDS = 30;
 interface OtpChallengePayload {
   empId: string;
   loginStage: 'staff' | 'admin';
-  phone: string;
+  channel: OtpChannel;
+  destination: string;
   otpHash: string;
   issuedAt: number;
   expiresAt: number;
@@ -19,7 +24,7 @@ interface PasswordResetPayload {
   jti: string;
   empId: string;
   loginStage: 'staff' | 'admin';
-  phone: string;
+  destination: string;
   purpose: 'password_reset';
   issuedAt: number;
   expiresAt: number;
@@ -43,14 +48,15 @@ function getOtpSecret(): string {
   return (
     process.env.OTP_SIGNING_SECRET ||
     process.env.OPENWA_API_KEY ||
+    process.env.SMTP_PASS ||
     'derma-otp-dev-signing-secret'
   );
 }
 
-function hashOtp(otp: string, phone: string, issuedAt: number): string {
+function hashOtp(otp: string, destination: string, issuedAt: number): string {
   return crypto
     .createHmac('sha256', getOtpSecret())
-    .update(`${otp}:${phone}:${issuedAt}`)
+    .update(`${otp}:${destination}:${issuedAt}`)
     .digest('hex');
 }
 
@@ -66,14 +72,14 @@ function signPayload(payload: OtpChallengePayload): string {
 export function issuePasswordResetToken(
   empId: string,
   loginStage: 'staff' | 'admin',
-  phone: string
+  destination: string
 ): string {
   const now = Date.now();
   const payload: PasswordResetPayload = {
     jti: crypto.randomUUID(),
     empId,
     loginStage,
-    phone,
+    destination,
     purpose: 'password_reset',
     issuedAt: now,
     expiresAt: now + RESET_TOKEN_TTL_MS,
@@ -158,7 +164,7 @@ export function verifyOtpAgainstChallenge(
   if (!/^\d{6}$/.test(cleanOtp)) {
     return { ok: false, error: 'Please enter a valid 6-digit OTP.' };
   }
-  const candidateHash = hashOtp(cleanOtp, payload.phone, payload.issuedAt);
+  const candidateHash = hashOtp(cleanOtp, payload.destination, payload.issuedAt);
   const a = Buffer.from(candidateHash, 'hex');
   const b = Buffer.from(payload.otpHash, 'hex');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -170,21 +176,41 @@ export function verifyOtpAgainstChallenge(
 export function maskIndianPhone(normalizedPhone: string): string {
   const digits = normalizeIndianPhone(normalizedPhone);
   if (!digits) return '';
-  const last4 = digits.slice(-4);
-  return `+91 ••••••${last4}`;
+  return `+91 ••••••${digits.slice(-4)}`;
+}
+
+export function maskEmail(email: string): string {
+  const clean = normalizeEmail(email);
+  if (!clean) return '';
+  const [local, domain] = clean.split('@');
+  const prefix = local.slice(0, Math.min(2, local.length));
+  return `${prefix}•••@${domain}`;
+}
+
+export function maskDestination(channel: OtpChannel, destination: string): string {
+  return channel === 'email' ? maskEmail(destination) : maskIndianPhone(destination);
 }
 
 export function findActiveEmployeeForOtp(
   state: PortalState,
   identifier: string,
-  loginStage: 'staff' | 'admin'
-): { employee?: Employee; phone?: string; error?: string } {
+  loginStage: 'staff' | 'admin',
+  channel: OtpChannel = 'email'
+): { employee?: Employee; destination?: string; error?: string } {
   const clean = String(identifier || '').trim().toLowerCase();
   const normInputPhone = normalizeIndianPhone(identifier);
+  const normInputEmail = normalizeEmail(identifier);
 
   if (!clean) {
-    return { error: 'Please enter your User ID, Emp Code, or registered mobile number.' };
+    return {
+      error:
+        channel === 'email'
+          ? 'Please enter your User ID, Emp Code, or registered Email.'
+          : 'Please enter your User ID, Emp Code, or registered Mobile.',
+    };
   }
+
+  let matched: Employee | undefined;
 
   if (loginStage === 'admin') {
     const adm = state.superAdminAuth;
@@ -193,66 +219,76 @@ export function findActiveEmployeeForOtp(
     const adminEmp = state.employees.find(
       (e) =>
         e.id.toLowerCase() === adm.id.toLowerCase() ||
+        (normInputEmail && normalizeEmail(e.email) === normInputEmail && (e.role === 'Owner' || e.role === 'Super Admin')) ||
         (normInputPhone && normalizeIndianPhone(e.phone) === normInputPhone && (e.role === 'Owner' || e.role === 'Super Admin'))
     );
     if (!matchesAdminId && !adminEmp) {
       return { error: 'Admin account not found.' };
     }
-    const phone = normalizeIndianPhone(adminEmp?.phone);
-    if (!phone || phone.length < 12) {
+    matched = adminEmp || {
+      id: adm.id,
+      displayId: adm.displayId,
+      empCode: 'ADMIN',
+      name: 'Jatin Khatri',
+      email: normalizeEmail(adm.id) || undefined,
+      role: 'Super Admin',
+      department: 'Clinic Super Admin • Exempt (No Punch Required)',
+      monthlySalary: 0,
+      shiftStart: '',
+      shiftEnd: '',
+      weekOffDay: 'Sunday',
+      joinDate: '2024-01-01',
+      passwordHash: '',
+      salt: '',
+    };
+  } else {
+    matched = state.employees.find((x) => {
+      if (
+        x.id.toLowerCase() === clean ||
+        x.displayId.toLowerCase() === clean ||
+        x.empCode.toLowerCase() === clean
+      ) {
+        return true;
+      }
+      if (normInputEmail && normalizeEmail(x.email) === normInputEmail) {
+        return true;
+      }
+      if (normInputPhone && normInputPhone.length >= 12) {
+        return normalizeIndianPhone(x.phone) === normInputPhone;
+      }
+      return false;
+    });
+
+    if (!matched) {
       return {
         error:
-          'No WhatsApp number is saved for this Admin account. Please use Password login or ask Admin to add your WhatsApp number.',
+          channel === 'email'
+            ? 'Active employee not found for this User ID, Emp Code, or Email.'
+            : 'Active employee not found for this User ID, Emp Code, or Mobile.',
       };
     }
-    return {
-      employee: adminEmp || {
-        id: adm.id,
-        displayId: adm.displayId,
-        empCode: 'ADMIN',
-        name: 'Jatin Khatri',
-        phone,
-        role: 'Super Admin',
-        department: 'Clinic Super Admin • Exempt (No Punch Required)',
-        monthlySalary: 0,
-        shiftStart: '',
-        shiftEnd: '',
-        weekOffDay: 'Sunday',
-        joinDate: '2024-01-01',
-        passwordHash: '',
-        salt: '',
-      },
-      phone,
-    };
   }
 
-  const emp = state.employees.find((x) => {
-    if (
-      x.id.toLowerCase() === clean ||
-      x.displayId.toLowerCase() === clean ||
-      x.empCode.toLowerCase() === clean
-    ) {
-      return true;
+  if (channel === 'email') {
+    const email = normalizeEmail(matched.email);
+    if (!email) {
+      return {
+        error:
+          'Email address is not registered for this account. Please try WhatsApp OTP, use Password login, or ask Admin to add your email.',
+      };
     }
-    if (normInputPhone && normInputPhone.length >= 12) {
-      return normalizeIndianPhone(x.phone) === normInputPhone;
-    }
-    return false;
-  });
-
-  if (!emp) {
-    return { error: 'Active employee not found for this User ID, Emp Code, or mobile number.' };
+    return { employee: matched, destination: email };
   }
 
-  const phone = normalizeIndianPhone(emp.phone);
+  const phone = normalizeIndianPhone(matched.phone);
   if (!phone || phone.length < 12) {
     return {
       error:
-        'WhatsApp number is not registered for this account. Please use Password login or ask Admin to add your WhatsApp number.',
+        'WhatsApp number is not registered for this account. Please try Email OTP, use Password login, or ask Admin to add your WhatsApp number.',
     };
   }
 
-  return { employee: emp, phone };
+  return { employee: matched, destination: phone };
 }
 
 export function buildSessionUserFromEmployee(emp: Employee): SessionUser {
@@ -270,22 +306,246 @@ export function buildSessionUserFromEmployee(emp: Employee): SessionUser {
   };
 }
 
-export function checkAndSetCooldown(phone: string): number {
+export function checkAndSetCooldown(cooldownKey: string): number {
   const now = Date.now();
-  const prev = cooldownMap.get(phone) || 0;
+  const prev = cooldownMap.get(cooldownKey) || 0;
   const elapsedSec = Math.floor((now - prev) / 1000);
   if (prev && elapsedSec < OTP_RESEND_COOLDOWN_SECONDS) {
     return OTP_RESEND_COOLDOWN_SECONDS - elapsedSec;
   }
-  cooldownMap.set(phone, now);
+  cooldownMap.set(cooldownKey, now);
   return 0;
 }
 
-export async function issueAndSendWhatsAppOtp(params: {
-  empId: string;
-  loginStage: 'staff' | 'admin';
+async function sendSmtpRaw(params: {
+  host: string;
+  port: number;
+  user: string;
+  pass: string;
+  from: string;
+  to: string;
+  subject: string;
+  text: string;
+}): Promise<void> {
+  const useImplicitTls = params.port === 465;
+
+  return new Promise((resolve, reject) => {
+    let socket: net.Socket | tls.TLSSocket = useImplicitTls
+      ? tls.connect({ host: params.host, port: params.port, servername: params.host })
+      : net.connect({ host: params.host, port: params.port });
+
+    let buffer = '';
+    let step = 0;
+    let settled = false;
+
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      try {
+        socket.end();
+      } catch {
+        // ignore
+      }
+      if (err) reject(err);
+      else resolve();
+    };
+
+    const sendLine = (line: string) => {
+      socket.write(`${line}\r\n`);
+    };
+
+    const attachHandlers = (s: net.Socket | tls.TLSSocket) => {
+      s.setTimeout(12000, () => finish(new Error('SMTP connection timed out')));
+      s.on('error', (err) => finish(err));
+      s.on('data', (chunk) => {
+        buffer += chunk.toString('utf8');
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || '';
+        for (const line of lines) {
+          if (!line) continue;
+          const code = Number(line.slice(0, 3));
+          const isMultiline = line[3] === '-';
+          if (isMultiline) continue;
+
+          if (code >= 400) {
+            finish(new Error(`SMTP error ${code}: ${line}`));
+            return;
+          }
+
+          if (step === 0 && code === 220) {
+            step = 1;
+            sendLine('EHLO derma-portal');
+          } else if (step === 1 && code === 250) {
+            if (!useImplicitTls) {
+              step = 2;
+              sendLine('STARTTLS');
+            } else {
+              step = 3;
+              sendLine('AUTH LOGIN');
+            }
+          } else if (step === 2 && code === 220) {
+            step = 3;
+            const upgraded = tls.connect({
+              socket: s,
+              servername: params.host,
+            });
+            socket = upgraded;
+            attachHandlers(upgraded);
+            sendLine('EHLO derma-portal');
+          } else if (step === 3 && code === 250) {
+            step = 4;
+            sendLine('AUTH LOGIN');
+          } else if ((step === 3 || step === 4) && code === 334) {
+            if (step === 3) step = 4;
+            if (buffer === '' && line.toLowerCase().includes('vxnlcm5hbwu')) {
+              sendLine(Buffer.from(params.user, 'utf8').toString('base64'));
+            } else if (line.toLowerCase().includes('cgfzc3dvcmq')) {
+              step = 5;
+              sendLine(Buffer.from(params.pass, 'utf8').toString('base64'));
+            } else {
+              step = 5;
+              sendLine(Buffer.from(params.user, 'utf8').toString('base64'));
+            }
+          } else if (step === 5 && code === 334) {
+            step = 6;
+            sendLine(Buffer.from(params.pass, 'utf8').toString('base64'));
+          } else if ((step === 5 || step === 6) && code === 235) {
+            step = 7;
+            sendLine(`MAIL FROM:<${params.from}>`);
+          } else if (step === 7 && code === 250) {
+            step = 8;
+            sendLine(`RCPT TO:<${params.to}>`);
+          } else if (step === 8 && (code === 250 || code === 251)) {
+            step = 9;
+            sendLine('DATA');
+          } else if (step === 9 && code === 354) {
+            step = 10;
+            const body = [
+              `From: ${params.from}`,
+              `To: ${params.to}`,
+              `Subject: ${params.subject}`,
+              'MIME-Version: 1.0',
+              'Content-Type: text/plain; charset=UTF-8',
+              '',
+              params.text,
+              '.',
+            ].join('\r\n');
+            socket.write(`${body}\r\n`);
+          } else if (step === 10 && code === 250) {
+            step = 11;
+            sendLine('QUIT');
+            finish();
+          }
+        }
+      });
+    };
+
+    attachHandlers(socket);
+  });
+}
+
+async function sendEmailOtp(params: {
+  to: string;
+  otp: string;
+  empName: string;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const subject = 'Your Derma Redefined Login OTP';
+  const text = `Hello ${params.empName},\n\nYour 6-digit OTP for Derma Redefined Operations Portal is: ${params.otp}\n\nThis OTP is valid for 5 minutes. Do not share it with anyone.`;
+
+  const resendKey = String(process.env.RESEND_API_KEY || '').trim();
+  const brevoKey = String(process.env.BREVO_API_KEY || '').trim();
+  const smtpHost = String(process.env.SMTP_HOST || '').trim();
+  const smtpPort = Number(process.env.SMTP_PORT || 587);
+  const smtpUser = String(process.env.SMTP_USER || '').trim();
+  const smtpPass = String(process.env.SMTP_PASS || '').trim();
+  const smtpFrom = String(process.env.SMTP_FROM || smtpUser || 'noreply@dermaredefined.in').trim();
+
+  if (resendKey) {
+    try {
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${resendKey}`,
+        },
+        body: JSON.stringify({ from: smtpFrom, to: [params.to], subject, text }),
+      });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => '');
+        return { ok: false, status: 502, error: `Email delivery failed (${res.status}). ${msg}` };
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Email delivery failed.',
+      };
+    }
+  }
+
+  if (brevoKey) {
+    try {
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'api-key': brevoKey,
+        },
+        body: JSON.stringify({
+          sender: { email: smtpFrom, name: 'Derma Redefined Portal' },
+          to: [{ email: params.to, name: params.empName }],
+          subject,
+          textContent: text,
+        }),
+      });
+      if (!res.ok) {
+        const msg = await res.text().catch(() => '');
+        return { ok: false, status: 502, error: `Brevo email delivery failed (${res.status}). ${msg}` };
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? err.message : 'Brevo email delivery failed.',
+      };
+    }
+  }
+
+  if (smtpHost && smtpUser && smtpPass) {
+    try {
+      await sendSmtpRaw({
+        host: smtpHost,
+        port: smtpPort,
+        user: smtpUser,
+        pass: smtpPass,
+        from: smtpFrom,
+        to: params.to,
+        subject,
+        text,
+      });
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        error: err instanceof Error ? `SMTP delivery failed: ${err.message}` : 'SMTP delivery failed.',
+      };
+    }
+  }
+
+  return {
+    ok: false,
+    status: 503,
+    error: 'Email OTP is not configured on the server. Please try WhatsApp OTP or Password login.',
+  };
+}
+
+async function sendWhatsAppOtp(params: {
   phone: string;
-}): Promise<{ ok: true; challengeToken: string; maskedPhone: string } | { ok: false; error: string; status: number }> {
+  otp: string;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const baseUrl = String(process.env.OPENWA_BASE_URL || '').trim().replace(/\/+$/, '');
   const apiKey = String(process.env.OPENWA_API_KEY || '').trim();
   const appSlug = String(process.env.OPENWA_APP_SLUG || 'derma-portal').trim();
@@ -294,22 +554,9 @@ export async function issueAndSendWhatsAppOtp(params: {
     return {
       ok: false,
       status: 503,
-      error: 'WhatsApp OTP is not configured on the server. Please use Password login.',
+      error: 'WhatsApp OTP is not configured on the server. Please try Email OTP or Password login.',
     };
   }
-
-  const otp = String(crypto.randomInt(100000, 1000000));
-  const issuedAt = Date.now();
-  const expiresAt = issuedAt + OTP_TTL_MS;
-  const otpHash = hashOtp(otp, params.phone, issuedAt);
-  const challengeToken = signPayload({
-    empId: params.empId,
-    loginStage: params.loginStage,
-    phone: params.phone,
-    otpHash,
-    issuedAt,
-    expiresAt,
-  });
 
   const sendPath = String(process.env.OPENWA_SEND_PATH || '/api/v1/otp/send').trim();
   const endpoint = `${baseUrl}${sendPath.startsWith('/') ? '' : '/'}${sendPath}`;
@@ -325,11 +572,11 @@ export async function issueAndSendWhatsAppOtp(params: {
       body: JSON.stringify({
         phone: params.phone,
         to: params.phone,
-        otp,
-        code: otp,
+        otp: params.otp,
+        code: params.otp,
         appSlug,
         app: appSlug,
-        message: `Your Derma Redefined login OTP is ${otp}. Valid for 5 minutes.`,
+        message: `Your Derma Redefined login OTP is ${params.otp}. Valid for 5 minutes.`,
       }),
     });
 
@@ -338,15 +585,11 @@ export async function issueAndSendWhatsAppOtp(params: {
       return {
         ok: false,
         status: 502,
-        error: `Failed to deliver WhatsApp OTP (${res.status}). ${errText || 'Please use Password login.'}`,
+        error: `Failed to deliver WhatsApp OTP (${res.status}). ${errText || 'Please try Email OTP or Password login.'}`,
       };
     }
 
-    return {
-      ok: true,
-      challengeToken,
-      maskedPhone: maskIndianPhone(params.phone),
-    };
+    return { ok: true };
   } catch (err) {
     return {
       ok: false,
@@ -354,7 +597,48 @@ export async function issueAndSendWhatsAppOtp(params: {
       error:
         err instanceof Error
           ? `WhatsApp OTP delivery failed: ${err.message}`
-          : 'WhatsApp OTP delivery failed. Please use Password login.',
+          : 'WhatsApp OTP delivery failed. Please try Email OTP or Password login.',
     };
   }
+}
+
+export async function issueAndSendOtp(params: {
+  empId: string;
+  empName: string;
+  loginStage: 'staff' | 'admin';
+  channel: OtpChannel;
+  destination: string;
+}): Promise<
+  | { ok: true; challengeToken: string; maskedDestination: string; channel: OtpChannel }
+  | { ok: false; error: string; status: number }
+> {
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const issuedAt = Date.now();
+  const expiresAt = issuedAt + OTP_TTL_MS;
+  const otpHash = hashOtp(otp, params.destination, issuedAt);
+  const challengeToken = signPayload({
+    empId: params.empId,
+    loginStage: params.loginStage,
+    channel: params.channel,
+    destination: params.destination,
+    otpHash,
+    issuedAt,
+    expiresAt,
+  });
+
+  const delivered =
+    params.channel === 'email'
+      ? await sendEmailOtp({ to: params.destination, otp, empName: params.empName })
+      : await sendWhatsAppOtp({ phone: params.destination, otp });
+
+  if (!delivered.ok) {
+    return delivered;
+  }
+
+  return {
+    ok: true,
+    channel: params.channel,
+    challengeToken,
+    maskedDestination: maskDestination(params.channel, params.destination),
+  };
 }

@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server';
 import { readPortalState } from '@/lib/json-store';
 import {
   OTP_RESEND_COOLDOWN_SECONDS,
+  type OtpChannel,
   checkAndSetCooldown,
   findActiveEmployeeForOtp,
-  issueAndSendWhatsAppOtp,
+  issueAndSendOtp,
 } from '@/lib/otp-store';
 
 export const dynamic = 'force-dynamic';
@@ -14,20 +15,22 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       identifier?: string;
       loginStage?: 'staff' | 'admin';
+      channel?: OtpChannel;
     };
     const identifier = String(body?.identifier || '').trim();
     const loginStage = body?.loginStage === 'admin' ? 'admin' : 'staff';
+    const channel: OtpChannel = body?.channel === 'whatsapp' ? 'whatsapp' : 'email';
 
     const state = await readPortalState();
-    const lookup = findActiveEmployeeForOtp(state, identifier, loginStage);
-    if (!lookup.employee || !lookup.phone) {
+    const lookup = findActiveEmployeeForOtp(state, identifier, loginStage, channel);
+    if (!lookup.employee || !lookup.destination) {
       return NextResponse.json(
-        { ok: false, error: lookup.error || 'Employee not eligible for WhatsApp OTP.' },
+        { ok: false, error: lookup.error || 'Employee not eligible for OTP login.' },
         { status: 400 }
       );
     }
 
-    const waitSeconds = checkAndSetCooldown(lookup.phone);
+    const waitSeconds = checkAndSetCooldown(`${channel}:${lookup.destination}`);
     if (waitSeconds > 0) {
       return NextResponse.json(
         {
@@ -39,10 +42,12 @@ export async function POST(request: Request) {
       );
     }
 
-    const sent = await issueAndSendWhatsAppOtp({
+    const sent = await issueAndSendOtp({
       empId: lookup.employee.id,
+      empName: lookup.employee.name,
       loginStage,
-      phone: lookup.phone,
+      channel,
+      destination: lookup.destination,
     });
 
     if (!sent.ok) {
@@ -51,7 +56,9 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
-      maskedPhone: sent.maskedPhone,
+      channel: sent.channel,
+      maskedDestination: sent.maskedDestination,
+      maskedPhone: sent.maskedDestination,
       challengeToken: sent.challengeToken,
       cooldownSeconds: OTP_RESEND_COOLDOWN_SECONDS,
     });

@@ -13,6 +13,7 @@ import {
   getAllowedCreatableRolesForActor,
   getStaffCounts,
   hashPasswordSync,
+  normalizeEmail,
   normalizeIndianPhone,
 } from '@/lib/attendance-engine';
 import { tr } from '@/lib/i18n';
@@ -67,6 +68,7 @@ export function StaffOnboardingSection({
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [displayId, setDisplayId] = useState('');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<Role>(creatableRoles[0] || 'Staff');
@@ -100,6 +102,7 @@ export function StaffOnboardingSection({
   const resetForm = () => {
     setEditingId(null);
     setDisplayId('');
+    setEmail('');
     setPhone('');
     setName('');
     setRole(creatableRoles[0] || 'Staff');
@@ -116,6 +119,7 @@ export function StaffOnboardingSection({
   const loadForEdit = (emp: Employee) => {
     setEditingId(emp.id);
     setDisplayId(emp.displayId);
+    setEmail(emp.email || '');
     setPhone(emp.phone || '');
     setName(emp.name);
     setRole(emp.role);
@@ -151,6 +155,7 @@ export function StaffOnboardingSection({
       displayId: cleanDisplayId,
       empCode: nextEmpCode,
       name: name.trim() || 'New Staff',
+      email: normalizeEmail(email),
       phone: normalizeIndianPhone(phone),
       role,
       department: combinedDepartment,
@@ -219,6 +224,18 @@ export function StaffOnboardingSection({
                   placeholder="e.g. 9876543210 or +91..."
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[var(--ink-2)]">
+                  Email (Optional, for Email OTP)
+                </label>
+                <input
+                  type="email"
+                  className="portal-input mt-1"
+                  placeholder="e.g. riya@gmail.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                 />
               </div>
               <div>
@@ -393,6 +410,7 @@ export function StaffOnboardingSection({
               draft={{
                 empCode: nextEmpCode,
                 displayId,
+                email,
                 phone,
                 name,
                 role,
@@ -437,6 +455,11 @@ export function StaffOnboardingSection({
                       {emp.phone && (
                         <div className="font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
                           WA: +{emp.phone}
+                        </div>
+                      )}
+                      {emp.email && (
+                        <div className="font-mono text-[10.5px] text-indigo-600 dark:text-indigo-400">
+                          {emp.email}
                         </div>
                       )}
                     </td>

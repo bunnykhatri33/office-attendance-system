@@ -519,7 +519,7 @@ function ensureUsersShiftColumns_(uSheet) {
   var headers = uSheet.getRange(1, 1, 1, uSheet.getLastColumn()).getValues()[0].map(function(h) {
     return String(h || '').trim();
   });
-  ['shiftStart', 'shiftEnd', 'weekOffDay', 'empCode', 'dob', 'anniversaryDate', 'phone'].forEach(function(colName) {
+  ['shiftStart', 'shiftEnd', 'weekOffDay', 'empCode', 'dob', 'anniversaryDate', 'phone', 'email'].forEach(function(colName) {
     if (headers.indexOf(colName) === -1) {
       uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue(colName);
       headers.push(colName);
@@ -652,6 +652,11 @@ function resolveActor_(actorId) {
   return findUserById_(actorId);
 }
 
+function normalizeEmail_(raw) {
+  var s = String(raw || '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : '';
+}
+
 function normalizeIndianPhone_(raw) {
   var digits = String(raw || '').replace(/\D/g, '');
   if (!digits) return '';
@@ -669,6 +674,7 @@ function sanitizeUser_(u) {
     displayId: String(u.displayId || rawId).trim(),
     empCode: String(u.empCode || '').trim().toUpperCase(),
     name: String(u.name || '').trim(),
+    email: normalizeEmail_(u.email || ''),
     phone: normalizeIndianPhone_(u.phone || ''),
     role: String(u.role || 'Staff').trim(),
     department: String(u.department || 'General').trim(),
@@ -1421,6 +1427,7 @@ function handleAddUser_(body) {
   var dob = normalizeYmd_(body.dob || '');
   var anniversaryDate = normalizeYmd_(body.anniversaryDate || '');
   var phone = normalizeIndianPhone_(body.phone || '');
+  var email = normalizeEmail_(body.email || '');
   var canAssignSalary = (ROLE_RANK[actor.role] || 0) >= (ROLE_RANK['Manager'] || 3);
   var initialSalary = canAssignSalary ? Number(body.monthlySalary || 0) : 0;
   uSheet.appendRow([
@@ -1439,7 +1446,8 @@ function handleAddUser_(body) {
     empCode,
     dob,
     anniversaryDate,
-    phone
+    phone,
+    email
   ]);
   return {
     ok: true,
@@ -1448,6 +1456,7 @@ function handleAddUser_(body) {
       displayId: String(body.id).trim(),
       empCode: empCode,
       name: String(body.name).trim(),
+      email: email,
       phone: phone,
       role: body.role,
       department: String(body.department || 'General'),
@@ -1505,9 +1514,11 @@ function handleEditUser_(body) {
       var dobCol = headers.indexOf('dob');
       var annivCol = headers.indexOf('anniversaryDate');
       var phoneCol = headers.indexOf('phone');
+      var emailCol = headers.indexOf('email');
       var finalDob = body.dob !== undefined ? normalizeYmd_(body.dob || '') : (dobCol !== -1 ? normalizeYmd_(values[i][dobCol] || '') : '');
       var finalAnniv = body.anniversaryDate !== undefined ? normalizeYmd_(body.anniversaryDate || '') : (annivCol !== -1 ? normalizeYmd_(values[i][annivCol] || '') : '');
       var finalPhone = body.phone !== undefined ? normalizeIndianPhone_(body.phone || '') : (phoneCol !== -1 ? normalizeIndianPhone_(values[i][phoneCol] || '') : '');
+      var finalEmail = body.email !== undefined ? normalizeEmail_(body.email || '') : (emailCol !== -1 ? normalizeEmail_(values[i][emailCol] || '') : '');
       sheet.getRange(i + 1, 5).setValue(finalName);
       sheet.getRange(i + 1, 6).setValue(newRole);
       sheet.getRange(i + 1, 7).setValue(finalDept);
@@ -1530,6 +1541,9 @@ function handleEditUser_(body) {
       if (phoneCol !== -1) {
         sheet.getRange(i + 1, phoneCol + 1).setValue(finalPhone);
       }
+      if (emailCol !== -1) {
+        sheet.getRange(i + 1, emailCol + 1).setValue(finalEmail);
+      }
       return {
         ok: true,
         employee: sanitizeUser_({
@@ -1537,6 +1551,7 @@ function handleEditUser_(body) {
           displayId: newDisplayId,
           empCode: finalEmpCode,
           name: finalName,
+          email: finalEmail,
           phone: finalPhone,
           role: newRole,
           department: finalDept,

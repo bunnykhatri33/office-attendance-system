@@ -28,7 +28,8 @@ export async function POST(request: Request) {
     const lookup = findActiveEmployeeForOtp(
       state,
       verified.payload.empId,
-      verified.payload.loginStage
+      verified.payload.loginStage,
+      verified.payload.channel
     );
 
     if (!lookup.employee) {

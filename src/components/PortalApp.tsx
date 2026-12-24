@@ -90,6 +90,7 @@ export function PortalApp({
   // Login form state (credentials must be entered explicitly; no prefilled bypass)
   const [loginStage, setLoginStage] = useState<'staff' | 'admin'>('staff');
   const [loginAuthMode, setLoginAuthMode] = useState<'password' | 'otp'>('password');
+  const [otpChannel, setOtpChannel] = useState<'email' | 'whatsapp'>('email');
   const [loginId, setLoginId] = useState('');
   const [loginPw, setLoginPw] = useState('');
   const [showLoginPw, setShowLoginPw] = useState(false);
@@ -103,6 +104,7 @@ export function PortalApp({
   // Forgot Password 3-step modal state
   const [forgotOpen, setForgotOpen] = useState(false);
   const [forgotStep, setForgotStep] = useState<1 | 2 | 3 | 4>(1);
+  const [forgotChannel, setForgotChannel] = useState<'email' | 'whatsapp'>('email');
   const [forgotIdentifier, setForgotIdentifier] = useState('');
   const [forgotChallengeToken, setForgotChallengeToken] = useState('');
   const [forgotMaskedPhone, setForgotMaskedPhone] = useState('');
@@ -126,6 +128,7 @@ export function PortalApp({
   const openForgotModal = () => {
     setForgotOpen(true);
     setForgotStep(1);
+    setForgotChannel('email');
     setForgotIdentifier(loginId.trim());
     setForgotChallengeToken('');
     setForgotMaskedPhone('');
@@ -303,22 +306,23 @@ export function PortalApp({
       const res = await fetch('/api/auth/otp/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: loginId, loginStage }),
+        body: JSON.stringify({ identifier: loginId, loginStage, channel: otpChannel }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
+        maskedDestination?: string;
         maskedPhone?: string;
         challengeToken?: string;
         cooldownSeconds?: number;
       };
       if (!res.ok || !data?.ok || !data.challengeToken) {
         if (data?.cooldownSeconds) setOtpResendSeconds(data.cooldownSeconds);
-        setLoginError(data?.error || 'Could not send WhatsApp OTP.');
+        setLoginError(data?.error || 'Could not send OTP.');
         return;
       }
       setOtpChallengeToken(data.challengeToken);
-      setOtpMaskedPhone(data.maskedPhone || '');
+      setOtpMaskedPhone(data.maskedDestination || data.maskedPhone || '');
       setOtpResendSeconds(data.cooldownSeconds || 30);
       setOtpCode('');
     } catch {
@@ -366,11 +370,16 @@ export function PortalApp({
       const res = await fetch('/api/auth/password-reset/send-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: forgotIdentifier, loginStage }),
+        body: JSON.stringify({
+          identifier: forgotIdentifier,
+          loginStage,
+          channel: forgotChannel,
+        }),
       });
       const data = (await res.json()) as {
         ok?: boolean;
         error?: string;
+        maskedDestination?: string;
         maskedPhone?: string;
         challengeToken?: string;
         cooldownSeconds?: number;
@@ -378,12 +387,12 @@ export function PortalApp({
       if (!res.ok || !data?.ok || !data.challengeToken) {
         if (data?.cooldownSeconds) setForgotResendSeconds(data.cooldownSeconds);
         setForgotError(
-          data?.error || 'Could not send reset OTP. Please contact Admin.'
+          data?.error || 'Could not send reset OTP. Please try the other channel or contact Admin.'
         );
         return;
       }
       setForgotChallengeToken(data.challengeToken);
-      setForgotMaskedPhone(data.maskedPhone || '');
+      setForgotMaskedPhone(data.maskedDestination || data.maskedPhone || '');
       setForgotResendSeconds(data.cooldownSeconds || 30);
       setForgotOtp('');
       setForgotStep(2);
@@ -1001,7 +1010,7 @@ export function PortalApp({
                 </button>
               </div>
 
-              {/* Clean Pill Toggle: Password | WhatsApp OTP */}
+              {/* Clean Pill Toggle: Password | OTP Login */}
               <div className="mt-3 flex justify-center">
                 <div className="inline-flex rounded-full border border-[var(--glass-border)] bg-[var(--surface-muted)] p-1">
                   <button
@@ -1032,7 +1041,7 @@ export function PortalApp({
                         : 'text-[var(--ink-3)] hover:text-[var(--ink)]'
                     }`}
                   >
-                    WhatsApp OTP
+                    OTP Login
                   </button>
                 </div>
               </div>
@@ -1115,16 +1124,52 @@ export function PortalApp({
                   }}
                   className="mt-5 space-y-4"
                 >
+                  {/* Channel Selector: Email OTP (default) | WhatsApp OTP */}
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOtpChannel('email');
+                        setLoginError('');
+                        resetOtpFlow();
+                      }}
+                      className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-bold transition ${
+                        otpChannel === 'email'
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      Email OTP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOtpChannel('whatsapp');
+                        setLoginError('');
+                        resetOtpFlow();
+                      }}
+                      className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-bold transition ${
+                        otpChannel === 'whatsapp'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      WhatsApp OTP
+                    </button>
+                  </div>
+
                   <div>
                     <label className="text-xs font-semibold text-[var(--ink-2)]">
-                      User ID / Emp Code / Registered Mobile
+                      {otpChannel === 'email'
+                        ? 'User ID / Emp Code / Registered Email'
+                        : 'User ID / Emp Code / Registered Mobile'}
                     </label>
                     <input
                       type="text"
                       className="portal-input mt-1"
                       placeholder={
-                        loginStage === 'admin'
-                          ? 'Enter Admin ID or mobile'
+                        otpChannel === 'email'
+                          ? 'e.g. EMP006, name@dermaredefined, or riya@gmail.com'
                           : 'e.g. EMP006, name@dermaredefined, or 9876543210'
                       }
                       value={loginId}
@@ -1153,7 +1198,7 @@ export function PortalApp({
                       </div>
                       <div>
                         <label className="text-xs font-semibold text-[var(--ink-2)]">
-                          6-Digit WhatsApp OTP
+                          6-Digit {otpChannel === 'email' ? 'Email' : 'WhatsApp'} OTP
                         </label>
                         <input
                           type="text"
@@ -1201,10 +1246,10 @@ export function PortalApp({
                     {otpBusy
                       ? otpChallengeToken
                         ? 'Verifying OTP...'
-                        : 'Sending WhatsApp OTP...'
+                        : `Sending ${otpChannel === 'email' ? 'Email' : 'WhatsApp'} OTP...`
                       : otpChallengeToken
                         ? 'Verify OTP & Sign In'
-                        : 'Send WhatsApp OTP'}
+                        : `Send ${otpChannel === 'email' ? 'Email' : 'WhatsApp'} OTP`}
                   </button>
                 </form>
               )}
@@ -1219,11 +1264,11 @@ export function PortalApp({
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="text-base font-bold text-[var(--ink)]">
-                    Reset Password via WhatsApp OTP
+                    Reset Password via OTP
                   </h3>
                   <p className="text-xs text-[var(--ink-3)]">
-                    {forgotStep === 1 && 'Step 1 of 3 — Enter User ID, Emp Code, or Mobile'}
-                    {forgotStep === 2 && 'Step 2 of 3 — Verify 6-digit WhatsApp OTP'}
+                    {forgotStep === 1 && 'Step 1 of 3 — Choose Email or WhatsApp OTP'}
+                    {forgotStep === 2 && 'Step 2 of 3 — Verify 6-digit OTP'}
                     {forgotStep === 3 && 'Step 3 of 3 — Set a strong new password'}
                     {forgotStep === 4 && 'Password Reset Complete'}
                   </p>
@@ -1239,14 +1284,50 @@ export function PortalApp({
 
               {forgotStep === 1 && (
                 <form onSubmit={(e) => void handleForgotSendOtp(e)} className="mt-4 space-y-4">
+                  <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotChannel('email');
+                        setForgotError('');
+                      }}
+                      className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-bold transition ${
+                        forgotChannel === 'email'
+                          ? 'bg-indigo-600 text-white shadow-sm'
+                          : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      Email OTP
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotChannel('whatsapp');
+                        setForgotError('');
+                      }}
+                      className={`cursor-pointer rounded-lg py-1.5 text-[11px] font-bold transition ${
+                        forgotChannel === 'whatsapp'
+                          ? 'bg-emerald-600 text-white shadow-sm'
+                          : 'text-[var(--ink-2)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      WhatsApp OTP
+                    </button>
+                  </div>
                   <div>
                     <label className="text-xs font-semibold text-[var(--ink-2)]">
-                      Registered Mobile / User ID / Emp Code
+                      {forgotChannel === 'email'
+                        ? 'Registered Email / User ID / Emp Code'
+                        : 'Registered Mobile / User ID / Emp Code'}
                     </label>
                     <input
                       type="text"
                       className="portal-input mt-1"
-                      placeholder="e.g. 9876543210, EMP006, or name@dermaredefined"
+                      placeholder={
+                        forgotChannel === 'email'
+                          ? 'e.g. riya@gmail.com, EMP006, or name@dermaredefined'
+                          : 'e.g. 9876543210, EMP006, or name@dermaredefined'
+                      }
                       value={forgotIdentifier}
                       onChange={(e) => setForgotIdentifier(e.target.value)}
                       required
@@ -1262,7 +1343,9 @@ export function PortalApp({
                     disabled={forgotBusy}
                     className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 to-pink-500 py-2.5 text-xs font-bold text-white shadow-md disabled:opacity-60"
                   >
-                    {forgotBusy ? 'Sending OTP...' : 'Send WhatsApp OTP'}
+                    {forgotBusy
+                      ? 'Sending OTP...'
+                      : `Send ${forgotChannel === 'email' ? 'Email' : 'WhatsApp'} OTP`}
                   </button>
                 </form>
               )}

@@ -1437,6 +1437,12 @@ export function getProfileInitials(name = ''): string {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
+export function normalizeEmail(raw?: string | null): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s) ? s : '';
+}
+
 export function normalizeIndianPhone(raw?: string | null): string {
   const digits = String(raw || '').replace(/\D/g, '');
   if (!digits) return '';
@@ -1452,6 +1458,7 @@ export function buildStaffProfileCardSummary(
 ) {
   const name = String(input.name || '').trim();
   const displayId = String(input.displayId || input.id || '').trim();
+  const email = normalizeEmail(input.email);
   const phone = normalizeIndianPhone(input.phone);
   const role = (input.role || ROLES.STAFF) as Role;
   const deptRaw = String(input.department || 'Clinic Operations').trim() || 'Clinic Operations';
@@ -1467,6 +1474,7 @@ export function buildStaffProfileCardSummary(
     hasName: Boolean(name),
     initials: getProfileInitials(name),
     displayId: displayId || 'new.staff@dermaredefined',
+    email,
     phone,
     empCode,
     shplEmpId: formatShplEmpId(empCode),

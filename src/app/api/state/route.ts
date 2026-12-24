@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { normalizeIndianPhone } from '@/lib/attendance-engine';
+import { normalizeEmail, normalizeIndianPhone } from '@/lib/attendance-engine';
 import { readPortalState, resetPortalState, writePortalState } from '@/lib/json-store';
 import type { PortalState } from '@/lib/types';
 
@@ -20,6 +20,7 @@ export async function PUT(request: Request) {
       ...body.state,
       employees: body.state.employees.map((emp) => ({
         ...emp,
+        email: normalizeEmail(emp.email),
         phone: normalizeIndianPhone(emp.phone),
       })),
     };

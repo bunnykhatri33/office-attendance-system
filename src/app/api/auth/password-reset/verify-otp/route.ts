@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     const resetToken = issuePasswordResetToken(
       verified.payload.empId,
       verified.payload.loginStage,
-      verified.payload.phone
+      verified.payload.destination
     );
 
     return NextResponse.json({
