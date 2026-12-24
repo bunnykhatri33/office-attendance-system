@@ -71,6 +71,77 @@ const LOCAL_STATE_KEY = 'derma_portal_v1_state';
 const LOCAL_SESSION_KEY = 'derma_portal_v1_session';
 const LOCAL_THEME_KEY = 'derma_portal_v1_theme';
 
+function sanitizeClientError(raw: unknown, fallback: string): string {
+  const str = String(raw ?? '').trim();
+  if (!str) return fallback;
+  if (/^\s*<(?:!doctype|html|head|body|svg|xml|script|style)/i.test(str) || /<(?:html|svg|head|body|favicon)/i.test(str)) {
+    return fallback;
+  }
+  const plain = str.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!plain) return fallback;
+  return plain.length > 220 ? `${plain.slice(0, 220)}…` : plain;
+}
+
+async function postJsonWithTimeout<T>(
+  url: string,
+  payload: unknown,
+  timeoutMs = 30000
+): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const ct = (res.headers.get('content-type') || '').toLowerCase();
+    const rawText = await res.text().catch(() => '');
+    if (ct.includes('text/html') || /^\s*<(?:!doctype|html|svg)/i.test(rawText)) {
+      return {
+        ok: false,
+        status: res.status || 502,
+        data: null,
+        error: `Gateway returned HTTP ${res.status || 502} (server may be waking up). Please try again in a few seconds or use Email OTP / Password login.`,
+      };
+    }
+    try {
+      const parsed = JSON.parse(rawText) as T & { error?: string };
+      return {
+        ok: res.ok,
+        status: res.status,
+        data: parsed,
+        error: parsed?.error ? sanitizeClientError(parsed.error, 'Request failed.') : undefined,
+      };
+    } catch {
+      return {
+        ok: false,
+        status: res.status || 500,
+        data: null,
+        error: sanitizeClientError(rawText, `Unexpected server response (${res.status || 500}).`),
+      };
+    }
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return {
+        ok: false,
+        status: 504,
+        data: null,
+        error: 'Request timed out after 30s (gateway may be waking up). Please try again or use Email OTP / Password login.',
+      };
+    }
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: 'Network error while contacting server. Please try again.',
+    };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export function PortalApp({
   initialState,
   appsScriptConfigured = false,
@@ -305,30 +376,24 @@ export function PortalApp({
     setLoginError('');
     setOtpBusy(true);
     try {
-      const res = await fetch('/api/auth/otp/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: loginId, loginStage, channel: otpChannel }),
-      });
-      const data = (await res.json()) as {
+      const res = await postJsonWithTimeout<{
         ok?: boolean;
         error?: string;
         maskedDestination?: string;
         maskedPhone?: string;
         challengeToken?: string;
         cooldownSeconds?: number;
-      };
+      }>('/api/auth/otp/send', { identifier: loginId, loginStage, channel: otpChannel }, 30000);
+      const data = res.data;
       if (!res.ok || !data?.ok || !data.challengeToken) {
         if (data?.cooldownSeconds) setOtpResendSeconds(data.cooldownSeconds);
-        setLoginError(data?.error || 'Could not send OTP.');
+        setLoginError(sanitizeClientError(res.error || data?.error, 'Could not send OTP.'));
         return;
       }
       setOtpChallengeToken(data.challengeToken);
       setOtpMaskedPhone(data.maskedDestination || data.maskedPhone || '');
       setOtpResendSeconds(data.cooldownSeconds || 30);
       setOtpCode('');
-    } catch {
-      setLoginError('Network error while sending WhatsApp OTP. Please try Password login.');
     } finally {
       setOtpBusy(false);
     }
@@ -340,24 +405,18 @@ export function PortalApp({
     setLoginError('');
     setOtpBusy(true);
     try {
-      const res = await fetch('/api/auth/otp/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ otp: otpCode, challengeToken: otpChallengeToken }),
-      });
-      const data = (await res.json()) as {
+      const res = await postJsonWithTimeout<{
         ok?: boolean;
         error?: string;
         sessionUser?: SessionUser;
-      };
+      }>('/api/auth/otp/verify', { otp: otpCode, challengeToken: otpChallengeToken }, 20000);
+      const data = res.data;
       if (!res.ok || !data?.ok || !data.sessionUser) {
-        setLoginError(data?.error || 'Invalid or expired OTP.');
+        setLoginError(sanitizeClientError(res.error || data?.error, 'Invalid or expired OTP.'));
         return;
       }
       resetOtpFlow();
       startSession(data.sessionUser);
-    } catch {
-      setLoginError('Network error while verifying OTP.');
     } finally {
       setOtpBusy(false);
     }
@@ -369,27 +428,30 @@ export function PortalApp({
     setForgotError('');
     setForgotBusy(true);
     try {
-      const res = await fetch('/api/auth/password-reset/send-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          identifier: forgotIdentifier,
-          loginStage,
-          channel: forgotChannel,
-        }),
-      });
-      const data = (await res.json()) as {
+      const res = await postJsonWithTimeout<{
         ok?: boolean;
         error?: string;
         maskedDestination?: string;
         maskedPhone?: string;
         challengeToken?: string;
         cooldownSeconds?: number;
-      };
+      }>(
+        '/api/auth/password-reset/send-otp',
+        {
+          identifier: forgotIdentifier,
+          loginStage,
+          channel: forgotChannel,
+        },
+        30000
+      );
+      const data = res.data;
       if (!res.ok || !data?.ok || !data.challengeToken) {
         if (data?.cooldownSeconds) setForgotResendSeconds(data.cooldownSeconds);
         setForgotError(
-          data?.error || 'Could not send reset OTP. Please try the other channel or contact Admin.'
+          sanitizeClientError(
+            res.error || data?.error,
+            'Could not send reset OTP. Please try the other channel or contact Admin.'
+          )
         );
         return;
       }
@@ -398,8 +460,6 @@ export function PortalApp({
       setForgotResendSeconds(data.cooldownSeconds || 30);
       setForgotOtp('');
       setForgotStep(2);
-    } catch {
-      setForgotError('Network error while sending reset OTP.');
     } finally {
       setForgotBusy(false);
     }
@@ -411,24 +471,22 @@ export function PortalApp({
     setForgotError('');
     setForgotBusy(true);
     try {
-      const res = await fetch('/api/auth/password-reset/verify-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ otp: forgotOtp, challengeToken: forgotChallengeToken }),
-      });
-      const data = (await res.json()) as {
+      const res = await postJsonWithTimeout<{
         ok?: boolean;
         error?: string;
         resetToken?: string;
-      };
+      }>(
+        '/api/auth/password-reset/verify-otp',
+        { otp: forgotOtp, challengeToken: forgotChallengeToken },
+        20000
+      );
+      const data = res.data;
       if (!res.ok || !data?.ok || !data.resetToken) {
-        setForgotError(data?.error || 'Invalid or expired OTP.');
+        setForgotError(sanitizeClientError(res.error || data?.error, 'Invalid or expired OTP.'));
         return;
       }
       setForgotResetToken(data.resetToken);
       setForgotStep(3);
-    } catch {
-      setForgotError('Network error while verifying OTP.');
     } finally {
       setForgotBusy(false);
     }
@@ -451,27 +509,27 @@ export function PortalApp({
     }
     setForgotBusy(true);
     try {
-      const res = await fetch('/api/auth/password-reset/confirm', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          resetToken: forgotResetToken,
-          newPassword: forgotNewPw,
-        }),
-      });
-      const data = (await res.json()) as {
+      const res = await postJsonWithTimeout<{
         ok?: boolean;
         error?: string;
         message?: string;
-      };
+      }>(
+        '/api/auth/password-reset/confirm',
+        {
+          resetToken: forgotResetToken,
+          newPassword: forgotNewPw,
+        },
+        20000
+      );
+      const data = res.data;
       if (!res.ok || !data?.ok) {
-        setForgotError(data?.error || 'Could not update password.');
+        setForgotError(sanitizeClientError(res.error || data?.error, 'Could not update password.'));
         return;
       }
       // Refresh local portal state from server so password login immediately recognizes the new hash
       const stateRes = await fetch('/api/state', { cache: 'no-store' }).catch(() => null);
       if (stateRes && stateRes.ok) {
-        const sJson = (await stateRes.json()) as { ok?: boolean; state?: PortalState };
+        const sJson = (await stateRes.json().catch(() => null)) as { ok?: boolean; state?: PortalState } | null;
         if (sJson?.ok && sJson.state) {
           const cleaned = stripDemoRecordsFromState(sJson.state);
           setState(cleaned);
@@ -482,8 +540,6 @@ export function PortalApp({
         data.message || 'Password updated successfully. Please sign in with your new password.'
       );
       setForgotStep(4);
-    } catch {
-      setForgotError('Network error while updating password.');
     } finally {
       setForgotBusy(false);
     }

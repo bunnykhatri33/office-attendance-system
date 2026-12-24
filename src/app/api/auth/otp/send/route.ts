@@ -9,6 +9,7 @@ import {
 } from '@/lib/otp-store';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
 
 export async function POST(request: Request) {
   try {

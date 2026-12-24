@@ -455,6 +455,50 @@ async function sendSmtpRaw(params: {
   });
 }
 
+function sanitizePlainErrorText(raw: string, maxLen = 220): string {
+  const stripped = String(raw || '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return '';
+  return stripped.length > maxLen ? `${stripped.slice(0, maxLen)}…` : stripped;
+}
+
+function extractSafeUpstreamError(
+  status: number,
+  contentType: string,
+  rawBody: string,
+  serviceLabel: string,
+  fallback: string
+): string {
+  const ct = String(contentType || '').toLowerCase();
+  const body = String(rawBody || '').trim();
+  const looksLikeMarkup =
+    ct.includes('text/html') ||
+    ct.includes('image/svg') ||
+    /^\s*<(?:!doctype|html|head|body|svg|xml|script|style)/i.test(body) ||
+    /<(?:html|svg|head|body|favicon)/i.test(body);
+
+  if (looksLikeMarkup) {
+    return `${serviceLabel} returned HTTP ${status} (gateway may be waking up or temporarily unavailable). Please try again in a few seconds or use Email OTP / Password login.`;
+  }
+
+  if (ct.includes('application/json') || body.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(body) as { error?: unknown; message?: unknown };
+      const msg = sanitizePlainErrorText(
+        String(parsed?.error || parsed?.message || '')
+      );
+      if (msg) return `${serviceLabel} (${status}): ${msg}`;
+    } catch {
+      // fall through
+    }
+  }
+
+  const clean = sanitizePlainErrorText(body);
+  return clean ? `${serviceLabel} (${status}): ${clean}` : `${fallback} (${status})`;
+}
+
 async function sendEmailOtp(params: {
   to: string;
   otp: string;
@@ -482,8 +526,13 @@ async function sendEmailOtp(params: {
         body: JSON.stringify({ from: smtpFrom, to: [params.to], subject, text }),
       });
       if (!res.ok) {
+        const ct = res.headers.get('content-type') || '';
         const msg = await res.text().catch(() => '');
-        return { ok: false, status: 502, error: `Email delivery failed (${res.status}). ${msg}` };
+        return {
+          ok: false,
+          status: res.status >= 500 ? 502 : res.status,
+          error: extractSafeUpstreamError(res.status, ct, msg, 'Email OTP', 'Email delivery failed'),
+        };
       }
       return { ok: true };
     } catch (err) {
@@ -511,8 +560,13 @@ async function sendEmailOtp(params: {
         }),
       });
       if (!res.ok) {
+        const ct = res.headers.get('content-type') || '';
         const msg = await res.text().catch(() => '');
-        return { ok: false, status: 502, error: `Brevo email delivery failed (${res.status}). ${msg}` };
+        return {
+          ok: false,
+          status: res.status >= 500 ? 502 : res.status,
+          error: extractSafeUpstreamError(res.status, ct, msg, 'Brevo Email', 'Brevo email delivery failed'),
+        };
       }
       return { ok: true };
     } catch (err) {
@@ -598,11 +652,18 @@ async function sendWhatsAppOtp(params: {
     });
 
     if (!res.ok) {
+      const ct = res.headers.get('content-type') || '';
       const errText = await res.text().catch(() => '');
       return {
         ok: false,
-        status: 502,
-        error: `Failed to deliver WhatsApp OTP (${res.status}). ${errText || 'Please try Email OTP or Password login.'}`,
+        status: res.status === 504 ? 504 : res.status >= 500 ? 502 : 502,
+        error: extractSafeUpstreamError(
+          res.status,
+          ct,
+          errText,
+          'WhatsApp OTP gateway',
+          'Failed to deliver WhatsApp OTP'
+        ),
       };
     }
 
