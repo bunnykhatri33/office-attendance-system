@@ -156,10 +156,10 @@ export function verifyChallengeToken(token: string): OtpChallengePayload | null 
   }
 }
 
-export function verifyOtpAgainstChallenge(
+export async function verifyOtpAgainstChallenge(
   otp: string,
   token: string
-): { ok: true; payload: OtpChallengePayload } | { ok: false; error: string } {
+): Promise<{ ok: true; payload: OtpChallengePayload } | { ok: false; error: string }> {
   const payload = verifyChallengeToken(token);
   if (!payload) {
     return { ok: false, error: 'Invalid or tampered OTP session. Please request a new OTP.' };
@@ -171,6 +171,98 @@ export function verifyOtpAgainstChallenge(
   if (!/^\d{6}$/.test(cleanOtp)) {
     return { ok: false, error: 'Please enter a valid 6-digit OTP.' };
   }
+
+  if (payload.channel === 'whatsapp') {
+    const baseUrl = String(
+      process.env.OPENWA_OTP_URL ||
+        process.env.OPENWA_BASE_URL ||
+        process.env.OPENWA_GATEWAY_URL ||
+        'https://openwa-otp-ccdj.onrender.com'
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    const apiKey = String(
+      process.env.OPENWA_OTP_API_KEY ||
+        process.env.OPENWA_API_KEY ||
+        process.env.WHATSAPP_OTP_API_KEY ||
+        ''
+    ).trim();
+    const appSlug = String(
+      process.env.OPENWA_OTP_APP_SLUG ||
+        process.env.OPENWA_APP_SLUG ||
+        'derma-redefined-portal-otp'
+    ).trim();
+
+    if (!baseUrl || !apiKey) {
+      return {
+        ok: false,
+        error: 'WhatsApp OTP is not configured on the server.',
+      };
+    }
+
+    const defaultVerifyPath = `/api/v1/apps/${encodeURIComponent(appSlug)}/verify-otp`;
+    const verifyPath = String(process.env.OPENWA_VERIFY_PATH || defaultVerifyPath).trim();
+    const endpoint = `${baseUrl}${verifyPath.startsWith('/') ? '' : '/'}${verifyPath}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          phone: payload.destination,
+          to: payload.destination,
+          otp: cleanOtp,
+          code: cleanOtp,
+        }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      const rawBody = await res.text().catch(() => '');
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: extractSafeUpstreamError(
+            res.status,
+            ct,
+            rawBody,
+            'WhatsApp OTP verify',
+            'Incorrect or expired OTP'
+          ),
+        };
+      }
+      if (ct.includes('application/json') || rawBody.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawBody) as { ok?: boolean; valid?: boolean; error?: string };
+          if (parsed.ok === false || parsed.valid === false) {
+            return {
+              ok: false,
+              error: sanitizePlainErrorText(parsed.error || 'Incorrect OTP. Please try again.'),
+            };
+          }
+        } catch {
+          // treat 200 OK as verified
+        }
+      }
+      return { ok: true, payload };
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return { ok: false, error: 'WhatsApp OTP verification timed out. Please try again.' };
+      }
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'WhatsApp OTP verification failed.',
+      };
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   const candidateHash = hashOtp(cleanOtp, payload.destination, payload.issuedAt);
   const a = Buffer.from(candidateHash, 'hex');
   const b = Buffer.from(payload.otpHash, 'hex');

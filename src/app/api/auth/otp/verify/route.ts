@@ -15,7 +15,7 @@ export async function POST(request: Request) {
       challengeToken?: string;
     };
 
-    const verified = verifyOtpAgainstChallenge(
+    const verified = await verifyOtpAgainstChallenge(
       String(body?.otp || ''),
       String(body?.challengeToken || '')
     );
