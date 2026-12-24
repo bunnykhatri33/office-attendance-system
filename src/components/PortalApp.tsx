@@ -1320,6 +1320,9 @@ export function PortalApp({
               )}
             </div>
           </div>
+          <footer className="mt-6 text-center text-xs text-[var(--ink-3)] opacity-80">
+            Derma Redefined © 2019. All Rights Reserved. Developed by Jatin Khatri
+          </footer>
         </div>
 
         {/* 3-Step Forgot Password Modal */}
@@ -1804,6 +1807,10 @@ export function PortalApp({
             onUpdateVisibility={handleUpdateVisibility}
           />
         )}
+
+        <footer className="pt-4 pb-2 text-center text-xs text-[var(--ink-3)] opacity-80">
+          Derma Redefined © 2019. All Rights Reserved. Developed by Jatin Khatri
+        </footer>
       </main>
 
       {/* Animated Expand Pill Floating Bottom Navigation */}
