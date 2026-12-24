@@ -52,7 +52,9 @@ const consumedResetJtis: Set<string> =
 function getOtpSecret(): string {
   return (
     process.env.OTP_SIGNING_SECRET ||
+    process.env.OPENWA_OTP_API_KEY ||
     process.env.OPENWA_API_KEY ||
+    process.env.WHATSAPP_OTP_API_KEY ||
     process.env.SMTP_PASS ||
     'derma-otp-dev-signing-secret'
   );
@@ -611,9 +613,25 @@ async function sendWhatsAppOtp(params: {
   phone: string;
   otp: string;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  const baseUrl = String(process.env.OPENWA_BASE_URL || '').trim().replace(/\/+$/, '');
-  const apiKey = String(process.env.OPENWA_API_KEY || '').trim();
-  const appSlug = String(process.env.OPENWA_APP_SLUG || 'derma-portal-otp').trim();
+  const baseUrl = String(
+    process.env.OPENWA_OTP_URL ||
+      process.env.OPENWA_BASE_URL ||
+      process.env.OPENWA_GATEWAY_URL ||
+      'https://openwa-otp-ccdj.onrender.com'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const apiKey = String(
+    process.env.OPENWA_OTP_API_KEY ||
+      process.env.OPENWA_API_KEY ||
+      process.env.WHATSAPP_OTP_API_KEY ||
+      ''
+  ).trim();
+  const appSlug = String(
+    process.env.OPENWA_OTP_APP_SLUG ||
+      process.env.OPENWA_APP_SLUG ||
+      'derma-redefined-portal-otp'
+  ).trim();
 
   if (!baseUrl || !apiKey) {
     return {
