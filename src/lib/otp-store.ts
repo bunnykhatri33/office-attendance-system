@@ -3,6 +3,7 @@ import { normalizeIndianPhone } from './attendance-engine';
 import type { Employee, PortalState, SessionUser } from './types';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
+const RESET_TOKEN_TTL_MS = 10 * 60 * 1000;
 export const OTP_RESEND_COOLDOWN_SECONDS = 30;
 
 interface OtpChallengePayload {
@@ -14,12 +15,29 @@ interface OtpChallengePayload {
   expiresAt: number;
 }
 
+interface PasswordResetPayload {
+  jti: string;
+  empId: string;
+  loginStage: 'staff' | 'admin';
+  phone: string;
+  purpose: 'password_reset';
+  issuedAt: number;
+  expiresAt: number;
+}
+
 const cooldownMap: Map<string, number> =
   (globalThis as unknown as { __dermaOtpCooldowns?: Map<string, number> }).__dermaOtpCooldowns ||
   new Map<string, number>();
 
 (globalThis as unknown as { __dermaOtpCooldowns?: Map<string, number> }).__dermaOtpCooldowns =
   cooldownMap;
+
+const consumedResetJtis: Set<string> =
+  (globalThis as unknown as { __dermaResetUsed?: Set<string> }).__dermaResetUsed ||
+  new Set<string>();
+
+(globalThis as unknown as { __dermaResetUsed?: Set<string> }).__dermaResetUsed =
+  consumedResetJtis;
 
 function getOtpSecret(): string {
   return (
@@ -43,6 +61,66 @@ function signPayload(payload: OtpChallengePayload): string {
     .update(encoded)
     .digest('base64url');
   return `${encoded}.${sig}`;
+}
+
+export function issuePasswordResetToken(
+  empId: string,
+  loginStage: 'staff' | 'admin',
+  phone: string
+): string {
+  const now = Date.now();
+  const payload: PasswordResetPayload = {
+    jti: crypto.randomUUID(),
+    empId,
+    loginStage,
+    phone,
+    purpose: 'password_reset',
+    issuedAt: now,
+    expiresAt: now + RESET_TOKEN_TTL_MS,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', getOtpSecret())
+    .update(encoded)
+    .digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function consumePasswordResetToken(
+  token: string
+): { ok: true; payload: PasswordResetPayload } | { ok: false; error: string } {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 2) {
+    return { ok: false, error: 'Invalid password reset token.' };
+  }
+  const [encoded, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', getOtpSecret())
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { ok: false, error: 'Invalid or tampered password reset token.' };
+  }
+  try {
+    const payload = JSON.parse(
+      Buffer.from(encoded, 'base64url').toString('utf8')
+    ) as PasswordResetPayload;
+    if (payload.purpose !== 'password_reset' || !payload.jti || !payload.empId) {
+      return { ok: false, error: 'Malformed password reset token.' };
+    }
+    if (Date.now() > payload.expiresAt) {
+      return { ok: false, error: 'Password reset session expired. Please start again.' };
+    }
+    if (consumedResetJtis.has(payload.jti)) {
+      return { ok: false, error: 'This reset token has already been used. Please request a new OTP.' };
+    }
+    consumedResetJtis.add(payload.jti);
+    return { ok: true, payload };
+  } catch {
+    return { ok: false, error: 'Invalid password reset token.' };
+  }
 }
 
 export function verifyChallengeToken(token: string): OtpChallengePayload | null {

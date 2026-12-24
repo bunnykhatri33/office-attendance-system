@@ -211,6 +211,8 @@ function doPost(e) {
         return jsonResponse_(handleUpdateSuperAdminCredentials_(body));
       case 'changePassword':
         return jsonResponse_(handleChangePassword_(body));
+      case 'resetPasswordByOtp':
+        return jsonResponse_(handleResetPasswordByOtp_(body));
       case 'resetAllData':
         return jsonResponse_(handleResetAllData_(body));
       case 'getSalaryCutReport':
@@ -1709,6 +1711,33 @@ function handleUpdateSuperAdminCredentials_(body) {
     props.setProperty('SUPER_ADMIN_HASH', hashPassword_(String(body.newPassword), salt));
   }
   return { ok: true };
+}
+
+function handleResetPasswordByOtp_(body) {
+  var targetId = String(body.id || '').trim().toLowerCase();
+  var newPw = String(body.newPassword || '');
+  if (!targetId || newPw.length < 8) {
+    return { ok: false, error: 'Valid user ID and newPassword (8+ chars) required.' };
+  }
+  if (isSuperAdminActor_(targetId)) {
+    var props = PropertiesService.getScriptProperties();
+    var admSalt = 'RST_SADM_' + Date.now();
+    props.setProperty('SUPER_ADMIN_SALT', admSalt);
+    props.setProperty('SUPER_ADMIN_HASH', hashPassword_(newPw, admSalt));
+    return { ok: true };
+  }
+  var sheet = getSs_().getSheetByName('Users');
+  if (!sheet) return { ok: false, error: 'Users sheet not found.' };
+  var values = sheet.getDataRange().getValues();
+  for (var i = 1; i < values.length; i++) {
+    if (String(values[i][0] || '').trim().toLowerCase() === targetId) {
+      var salt = 'RST_' + Date.now();
+      sheet.getRange(i + 1, 3).setValue(salt);
+      sheet.getRange(i + 1, 4).setValue(hashPassword_(newPw, salt));
+      return { ok: true };
+    }
+  }
+  return { ok: false, error: 'User not found in Users sheet.' };
 }
 
 function handleChangePassword_(body) {

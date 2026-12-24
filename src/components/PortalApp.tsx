@@ -28,6 +28,7 @@ import {
   calculateLeaveBalances,
   calculateMonthlySalaryReport,
   canActorIssueLetter,
+  estimatePasswordStrength,
   getChecklistAccessMode,
   getStaffCounts,
   normalizeDateToYmd,
@@ -59,6 +60,7 @@ import { type ActiveDocumentModal, DocumentModals } from './DocumentModals';
 import { ExpandPillNav } from './ExpandPillNav';
 import { InstallBanner } from './InstallBanner';
 import { LeavesSection } from './LeavesSection';
+import { PasswordStrengthBlock } from './PasswordStrengthBlock';
 import { PunchSection } from './PunchSection';
 import { ReportsSection } from './ReportsSection';
 import { StaffOnboardingSection } from './StaffOnboardingSection';
@@ -97,6 +99,45 @@ export function PortalApp({
   const [otpMaskedPhone, setOtpMaskedPhone] = useState('');
   const [otpResendSeconds, setOtpResendSeconds] = useState(0);
   const [otpBusy, setOtpBusy] = useState(false);
+
+  // Forgot Password 3-step modal state
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotStep, setForgotStep] = useState<1 | 2 | 3 | 4>(1);
+  const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [forgotChallengeToken, setForgotChallengeToken] = useState('');
+  const [forgotMaskedPhone, setForgotMaskedPhone] = useState('');
+  const [forgotOtp, setForgotOtp] = useState('');
+  const [forgotResetToken, setForgotResetToken] = useState('');
+  const [forgotNewPw, setForgotNewPw] = useState('');
+  const [forgotConfirmPw, setForgotConfirmPw] = useState('');
+  const [forgotResendSeconds, setForgotResendSeconds] = useState(0);
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotError, setForgotError] = useState('');
+  const [forgotSuccessMsg, setForgotSuccessMsg] = useState('');
+
+  useEffect(() => {
+    if (forgotResendSeconds <= 0) return;
+    const timer = window.setTimeout(() => {
+      setForgotResendSeconds((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [forgotResendSeconds]);
+
+  const openForgotModal = () => {
+    setForgotOpen(true);
+    setForgotStep(1);
+    setForgotIdentifier(loginId.trim());
+    setForgotChallengeToken('');
+    setForgotMaskedPhone('');
+    setForgotOtp('');
+    setForgotResetToken('');
+    setForgotNewPw('');
+    setForgotConfirmPw('');
+    setForgotResendSeconds(0);
+    setForgotBusy(false);
+    setForgotError('');
+    setForgotSuccessMsg('');
+  };
 
   useEffect(() => {
     if (otpResendSeconds <= 0) return;
@@ -313,6 +354,127 @@ export function PortalApp({
       setLoginError('Network error while verifying OTP.');
     } finally {
       setOtpBusy(false);
+    }
+  };
+
+  const handleForgotSendOtp = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (forgotBusy) return;
+    setForgotError('');
+    setForgotBusy(true);
+    try {
+      const res = await fetch('/api/auth/password-reset/send-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: forgotIdentifier, loginStage }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        maskedPhone?: string;
+        challengeToken?: string;
+        cooldownSeconds?: number;
+      };
+      if (!res.ok || !data?.ok || !data.challengeToken) {
+        if (data?.cooldownSeconds) setForgotResendSeconds(data.cooldownSeconds);
+        setForgotError(
+          data?.error || 'Could not send reset OTP. Please contact Admin.'
+        );
+        return;
+      }
+      setForgotChallengeToken(data.challengeToken);
+      setForgotMaskedPhone(data.maskedPhone || '');
+      setForgotResendSeconds(data.cooldownSeconds || 30);
+      setForgotOtp('');
+      setForgotStep(2);
+    } catch {
+      setForgotError('Network error while sending reset OTP.');
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleForgotVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (forgotBusy) return;
+    setForgotError('');
+    setForgotBusy(true);
+    try {
+      const res = await fetch('/api/auth/password-reset/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ otp: forgotOtp, challengeToken: forgotChallengeToken }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        resetToken?: string;
+      };
+      if (!res.ok || !data?.ok || !data.resetToken) {
+        setForgotError(data?.error || 'Invalid or expired OTP.');
+        return;
+      }
+      setForgotResetToken(data.resetToken);
+      setForgotStep(3);
+    } catch {
+      setForgotError('Network error while verifying OTP.');
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleForgotConfirmReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (forgotBusy) return;
+    setForgotError('');
+    const strength = estimatePasswordStrength(forgotNewPw);
+    if (forgotNewPw.length < 8 || strength.level < 2) {
+      setForgotError(
+        'Password must be at least 8 characters and include letters with numbers or symbols.'
+      );
+      return;
+    }
+    if (forgotNewPw !== forgotConfirmPw) {
+      setForgotError('Passwords do not match.');
+      return;
+    }
+    setForgotBusy(true);
+    try {
+      const res = await fetch('/api/auth/password-reset/confirm', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          resetToken: forgotResetToken,
+          newPassword: forgotNewPw,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data?.ok) {
+        setForgotError(data?.error || 'Could not update password.');
+        return;
+      }
+      // Refresh local portal state from server so password login immediately recognizes the new hash
+      const stateRes = await fetch('/api/state', { cache: 'no-store' }).catch(() => null);
+      if (stateRes && stateRes.ok) {
+        const sJson = (await stateRes.json()) as { ok?: boolean; state?: PortalState };
+        if (sJson?.ok && sJson.state) {
+          const cleaned = stripDemoRecordsFromState(sJson.state);
+          setState(cleaned);
+          window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(cleaned));
+        }
+      }
+      setForgotSuccessMsg(
+        data.message || 'Password updated successfully. Please sign in with your new password.'
+      );
+      setForgotStep(4);
+    } catch {
+      setForgotError('Network error while updating password.');
+    } finally {
+      setForgotBusy(false);
     }
   };
 
@@ -897,7 +1059,16 @@ export function PortalApp({
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-[var(--ink-2)]">Password</label>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-[var(--ink-2)]">Password</label>
+                      <button
+                        type="button"
+                        onClick={openForgotModal}
+                        className="cursor-pointer text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
                     <div className="relative mt-1">
                       <input
                         type={showLoginPw ? 'text' : 'password'}
@@ -1040,6 +1211,181 @@ export function PortalApp({
             </div>
           </div>
         </div>
+
+        {/* 3-Step Forgot Password Modal */}
+        {forgotOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="glass-card w-full max-w-md rounded-3xl p-6 shadow-2xl">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-bold text-[var(--ink)]">
+                    Reset Password via WhatsApp OTP
+                  </h3>
+                  <p className="text-xs text-[var(--ink-3)]">
+                    {forgotStep === 1 && 'Step 1 of 3 — Enter User ID, Emp Code, or Mobile'}
+                    {forgotStep === 2 && 'Step 2 of 3 — Verify 6-digit WhatsApp OTP'}
+                    {forgotStep === 3 && 'Step 3 of 3 — Set a strong new password'}
+                    {forgotStep === 4 && 'Password Reset Complete'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setForgotOpen(false)}
+                  className="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold text-[var(--ink-3)] hover:text-[var(--ink)]"
+                >
+                  Close
+                </button>
+              </div>
+
+              {forgotStep === 1 && (
+                <form onSubmit={(e) => void handleForgotSendOtp(e)} className="mt-4 space-y-4">
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--ink-2)]">
+                      Registered Mobile / User ID / Emp Code
+                    </label>
+                    <input
+                      type="text"
+                      className="portal-input mt-1"
+                      placeholder="e.g. 9876543210, EMP006, or name@dermaredefined"
+                      value={forgotIdentifier}
+                      onChange={(e) => setForgotIdentifier(e.target.value)}
+                      required
+                    />
+                  </div>
+                  {forgotError && (
+                    <div className="rounded-xl bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                      {forgotError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={forgotBusy}
+                    className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 to-pink-500 py-2.5 text-xs font-bold text-white shadow-md disabled:opacity-60"
+                  >
+                    {forgotBusy ? 'Sending OTP...' : 'Send WhatsApp OTP'}
+                  </button>
+                </form>
+              )}
+
+              {forgotStep === 2 && (
+                <form onSubmit={(e) => void handleForgotVerifyOtp(e)} className="mt-4 space-y-4">
+                  <div className="rounded-xl bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    OTP sent to {forgotMaskedPhone}
+                  </div>
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--ink-2)]">
+                      6-Digit WhatsApp OTP
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      className="portal-input mt-1 text-center font-mono text-base tracking-[0.35em]"
+                      placeholder="••••••"
+                      value={forgotOtp}
+                      onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      required
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--ink-3)]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForgotStep(1);
+                        setForgotError('');
+                      }}
+                      className="cursor-pointer underline hover:text-[var(--ink)]"
+                    >
+                      Change ID / Mobile
+                    </button>
+                    {forgotResendSeconds > 0 ? (
+                      <span className="font-mono font-semibold">
+                        Resend in {forgotResendSeconds}s
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={forgotBusy}
+                        onClick={() => void handleForgotSendOtp()}
+                        className="cursor-pointer font-semibold text-indigo-600 hover:underline disabled:opacity-50 dark:text-indigo-400"
+                      >
+                        Resend OTP
+                      </button>
+                    )}
+                  </div>
+                  {forgotError && (
+                    <div className="rounded-xl bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                      {forgotError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={forgotBusy}
+                    className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-emerald-600 to-indigo-600 py-2.5 text-xs font-bold text-white shadow-md disabled:opacity-60"
+                  >
+                    {forgotBusy ? 'Verifying...' : 'Verify OTP'}
+                  </button>
+                </form>
+              )}
+
+              {forgotStep === 3 && (
+                <form onSubmit={(e) => void handleForgotConfirmReset(e)} className="mt-4 space-y-4">
+                  <PasswordStrengthBlock
+                    value={forgotNewPw}
+                    onChange={setForgotNewPw}
+                    label="New Password"
+                    placeholder="Minimum 8 characters"
+                    required
+                  />
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--ink-2)]">
+                      Confirm New Password
+                    </label>
+                    <input
+                      type="password"
+                      className="portal-input mt-1"
+                      placeholder="Re-enter new password"
+                      value={forgotConfirmPw}
+                      onChange={(e) => setForgotConfirmPw(e.target.value)}
+                      required
+                    />
+                  </div>
+                  {forgotError && (
+                    <div className="rounded-xl bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                      {forgotError}
+                    </div>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={forgotBusy}
+                    className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 to-pink-500 py-2.5 text-xs font-bold text-white shadow-md disabled:opacity-60"
+                  >
+                    {forgotBusy ? 'Updating Password...' : 'Update Password'}
+                  </button>
+                </form>
+              )}
+
+              {forgotStep === 4 && (
+                <div className="mt-4 space-y-4">
+                  <div className="rounded-xl bg-emerald-500/12 px-3 py-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    {forgotSuccessMsg}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setForgotOpen(false);
+                      setLoginPw('');
+                      setLoginError('');
+                    }}
+                    className="w-full cursor-pointer rounded-2xl bg-indigo-600 py-2.5 text-xs font-bold text-white shadow-md"
+                  >
+                    Back to Sign In
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     );
   }
