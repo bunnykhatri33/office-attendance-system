@@ -13,6 +13,7 @@ import {
   getAllowedCreatableRolesForActor,
   getStaffCounts,
   hashPasswordSync,
+  normalizeIndianPhone,
 } from '@/lib/attendance-engine';
 import { tr } from '@/lib/i18n';
 import type {
@@ -66,6 +67,7 @@ export function StaffOnboardingSection({
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [displayId, setDisplayId] = useState('');
+  const [phone, setPhone] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<Role>(creatableRoles[0] || 'Staff');
   const [selectedRoles, setSelectedRoles] = useState<string[]>(['Skin Therapist']);
@@ -98,6 +100,7 @@ export function StaffOnboardingSection({
   const resetForm = () => {
     setEditingId(null);
     setDisplayId('');
+    setPhone('');
     setName('');
     setRole(creatableRoles[0] || 'Staff');
     setSelectedRoles(['Skin Therapist']);
@@ -113,6 +116,7 @@ export function StaffOnboardingSection({
   const loadForEdit = (emp: Employee) => {
     setEditingId(emp.id);
     setDisplayId(emp.displayId);
+    setPhone(emp.phone || '');
     setName(emp.name);
     setRole(emp.role);
     const tokens = emp.department.split(/[,;/|+&]+/).map((s) => s.trim()).filter(Boolean);
@@ -147,6 +151,7 @@ export function StaffOnboardingSection({
       displayId: cleanDisplayId,
       empCode: nextEmpCode,
       name: name.trim() || 'New Staff',
+      phone: normalizeIndianPhone(phone),
       role,
       department: combinedDepartment,
       monthlySalary: canEditSalary ? Number(monthlySalary || 0) : existing?.monthlySalary || 0,
@@ -181,7 +186,7 @@ export function StaffOnboardingSection({
             onSubmit={handleSubmit}
             className="space-y-4 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-4 xl:col-span-3"
           >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div>
                 <label className="text-[11px] font-semibold text-[var(--ink-2)]">Full Name</label>
                 <input
@@ -202,6 +207,18 @@ export function StaffOnboardingSection({
                   value={displayId}
                   onChange={(e) => setDisplayId(e.target.value)}
                   required
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[var(--ink-2)]">
+                  Contact / WhatsApp (Optional)
+                </label>
+                <input
+                  type="tel"
+                  className="portal-input mt-1"
+                  placeholder="e.g. 9876543210 or +91..."
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
                 />
               </div>
               <div>
@@ -376,6 +393,7 @@ export function StaffOnboardingSection({
               draft={{
                 empCode: nextEmpCode,
                 displayId,
+                phone,
                 name,
                 role,
                 department: combinedDepartment,
@@ -416,6 +434,11 @@ export function StaffOnboardingSection({
                     <td className="px-3 py-2">
                       <div className="font-semibold text-[var(--ink)]">{emp.name}</div>
                       <div className="font-mono text-[10.5px] text-[var(--ink-3)]">{emp.displayId}</div>
+                      {emp.phone && (
+                        <div className="font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
+                          WA: +{emp.phone}
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2">
                       <span className="rounded-full bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300">

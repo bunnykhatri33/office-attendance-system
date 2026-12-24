@@ -517,7 +517,7 @@ function ensureUsersShiftColumns_(uSheet) {
   var headers = uSheet.getRange(1, 1, 1, uSheet.getLastColumn()).getValues()[0].map(function(h) {
     return String(h || '').trim();
   });
-  ['shiftStart', 'shiftEnd', 'weekOffDay', 'empCode', 'dob', 'anniversaryDate'].forEach(function(colName) {
+  ['shiftStart', 'shiftEnd', 'weekOffDay', 'empCode', 'dob', 'anniversaryDate', 'phone'].forEach(function(colName) {
     if (headers.indexOf(colName) === -1) {
       uSheet.getRange(1, uSheet.getLastColumn() + 1).setValue(colName);
       headers.push(colName);
@@ -650,6 +650,15 @@ function resolveActor_(actorId) {
   return findUserById_(actorId);
 }
 
+function normalizeIndianPhone_(raw) {
+  var digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.length === 11 && digits.charAt(0) === '0') digits = digits.slice(1);
+  if (digits.length === 10) return '91' + digits;
+  if (digits.length === 12 && digits.indexOf('91') === 0) return digits;
+  return digits;
+}
+
 function sanitizeUser_(u) {
   var rawId = String(u.id || u.displayId || '').trim();
   var normId = rawId.toLowerCase();
@@ -658,6 +667,7 @@ function sanitizeUser_(u) {
     displayId: String(u.displayId || rawId).trim(),
     empCode: String(u.empCode || '').trim().toUpperCase(),
     name: String(u.name || '').trim(),
+    phone: normalizeIndianPhone_(u.phone || ''),
     role: String(u.role || 'Staff').trim(),
     department: String(u.department || 'General').trim(),
     monthlySalary: Number(u.monthlySalary || 0),
@@ -1408,6 +1418,7 @@ function handleAddUser_(body) {
   var empCode = String(body.empCode || '').trim().toUpperCase() || generateNextEmpCode_(uSheet);
   var dob = normalizeYmd_(body.dob || '');
   var anniversaryDate = normalizeYmd_(body.anniversaryDate || '');
+  var phone = normalizeIndianPhone_(body.phone || '');
   var canAssignSalary = (ROLE_RANK[actor.role] || 0) >= (ROLE_RANK['Manager'] || 3);
   var initialSalary = canAssignSalary ? Number(body.monthlySalary || 0) : 0;
   uSheet.appendRow([
@@ -1425,7 +1436,8 @@ function handleAddUser_(body) {
     weekOffDay,
     empCode,
     dob,
-    anniversaryDate
+    anniversaryDate,
+    phone
   ]);
   return {
     ok: true,
@@ -1434,6 +1446,7 @@ function handleAddUser_(body) {
       displayId: String(body.id).trim(),
       empCode: empCode,
       name: String(body.name).trim(),
+      phone: phone,
       role: body.role,
       department: String(body.department || 'General'),
       monthlySalary: initialSalary,
@@ -1489,8 +1502,10 @@ function handleEditUser_(body) {
       var finalJoinDate = (body.joinDate !== undefined && String(body.joinDate).trim()) ? normalizeYmd_(body.joinDate) : existingJoinDate;
       var dobCol = headers.indexOf('dob');
       var annivCol = headers.indexOf('anniversaryDate');
+      var phoneCol = headers.indexOf('phone');
       var finalDob = body.dob !== undefined ? normalizeYmd_(body.dob || '') : (dobCol !== -1 ? normalizeYmd_(values[i][dobCol] || '') : '');
       var finalAnniv = body.anniversaryDate !== undefined ? normalizeYmd_(body.anniversaryDate || '') : (annivCol !== -1 ? normalizeYmd_(values[i][annivCol] || '') : '');
+      var finalPhone = body.phone !== undefined ? normalizeIndianPhone_(body.phone || '') : (phoneCol !== -1 ? normalizeIndianPhone_(values[i][phoneCol] || '') : '');
       sheet.getRange(i + 1, 5).setValue(finalName);
       sheet.getRange(i + 1, 6).setValue(newRole);
       sheet.getRange(i + 1, 7).setValue(finalDept);
@@ -1510,6 +1525,9 @@ function handleEditUser_(body) {
       if (annivCol !== -1) {
         sheet.getRange(i + 1, annivCol + 1).setValue(finalAnniv);
       }
+      if (phoneCol !== -1) {
+        sheet.getRange(i + 1, phoneCol + 1).setValue(finalPhone);
+      }
       return {
         ok: true,
         employee: sanitizeUser_({
@@ -1517,6 +1535,7 @@ function handleEditUser_(body) {
           displayId: newDisplayId,
           empCode: finalEmpCode,
           name: finalName,
+          phone: finalPhone,
           role: newRole,
           department: finalDept,
           monthlySalary: finalSalary,

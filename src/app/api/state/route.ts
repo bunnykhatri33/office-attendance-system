@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { normalizeIndianPhone } from '@/lib/attendance-engine';
 import { readPortalState, resetPortalState, writePortalState } from '@/lib/json-store';
 import type { PortalState } from '@/lib/types';
 
@@ -15,7 +16,14 @@ export async function PUT(request: Request) {
     if (!body?.state || !Array.isArray(body.state.employees)) {
       return NextResponse.json({ ok: false, error: 'Invalid portal state payload' }, { status: 400 });
     }
-    const saved = await writePortalState(body.state);
+    const normalizedState: PortalState = {
+      ...body.state,
+      employees: body.state.employees.map((emp) => ({
+        ...emp,
+        phone: normalizeIndianPhone(emp.phone),
+      })),
+    };
+    const saved = await writePortalState(normalizedState);
     return NextResponse.json({ ok: true, state: saved });
   } catch (err) {
     return NextResponse.json(

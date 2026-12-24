@@ -26,6 +26,7 @@ export interface Employee {
   displayId: string;
   empCode: string;
   name: string;
+  phone?: string;
   role: Role;
   department: string;
   monthlySalary: number;

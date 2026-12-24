@@ -1,7 +1,7 @@
 'use client';
 
 import { AnimatePresence, motion } from 'motion/react';
-import { BadgeCheck, Calendar, Clock, Sparkles, UserCheck } from 'lucide-react';
+import { BadgeCheck, Calendar, Clock, Phone, Sparkles, UserCheck } from 'lucide-react';
 import { buildStaffProfileCardSummary } from '@/lib/attendance-engine';
 import type { Employee, Role } from '@/lib/types';
 
@@ -9,6 +9,7 @@ interface StaffOnboardingCardProps {
   draft: {
     empCode?: string;
     displayId?: string;
+    phone?: string;
     name?: string;
     role?: Role;
     department?: string;
@@ -87,6 +88,11 @@ export function StaffOnboardingCard({
           <div className="font-mono text-xs text-[var(--ink-3)]">
             {card.displayId} • {card.shplEmpId}
           </div>
+          {card.phone && (
+            <div className="mt-1 inline-flex items-center gap-1.5 font-mono text-xs text-emerald-600 dark:text-emerald-400">
+              <Phone className="h-3 w-3" /> +{card.phone}
+            </div>
+          )}
         </div>
 
         {/* Multi-selected roles / departments */}
