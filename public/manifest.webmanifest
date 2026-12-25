@@ -2,7 +2,7 @@
   "name": "Derma Redefined Portal",
   "short_name": "Derma Portal",
   "description": "Derma Redefined by Dr. Sampurna — Clinic Attendance, Leave, Checklist & Payroll Operations Portal",
-  "start_url": "/?source=pwa",
+  "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": [
