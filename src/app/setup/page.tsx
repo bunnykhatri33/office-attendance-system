@@ -1,10 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Building2, CheckCircle2, Moon, Sparkles, Sun } from 'lucide-react';
+import { Building2, CheckCircle2, Moon, Sparkles, Sun, Trash2, Upload } from 'lucide-react';
 import { PasswordStrengthBlock } from '@/components/PasswordStrengthBlock';
+import { SaasBrandMark } from '@/components/SaasBrandMark';
 import type { PlanTier } from '@/lib/types';
+
+const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
 const PLAN_OPTIONS: Array<{ id: PlanTier; label: string; desc: string }> = [
   { id: 'free', label: 'Free', desc: 'Includes sponsor slot • Up to 15 staff' },
@@ -24,11 +28,15 @@ function toSlug(raw: string): string {
 
 export default function SetupWorkspacePage() {
   const router = useRouter();
+  const logoInputRef = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [companyName, setCompanyName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
   const [logoUrl, setLogoUrl] = useState('');
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoError, setLogoError] = useState('');
+  const [uploadedLogoName, setUploadedLogoName] = useState('');
   const [address, setAddress] = useState('');
   const [signatoryName, setSignatoryName] = useState('');
   const [planTier, setPlanTier] = useState<PlanTier>('free');
@@ -52,6 +60,54 @@ export default function SetupWorkspacePage() {
     setTheme(next);
     document.documentElement.setAttribute('data-theme', next);
     window.localStorage.setItem('derma_portal_v1_theme', next);
+  };
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    setLogoError('');
+    if (!file) return;
+
+    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
+      setLogoError('Invalid file type. Please choose a PNG, JPG, or WebP image.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      setLogoError('Logo file exceeds 2MB limit. Please choose a smaller image.');
+      e.target.value = '';
+      return;
+    }
+
+    setLogoUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('slug', slug || toSlug(companyName) || 'workspace');
+      const res = await fetch('/api/setup/logo', { method: 'POST', body: fd });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        publicUrl?: string;
+        error?: string;
+      } | null;
+
+      if (!res.ok || !data?.ok || !data.publicUrl) {
+        setLogoError(data?.error || 'Logo upload failed. You can still paste a Logo URL.');
+        return;
+      }
+      setLogoUrl(data.publicUrl);
+      setUploadedLogoName(file.name);
+    } catch {
+      setLogoError('Network error while uploading logo. You can still paste a Logo URL.');
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const handleClearLogo = () => {
+    setLogoUrl('');
+    setUploadedLogoName('');
+    setLogoError('');
+    if (logoInputRef.current) logoInputRef.current.value = '';
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -168,17 +224,70 @@ export default function SetupWorkspacePage() {
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="text-xs font-semibold text-[var(--ink-2)]">
-                    Logo URL (Optional)
-                  </label>
-                  <input
-                    type="text"
-                    className="portal-input mt-1"
-                    placeholder="https://your-company.com/logo.png"
-                    value={logoUrl}
-                    onChange={(e) => setLogoUrl(e.target.value)}
-                  />
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-[var(--ink-2)]">
+                      Logo URL or Upload (Optional)
+                    </label>
+                    {(logoUrl || uploadedLogoName) && (
+                      <button
+                        type="button"
+                        onClick={handleClearLogo}
+                        className="inline-flex cursor-pointer items-center gap-1 text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400"
+                      >
+                        <Trash2 className="h-3 w-3" /> Remove / Use URL
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    {logoUrl ? (
+                      <img
+                        src={logoUrl}
+                        alt="Logo preview"
+                        className="h-10 w-10 shrink-0 rounded-xl border border-[var(--glass-border)] bg-white object-contain p-1"
+                      />
+                    ) : (
+                      <SaasBrandMark className="h-10 w-10 shrink-0" />
+                    )}
+                    <input
+                      type="text"
+                      className="portal-input"
+                      placeholder="https://your-company.com/logo.png"
+                      value={logoUrl}
+                      onChange={(e) => {
+                        setLogoUrl(e.target.value);
+                        setUploadedLogoName('');
+                        setLogoError('');
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      ref={logoInputRef}
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={(e) => void handleLogoFileChange(e)}
+                      className="hidden"
+                      id="setup-logo-file"
+                    />
+                    <label
+                      htmlFor="setup-logo-file"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:border-indigo-400"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-indigo-500" />
+                      {logoUploading ? 'Uploading Logo...' : 'Upload Logo (PNG/JPG/WebP, max 2MB)'}
+                    </label>
+                    {uploadedLogoName && (
+                      <span className="truncate text-[11px] text-emerald-600 dark:text-emerald-400">
+                        Uploaded: {uploadedLogoName}
+                      </span>
+                    )}
+                  </div>
+                  {logoError && (
+                    <div className="rounded-xl bg-rose-500/12 px-2.5 py-1.5 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
+                      {logoError}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-[var(--ink-2)]">
