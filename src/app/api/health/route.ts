@@ -11,7 +11,7 @@ export async function GET() {
   const state = await readPortalState();
   return NextResponse.json({
     ok: true,
-    service: 'Derma Redefined Attendance & Operations Portal',
+    service: 'B2B Attendance & Operations Portal',
     mode: state.mode,
     officeLat: state.geofence.officeLat,
     officeLng: state.geofence.officeLng,

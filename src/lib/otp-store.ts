@@ -330,7 +330,7 @@ export function findActiveEmployeeForOtp(
       id: adm.id,
       displayId: adm.displayId,
       empCode: 'ADMIN',
-      name: 'Jatin Khatri',
+      name: 'Workspace Admin',
       email: normalizeEmail(adm.id) || undefined,
       role: 'Super Admin',
       department: 'Clinic Super Admin • Exempt (No Punch Required)',
@@ -598,8 +598,8 @@ async function sendEmailOtp(params: {
   otp: string;
   empName: string;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  const subject = 'Your Derma Redefined Login OTP';
-  const text = `Hello ${params.empName},\n\nYour 6-digit OTP for Derma Redefined Operations Portal is: ${params.otp}\n\nThis OTP is valid for 5 minutes. Do not share it with anyone.`;
+  const subject = 'Your Attendance Portal Login OTP';
+  const text = `Hello ${params.empName},\n\nYour 6-digit OTP for Attendance Operations Portal is: ${params.otp}\n\nThis OTP is valid for 5 minutes. Do not share it with anyone.`;
 
   const resendKey = String(process.env.RESEND_API_KEY || '').trim();
   const brevoKey = String(process.env.BREVO_API_KEY || '').trim();
@@ -607,7 +607,7 @@ async function sendEmailOtp(params: {
   const smtpPort = Number(process.env.SMTP_PORT || 587);
   const smtpUser = String(process.env.SMTP_USER || '').trim();
   const smtpPass = String(process.env.SMTP_PASS || '').trim();
-  const smtpFrom = String(process.env.SMTP_FROM || smtpUser || 'noreply@dermaredefined.in').trim();
+  const smtpFrom = String(process.env.SMTP_FROM || smtpUser || 'noreply@workspace.local').trim();
 
   if (resendKey) {
     try {
@@ -647,7 +647,7 @@ async function sendEmailOtp(params: {
           'api-key': brevoKey,
         },
         body: JSON.stringify({
-          sender: { email: smtpFrom, name: 'Derma Redefined Portal' },
+          sender: { email: smtpFrom, name: 'Attendance Operations Portal' },
           to: [{ email: params.to, name: params.empName }],
           subject,
           textContent: text,
@@ -757,7 +757,7 @@ async function sendWhatsAppOtp(params: {
         code: params.otp,
         appSlug,
         app: appSlug,
-        message: `Your Derma Redefined login OTP is ${params.otp}. Valid for 5 minutes.`,
+        message: `Your Attendance Portal login OTP is ${params.otp}. Valid for 5 minutes.`,
       }),
     });
 

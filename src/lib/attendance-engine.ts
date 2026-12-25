@@ -27,6 +27,7 @@ import type {
   Role,
   RoleVisibilityFlags,
   SessionUser,
+  TenantBranding,
   UploadedAttachment,
 } from './types';
 
@@ -1208,6 +1209,7 @@ export function buildOfferLetterData(
     joinDate: string;
     monthlySalary: number;
     roleDuties: string;
+    tenant: Partial<TenantBranding>;
   }> = {}
 ): OfferLetterData {
   const name = String(overrides.name ?? empOrInput.name ?? '').trim() || 'Employee';
@@ -1216,7 +1218,7 @@ export function buildOfferLetterData(
       ? String(overrides.designation || '').trim()
       : formatSlipDesignation(empOrInput.role, empOrInput.department);
   const designation = desigRaw && desigRaw !== '-' ? desigRaw : String(empOrInput.role || 'Staff');
-  const reportingTo = String(overrides.reportingTo || 'Medical Director / Clinic Manager').trim();
+  const reportingTo = String(overrides.reportingTo || 'Operations Manager').trim();
   const joinDateRaw = normalizeDateToYmd(overrides.joinDate ?? empOrInput.joinDate) || getIstTodayYmd();
   const monthlySalary = Math.max(
     0,
@@ -1227,6 +1229,9 @@ export function buildOfferLetterData(
     overrides.roleDuties !== undefined && overrides.roleDuties.trim()
       ? overrides.roleDuties.trim()
       : autoDuties;
+  const companyName = String(overrides.tenant?.companyName || 'Attendance Operations Portal').trim();
+  const companyAddress = String(overrides.tenant?.address || SLIP_CORP_ADDRESS).trim();
+  const signatoryName = String(overrides.tenant?.signatoryName || 'Authorized Signatory').trim();
 
   return {
     name,
@@ -1238,11 +1243,11 @@ export function buildOfferLetterData(
     salaryFormatted: `${monthlySalary.toLocaleString('en-IN-u-nu-latn')}/-`,
     salaryWords: formatIndianNumberWords(monthlySalary),
     roleDuties,
-    signatoryName: 'Dr. Sampurna Verma',
-    signatoryTitle: 'Medical Director',
-    clinicHeaderUpper: 'DERMA REDEFINED BY DR SAMPURNA',
-    clinicName: 'Derma Redefined By Dr. Sampurna',
-    clinicAddress: SLIP_CORP_ADDRESS,
+    signatoryName,
+    signatoryTitle: 'Authorized Signatory',
+    clinicHeaderUpper: companyName.toUpperCase(),
+    clinicName: companyName,
+    clinicAddress: companyAddress,
   };
 }
 
@@ -1257,6 +1262,7 @@ export function buildExperienceLetterData(
     issueDate: string;
     experienceDuties: string;
     conductNote: string;
+    tenant: Partial<TenantBranding>;
   }> = {}
 ): ExperienceLetterData {
   const name = String(overrides.name ?? empOrInput.name ?? '').trim() || 'Employee';
@@ -1271,6 +1277,9 @@ export function buildExperienceLetterData(
     normalizeDateToYmd(overrides.lastWorkingDate ?? empOrInput.lastWorkingDate) || getIstTodayYmd();
   const issueDateRaw = normalizeDateToYmd(overrides.issueDate) || getIstTodayYmd();
   const autoExpDuties = getRoleSpecificLetterDuties(designation, empOrInput.role, name, 'experience');
+  const companyName = String(overrides.tenant?.companyName || 'Attendance Operations Portal').trim();
+  const companyAddress = String(overrides.tenant?.address || SLIP_CORP_ADDRESS).trim();
+  const signatoryName = String(overrides.tenant?.signatoryName || 'Authorized Signatory').trim();
 
   return {
     name,
@@ -1290,11 +1299,11 @@ export function buildExperienceLetterData(
       overrides.conductNote !== undefined && overrides.conductNote.trim()
         ? overrides.conductNote.trim()
         : DEFAULT_EXPERIENCE_CONDUCT_NOTE,
-    signatoryName: 'Dr. Sampurna Verma',
-    signatoryTitle: 'Medical Director',
-    clinicHeaderUpper: 'DERMA REDEFINED BY DR SAMPURNA',
-    clinicName: 'Derma Redefined By Dr. Sampurna',
-    clinicAddress: SLIP_CORP_ADDRESS,
+    signatoryName,
+    signatoryTitle: 'Authorized Signatory',
+    clinicHeaderUpper: companyName.toUpperCase(),
+    clinicName: companyName,
+    clinicAddress: companyAddress,
   };
 }
 
@@ -1478,14 +1487,15 @@ export function phoneDigitsMatch(a?: string | null, b?: string | null): boolean 
 
 export function buildStaffProfileCardSummary(
   input: Partial<Employee>,
-  allEmployees: Employee[] = []
+  allEmployees: Employee[] = [],
+  tenantSlug = 'workspace'
 ) {
   const name = String(input.name || '').trim();
   const displayId = String(input.displayId || input.id || '').trim();
   const email = normalizeEmail(input.email);
   const phone = normalizeIndianPhone(input.phone);
   const role = (input.role || ROLES.STAFF) as Role;
-  const deptRaw = String(input.department || 'Clinic Operations').trim() || 'Clinic Operations';
+  const deptRaw = String(input.department || 'Operations').trim() || 'Operations';
   const empCode =
     String(input.empCode || '').trim().toUpperCase() || generateNextEmpCode(allEmployees);
   const shiftStart = String(input.shiftStart || DEFAULT_SHIFT.shiftStart).trim();
@@ -1497,7 +1507,7 @@ export function buildStaffProfileCardSummary(
     name: name || 'New Staff Member',
     hasName: Boolean(name),
     initials: getProfileInitials(name),
-    displayId: displayId || 'new.staff@dermaredefined',
+    displayId: displayId || `new.staff@${tenantSlug}.com`,
     email,
     phone,
     empCode,

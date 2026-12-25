@@ -1,3 +1,15 @@
+export type PlanTier = 'free' | 'silver' | 'gold' | 'diamond';
+
+export interface TenantBranding {
+  id: string;
+  slug: string;
+  companyName: string;
+  logoUrl: string;
+  address: string;
+  signatoryName: string;
+  planTier: PlanTier;
+}
+
 export type Role =
   | 'Staff'
   | 'Coordinator'
@@ -186,6 +198,7 @@ export interface SuperAdminAuth {
 export interface PortalState {
   mode: 'demo' | 'live';
   cutoffDate: string; // '2026-12-12' — dates after this remain blank
+  tenant?: TenantBranding;
   superAdminAuth: SuperAdminAuth;
   geofence: GeofenceConfig;
   visibility: VisibilityConfig;

@@ -127,7 +127,7 @@ export function validateClinicGeofencePunch(
     );
   }
   if (!insidePolygon) {
-    reasons.push('Outside marked Derma Redefined clinic boundary polygon.');
+    reasons.push('Outside marked workspace boundary polygon.');
   }
 
   const ok = reasons.length === 0;

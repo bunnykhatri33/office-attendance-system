@@ -11,7 +11,7 @@ import type { AttendanceRecord, AuditLog } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-const EXEMPT_EMPLOYEES = new Set(['EMP015', 'SAMPOORNA@DERMAREDEFINED']);
+const EXEMPT_EMPLOYEES = new Set(['ADMIN']);
 const EXEMPT_ROLES = new Set(['OWNER', 'SUPER_ADMIN', 'SUPER ADMIN']);
 
 function assertPunchAllowed(payload: { empId?: string; role?: string }) {

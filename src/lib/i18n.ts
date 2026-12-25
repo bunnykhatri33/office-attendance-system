@@ -30,7 +30,7 @@ export function getDefaultLanguageForUser(
 
 const DICT: Record<LanguageCode, Record<string, string>> = {
   en: {
-    portalTitle: 'Derma Redefined Operations Portal',
+    portalTitle: 'Attendance Operations Portal',
     portalSubtitle: 'Attendance, Leave, Room Checklist & Payroll Control',
     cycleMonth: 'Cycle Month',
     languageLabel: 'Language',
@@ -78,7 +78,7 @@ const DICT: Record<LanguageCode, Record<string, string>> = {
     noRecordsMonth: 'No records found for this cycle month.',
   },
   hinglish: {
-    portalTitle: 'Derma Redefined Operations Portal',
+    portalTitle: 'Attendance Operations Portal',
     portalSubtitle: 'Attendance, Chhutti, Room Checklist aur Salary Control',
     cycleMonth: 'Cycle Mahina',
     languageLabel: 'Bhasha',

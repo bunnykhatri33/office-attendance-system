@@ -2,14 +2,14 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Derma Redefined — Attendance & Operations Portal',
+  title: 'Attendance & Operations Portal',
   description:
-    'Derma Redefined by Dr. Sampurna — Attendance, Leave, Room Checklist & Payroll Operations Portal',
+    'Multi-Tenant Attendance, Leave, Room Checklist & Payroll Operations Portal',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
-    title: 'Derma Portal',
+    title: 'Attendance Portal',
   },
   icons: {
     icon: [

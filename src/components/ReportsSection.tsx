@@ -188,7 +188,8 @@ export function ReportsSection({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `derma-redefined-report-${cycleMonth}.csv`;
+    const tenantSlug = state.tenant?.slug || 'workspace';
+    a.download = `${tenantSlug}-report-${cycleMonth}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };

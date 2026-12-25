@@ -60,11 +60,11 @@ export function InstallBanner() {
         <div className="flex min-w-0 items-center gap-2">
           <img
             src="/icons/icon-192.png"
-            alt="Derma Portal"
+            alt="Attendance Portal"
             className="h-7 w-7 shrink-0 rounded-lg bg-white p-0.5 shadow-sm"
           />
           <div className="min-w-0">
-            <p className="truncate font-semibold">Derma Portal App</p>
+            <p className="truncate font-semibold">Attendance Portal App</p>
             <p className="truncate text-[11px] text-slate-600 dark:text-slate-300">
               Fast attendance &amp; payroll on home screen
             </p>

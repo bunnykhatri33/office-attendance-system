@@ -76,26 +76,16 @@ export function stripDemoRecordsFromState(state: PortalState): PortalState {
         }
       : { ...DEFAULT_GEOFENCE_CONFIG, ...(state.geofence || {}) };
 
-  // Ensure EMP006 (Jatin Khatri) canonical shift 11:00–20:00 never drifts in cached state,
-  // and normalize phone/email fields from any fallback keys
+  // Normalize phone/email fields from any fallback keys
   const employees = (state.employees || []).map((emp) => {
     const rawRec = emp as unknown as Record<string, unknown>;
     const normalizedPhone = extractEmployeePhone(rawRec);
     const normalizedEmail = normalizeEmail(emp.email);
-    const base = {
+    return {
       ...emp,
       ...(normalizedPhone ? { phone: normalizedPhone } : {}),
       ...(normalizedEmail ? { email: normalizedEmail } : {}),
     };
-    return emp.empCode === 'EMP006' || emp.id.toLowerCase() === 'jatin@dermaredefined'
-      ? {
-          ...base,
-          empCode: 'EMP006',
-          shiftStart: '11:00',
-          shiftEnd: '20:00',
-          phone: normalizedPhone || '919560275756',
-        }
-      : base;
   });
 
   return {

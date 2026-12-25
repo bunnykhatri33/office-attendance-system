@@ -42,6 +42,7 @@ import { buildInitialPortalState } from '@/lib/clinic-seed';
 import { type GpsPayload, validateClinicGeofencePunch } from '@/lib/geofence';
 import { getDefaultLanguageForUser, tr } from '@/lib/i18n';
 import { stripDemoRecordsFromState } from '@/lib/live-import';
+import { resolveTenantBranding } from '@/lib/tenant';
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -57,6 +58,7 @@ import type {
   UploadedAttachment,
   VisibilityRoleKey,
 } from '@/lib/types';
+import { AdBanner } from './AdBanner';
 import { ChecklistSection } from './ChecklistSection';
 import { type ActiveDocumentModal, DocumentModals } from './DocumentModals';
 import { ExpandPillNav } from './ExpandPillNav';
@@ -151,6 +153,7 @@ export function PortalApp({
 }) {
   const importInputRef = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<PortalState>(() => stripDemoRecordsFromState(initialState));
+  const tenant = resolveTenantBranding(state.tenant);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [lang, setLang] = useState<LanguageCode>('en');
@@ -332,9 +335,9 @@ export function PortalApp({
         id: adm.id,
         displayId: adm.displayId,
         empCode: 'ADMIN',
-        name: 'Jatin Khatri',
+        name: adm.name || 'Workspace Admin',
         role: 'Super Admin',
-        department: 'Clinic Super Admin • Exempt (No Punch Required)',
+        department: 'Workspace Super Admin • Exempt (No Punch Required)',
         shiftStart: '',
         shiftEnd: '',
         weekOffDay: 'Sunday',
@@ -716,7 +719,7 @@ export function PortalApp({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `derma-redefined-full-backup-${cycleMonth}.json`;
+    a.download = `${tenant.slug}-backup-${cycleMonth}.json`;
     a.click();
     URL.revokeObjectURL(url);
     showToast(
@@ -1013,16 +1016,16 @@ export function PortalApp({
             <div className="mb-6 flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <img
-                  src="/icons/logo.png"
-                  alt="Derma Redefined"
+                  src={tenant.logoUrl}
+                  alt={tenant.companyName}
                   className="h-11 w-11 rounded-2xl bg-white p-1 shadow"
                 />
                 <div>
                   <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
-                    Derma Redefined by Dr. Sampurna
+                    {tenant.companyName}
                   </h1>
                   <p className="text-xs text-[var(--ink-3)]">
-                    Clinic Attendance, Leave, Checklist &amp; Payroll Operations Portal
+                    Attendance, Leave, Checklist &amp; Payroll Operations Portal
                   </p>
                 </div>
               </div>
@@ -1123,7 +1126,7 @@ export function PortalApp({
                       placeholder={
                         loginStage === 'admin'
                           ? 'Enter Admin email / ID'
-                          : 'e.g. EMP006 or name@dermaredefined'
+                          : `e.g. EMP001 or name@${tenant.slug}.com`
                       }
                       value={loginId}
                       onChange={(e) => setLoginId(e.target.value)}
@@ -1234,8 +1237,8 @@ export function PortalApp({
                       className="portal-input mt-1"
                       placeholder={
                         otpChannel === 'email'
-                          ? 'e.g. EMP006, name@dermaredefined, or riya@gmail.com'
-                          : 'e.g. EMP006, name@dermaredefined, or 9876543210'
+                          ? `e.g. EMP001, name@${tenant.slug}.com, or user@gmail.com`
+                          : `e.g. EMP001, name@${tenant.slug}.com, or 9876543210`
                       }
                       value={loginId}
                       onChange={(e) => {
@@ -1321,7 +1324,7 @@ export function PortalApp({
             </div>
           </div>
           <footer className="mt-6 text-center text-xs text-[var(--ink-3)] opacity-80">
-            Derma Redefined © 2019. All Rights Reserved. Developed by Jatin Khatri
+            {tenant.companyName} © {new Date().getFullYear()}. All Rights Reserved.
           </footer>
         </div>
 
@@ -1393,8 +1396,8 @@ export function PortalApp({
                       className="portal-input mt-1"
                       placeholder={
                         forgotChannel === 'email'
-                          ? 'e.g. riya@gmail.com, EMP006, or name@dermaredefined'
-                          : 'e.g. 9876543210, EMP006, or name@dermaredefined'
+                          ? `e.g. user@gmail.com, EMP001, or name@${tenant.slug}.com`
+                          : `e.g. 9876543210, EMP001, or name@${tenant.slug}.com`
                       }
                       value={forgotIdentifier}
                       onChange={(e) => setForgotIdentifier(e.target.value)}
@@ -1569,14 +1572,14 @@ export function PortalApp({
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <img
-              src="/icons/logo.png"
-              alt="Derma Redefined"
+              src={tenant.logoUrl}
+              alt={tenant.companyName}
               className="h-10 w-10 rounded-xl bg-white p-1 shadow-sm"
             />
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-sm font-extrabold text-[var(--ink)] sm:text-base">
-                  {tr(lang, 'portalTitle')}
+                  {tenant.companyName}
                 </h1>
                 {!appsScriptConfigured && state.mode !== 'live' ? (
                   <span className="rounded-full bg-amber-500/15 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-700 dark:text-amber-300">
@@ -1691,6 +1694,7 @@ export function PortalApp({
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl min-w-0 space-y-5 px-3 pt-5 sm:px-6">
+        <AdBanner planTier={tenant.planTier} />
         {/* KPI Cards Row */}
         {kpiSummary && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -1809,7 +1813,7 @@ export function PortalApp({
         )}
 
         <footer className="pt-4 pb-2 text-center text-xs text-[var(--ink-3)] opacity-80">
-          Derma Redefined © 2019. All Rights Reserved. Developed by Jatin Khatri
+          {tenant.companyName} © {new Date().getFullYear()}. All Rights Reserved.
         </footer>
       </main>
 

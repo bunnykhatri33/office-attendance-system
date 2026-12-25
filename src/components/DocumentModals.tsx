@@ -19,11 +19,9 @@ import {
 import {
   LETTER_DESIGNATION_PRESETS,
   ROLE_RANK,
-  SLIP_CORP_ADDRESS,
-  SLIP_CORP_NAME,
-  SLIP_CORP_SUBHEADER,
 } from '@/lib/clinic-config';
-import type { Employee, PortalState, SessionUser } from '@/lib/types';
+import { resolveTenantBranding } from '@/lib/tenant';
+import type { Employee, PortalState, SessionUser, TenantBranding } from '@/lib/types';
 
 export type ActiveDocumentModal =
   | { type: 'offer'; emp: Partial<Employee> }
@@ -64,10 +62,10 @@ export function DocumentModals({
     >
       <div className="print-modal-card glass-surface-strong min-w-0 w-full max-w-5xl overflow-x-hidden rounded-2xl p-3 sm:rounded-3xl sm:p-6">
         {modal.type === 'offer' && (
-          <OfferLetterContent emp={modal.emp} onClose={onClose} />
+          <OfferLetterContent emp={modal.emp} tenant={resolveTenantBranding(state.tenant)} onClose={onClose} />
         )}
         {modal.type === 'experience' && (
-          <ExperienceLetterContent emp={modal.emp} onClose={onClose} />
+          <ExperienceLetterContent emp={modal.emp} tenant={resolveTenantBranding(state.tenant)} onClose={onClose} />
         )}
         {modal.type === 'slip' && (
           <SalarySlipContent
@@ -85,12 +83,14 @@ export function DocumentModals({
 
 function OfferLetterContent({
   emp,
+  tenant,
   onClose,
 }: {
   emp: Partial<Employee>;
+  tenant: TenantBranding;
   onClose: () => void;
 }) {
-  const initial = buildOfferLetterData(emp);
+  const initial = buildOfferLetterData(emp, { tenant });
   const [name, setName] = useState(initial.name);
   const [designation, setDesignation] = useState(initial.designation);
   const [reportingTo, setReportingTo] = useState(initial.reportingTo);
@@ -112,6 +112,7 @@ function OfferLetterContent({
     joinDate,
     monthlySalary: Number(monthlySalary || 0),
     roleDuties,
+    tenant,
   });
 
   return (
@@ -309,12 +310,14 @@ function OfferLetterContent({
 
 function ExperienceLetterContent({
   emp,
+  tenant,
   onClose,
 }: {
   emp: Partial<Employee>;
+  tenant: TenantBranding;
   onClose: () => void;
 }) {
-  const initial = buildExperienceLetterData(emp);
+  const initial = buildExperienceLetterData(emp, { tenant });
   const [name, setName] = useState(initial.name);
   const [designation, setDesignation] = useState(initial.designation);
   const [empCode, setEmpCode] = useState(initial.shplEmpId);
@@ -340,6 +343,7 @@ function ExperienceLetterContent({
     issueDate,
     experienceDuties,
     conductNote,
+    tenant,
   });
 
   return (
@@ -573,6 +577,7 @@ function SalarySlipContent({
   const shplEmpId = formatShplEmpId(row.empCode);
   const designation = formatSlipDesignation(row.role, row.department);
   const dojFormatted = formatOrdinalLongDate(row.joinDate);
+  const tenant = resolveTenantBranding(state.tenant);
   const payPeriodLabel = new Date(year, month - 1, 1).toLocaleDateString('en-IN', {
     month: 'long',
     year: 'numeric',
@@ -659,17 +664,17 @@ function SalarySlipContent({
       <div className="a4-sheet-scroll">
       <div className="a4-doc-sheet salary-slip-sheet shadow-xl">
         <div className="a4-watermark" aria-hidden="true">
-          <img src="/icons/logo.png" alt="" />
+          <img src={tenant.logoUrl} alt="" />
         </div>
         <div className="a4-content space-y-3.5 font-sans text-[10pt]">
           <div className="flex flex-wrap items-center gap-3 border-b-2 border-[#132a4a] pb-3 sm:gap-4">
-            <img src="/icons/logo.png" alt="Clinic Logo" className="h-12 w-12 shrink-0 object-contain sm:h-14 sm:w-14" />
+            <img src={tenant.logoUrl} alt={tenant.companyName} className="h-12 w-12 shrink-0 object-contain sm:h-14 sm:w-14" />
             <div className="min-w-0">
               <h2 className="text-sm font-extrabold tracking-wide text-[#132a4a] sm:text-base">
-                {SLIP_CORP_NAME}
+                {tenant.companyName.toUpperCase()}
               </h2>
-              <div className="text-xs font-semibold text-slate-700">{SLIP_CORP_SUBHEADER}</div>
-              <div className="text-[8.5pt] text-slate-500 sm:text-[9pt]">{SLIP_CORP_ADDRESS}</div>
+              <div className="text-xs font-semibold text-slate-700">Attendance &amp; Payroll Statement</div>
+              <div className="text-[8.5pt] text-slate-500 sm:text-[9pt]">{tenant.address}</div>
             </div>
           </div>
 
@@ -779,8 +784,7 @@ function SalarySlipContent({
 
           <div className="pt-2 text-[8.8pt] text-slate-600">
             <div>
-              Official payroll statement issued by Samkull Healthcare Pvt. Ltd. (Unit: Derma
-              Redefined By Dr. Sampurna).
+              Official payroll statement issued by {tenant.companyName}.
             </div>
             <div>Computer-generated statement; physical signature/stamp not required.</div>
           </div>
@@ -788,7 +792,7 @@ function SalarySlipContent({
           <div className="flex flex-wrap justify-between gap-4 pt-6 text-[9pt] font-semibold sm:pt-8">
             <div className="border-t border-slate-400 pt-1">Employee Signature</div>
             <div className="border-t border-slate-400 pt-1">
-              For Samkull Healthcare Pvt. Ltd.
+              For {tenant.companyName}
             </div>
           </div>
         </div>

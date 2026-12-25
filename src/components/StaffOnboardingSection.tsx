@@ -143,7 +143,8 @@ export function StaffOnboardingSection({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const existing = editingId ? state.employees.find((x) => x.id === editingId) : null;
-    const cleanDisplayId = displayId.trim() || `${name.trim().toLowerCase().replace(/\s+/g, '.')}@dermaredefined`;
+    const tenantSlug = state.tenant?.slug || 'workspace';
+    const cleanDisplayId = displayId.trim() || `${name.trim().toLowerCase().replace(/\s+/g, '.')}@${tenantSlug}.com`;
     const id = existing ? existing.id : cleanDisplayId.toLowerCase();
     const salt = existing?.salt || `${nextEmpCode}_SALT`;
     const passwordHash = password.trim()
@@ -208,7 +209,7 @@ export function StaffOnboardingSection({
                 <input
                   type="text"
                   className="portal-input mt-1"
-                  placeholder="riya@dermaredefined"
+                  placeholder="riya@company.com"
                   value={displayId}
                   onChange={(e) => setDisplayId(e.target.value)}
                   required

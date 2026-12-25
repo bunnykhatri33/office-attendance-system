@@ -38,7 +38,7 @@ export interface PayrollAuditNote {
 /**
  * Flags Dec 2026 payroll edge cases (without altering salary math silently):
  * - Ananya Mehta (EMP014): 0 present / 11 LOP days
- * - Dr. Sampoorna (EMP015, Owner): attendance-exempt, no Salary Slip
+ * Multi-Tenant Attendance & Operations Portal Backup Snapshot
  */
 export function buildPayrollSanityNotes(
   state: PortalState,
@@ -200,8 +200,8 @@ export function buildFullPortalBackup(state: PortalState, cycleMonth: string) {
   return {
     meta: {
       exportedAt: new Date().toISOString(),
-      portal: 'Derma Redefined Attendance & Operations Portal',
-      branch: 'fresh/derma-portal-v1',
+      portal: state.tenant?.companyName || 'Attendance Operations Portal',
+      branch: 'b2b-saas-v1',
       mode: state.mode,
       cycleMonth,
       cutoffDate: state.cutoffDate,

@@ -73,10 +73,9 @@ export function getIstCurrentYm(date = new Date()): string {
 
 export const DEFAULT_CYCLE_MONTH = getIstCurrentYm();
 
-export const SLIP_CORP_NAME = 'SAMKULL HEALTHCARE PVT. LTD.';
-export const SLIP_CORP_SUBHEADER = 'Unit: Derma Redefined By Dr. Sampurna';
-export const SLIP_CORP_ADDRESS =
-  'A64, G2, Ramprastha Colony, Ghaziabad, Uttar Pradesh – 201011, India';
+export const SLIP_CORP_NAME = 'Workspace Operations Pvt. Ltd.';
+export const SLIP_CORP_SUBHEADER = 'Attendance & Payroll Operations';
+export const SLIP_CORP_ADDRESS = 'Workspace Headquarters';
 
 export const LEAVE_POLICY = {
   EL_PER_MONTH: 1.5,
@@ -123,9 +122,8 @@ export const DEFAULT_GEOFENCE_RADIUS_METERS = Math.max(
 );
 
 export const DEFAULT_GEOFENCE_CONFIG: GeofenceConfig = {
-  officeName: 'Derma Redefined by Dr. Sampurna',
-  officeAddress:
-    'A64/ G II, Ramprastha Colony, Block A, Surya Nagar, Ghaziabad, Uttar Pradesh 201011',
+  officeName: 'Workspace Headquarters',
+  officeAddress: 'Main Office Location',
   officeLat: 28.6585,
   officeLng: 77.3235,
   allowedRadiusMeters: DEFAULT_GEOFENCE_RADIUS_METERS,
