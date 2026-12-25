@@ -13,7 +13,6 @@ export function InstallBanner() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isStandalone, setIsStandalone] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [showGuide, setShowGuide] = useState(false);
 
   useEffect(() => {
     const standalone =
@@ -33,7 +32,6 @@ export function InstallBanner() {
     const onInstalled = () => {
       setIsStandalone(true);
       setDeferredPrompt(null);
-      setShowGuide(false);
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
@@ -44,7 +42,7 @@ export function InstallBanner() {
     };
   }, []);
 
-  if (isStandalone || dismissed) return null;
+  if (isStandalone || dismissed || !deferredPrompt) return null;
 
   const handleInstallClick = async () => {
     if (deferredPrompt) {
@@ -52,11 +50,8 @@ export function InstallBanner() {
       const choice = await deferredPrompt.userChoice;
       if (choice.outcome === 'accepted') {
         setDeferredPrompt(null);
-        setShowGuide(false);
-        return;
       }
     }
-    setShowGuide((prev) => !prev);
   };
 
   return (
@@ -96,12 +91,6 @@ export function InstallBanner() {
           </button>
         </div>
       </div>
-      {showGuide && (
-        <div className="mx-auto mt-2 max-w-7xl rounded-md bg-white p-2.5 text-[11px] text-slate-700 shadow-sm dark:bg-slate-800 dark:text-slate-200">
-          Android Chrome: <strong>⋮ → Install app / Add to Home screen</strong>. iPhone Safari:{' '}
-          <strong>Share → Add to Home Screen</strong>.
-        </div>
-      )}
     </div>
   );
 }
