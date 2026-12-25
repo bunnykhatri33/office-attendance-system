@@ -47,7 +47,7 @@ export async function POST(request: Request) {
 
     const companyName = String(body?.company_name || '').trim();
     const slug = sanitizeSlug(body?.slug || companyName);
-    const logoUrl = String(body?.logo_url || '/icons/logo.png').trim() || '/icons/logo.png';
+    const logoUrl = String(body?.logo_url || '').trim();
     const address = String(body?.address || '').trim() || 'Workspace Headquarters';
     const signatoryName = String(body?.signatory_name || '').trim() || 'Authorized Signatory';
     const tierRaw = String(body?.plan_tier || 'free').toLowerCase();

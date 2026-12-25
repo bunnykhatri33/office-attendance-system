@@ -28,7 +28,7 @@ export default function SetupWorkspacePage() {
   const [companyName, setCompanyName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugEdited, setSlugEdited] = useState(false);
-  const [logoUrl, setLogoUrl] = useState('/icons/logo.png');
+  const [logoUrl, setLogoUrl] = useState('');
   const [address, setAddress] = useState('');
   const [signatoryName, setSignatoryName] = useState('');
   const [planTier, setPlanTier] = useState<PlanTier>('free');
@@ -175,7 +175,7 @@ export default function SetupWorkspacePage() {
                   <input
                     type="text"
                     className="portal-input mt-1"
-                    placeholder="/icons/logo.png or https://..."
+                    placeholder="https://your-company.com/logo.png"
                     value={logoUrl}
                     onChange={(e) => setLogoUrl(e.target.value)}
                   />

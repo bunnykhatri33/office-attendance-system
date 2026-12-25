@@ -67,6 +67,7 @@ import { LeavesSection } from './LeavesSection';
 import { PasswordStrengthBlock } from './PasswordStrengthBlock';
 import { PunchSection } from './PunchSection';
 import { ReportsSection } from './ReportsSection';
+import { SaasBrandMark } from './SaasBrandMark';
 import { StaffOnboardingSection } from './StaffOnboardingSection';
 
 const LOCAL_STATE_KEY = 'derma_portal_v1_state';
@@ -1015,11 +1016,15 @@ export function PortalApp({
           <div className="mx-auto max-w-xl">
             <div className="mb-6 flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <img
-                  src={tenant.logoUrl}
-                  alt={tenant.companyName}
-                  className="h-11 w-11 rounded-2xl bg-white p-1 shadow"
-                />
+                {tenant.logoUrl ? (
+                  <img
+                    src={tenant.logoUrl}
+                    alt={tenant.companyName}
+                    className="h-11 w-11 rounded-2xl bg-white p-1 shadow"
+                  />
+                ) : (
+                  <SaasBrandMark className="h-11 w-11 shrink-0 shadow" />
+                )}
                 <div>
                   <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
                     {tenant.companyName}
@@ -1571,11 +1576,15 @@ export function PortalApp({
       <header className="no-print sticky top-0 z-30 border-b border-[var(--glass-border)] bg-[var(--glass-bg-strong)] backdrop-blur-xl">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
-            <img
-              src={tenant.logoUrl}
-              alt={tenant.companyName}
-              className="h-10 w-10 rounded-xl bg-white p-1 shadow-sm"
-            />
+            {tenant.logoUrl ? (
+              <img
+                src={tenant.logoUrl}
+                alt={tenant.companyName}
+                className="h-10 w-10 rounded-xl bg-white p-1 shadow-sm"
+              />
+            ) : (
+              <SaasBrandMark className="h-10 w-10 shrink-0 shadow-sm" />
+            )}
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-sm font-extrabold text-[var(--ink)] sm:text-base">
