@@ -6,13 +6,13 @@ values (
   'tenant-logos',
   'tenant-logos',
   true,
-  2097152,
+  5242880,
   array['image/png', 'image/jpeg', 'image/webp']
 )
 on conflict (id) do update
 set
   public = true,
-  file_size_limit = 2097152,
+  file_size_limit = 5242880,
   allowed_mime_types = array['image/png', 'image/jpeg', 'image/webp'];
 
 -- Allow public read access to tenant logos

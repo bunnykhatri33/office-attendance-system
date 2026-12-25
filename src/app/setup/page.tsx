@@ -7,7 +7,7 @@ import { PasswordStrengthBlock } from '@/components/PasswordStrengthBlock';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
 import type { PlanTier } from '@/lib/types';
 
-const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+const MAX_LOGO_BYTES = 5 * 1024 * 1024;
 const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
 const PLAN_OPTIONS: Array<{ id: PlanTier; label: string; desc: string }> = [
@@ -73,7 +73,7 @@ export default function SetupWorkspacePage() {
       return;
     }
     if (file.size > MAX_LOGO_BYTES) {
-      setLogoError('Logo file exceeds 2MB limit. Please choose a smaller image.');
+      setLogoError('Logo file exceeds 5MB limit. Please choose a smaller image.');
       e.target.value = '';
       return;
     }
@@ -275,7 +275,7 @@ export default function SetupWorkspacePage() {
                       className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:border-indigo-400"
                     >
                       <Upload className="h-3.5 w-3.5 text-indigo-500" />
-                      {logoUploading ? 'Uploading Logo...' : 'Upload Logo (PNG/JPG/WebP, max 2MB)'}
+                      {logoUploading ? 'Uploading Logo...' : 'Upload Logo (PNG/JPG/WebP, max 5MB)'}
                     </label>
                     {uploadedLogoName && (
                       <span className="truncate text-[11px] text-emerald-600 dark:text-emerald-400">

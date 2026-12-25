@@ -3,7 +3,7 @@ import { getSupabaseAdminConfig } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 
-const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+const MAX_LOGO_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TO_EXT: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -53,7 +53,7 @@ export async function POST(request: Request) {
 
     if (file.size > MAX_LOGO_BYTES) {
       return NextResponse.json(
-        { ok: false, error: 'Logo file exceeds 2MB limit. Please choose a smaller image.' },
+        { ok: false, error: 'Logo file exceeds 5MB limit. Please choose a smaller image.' },
         { status: 400 }
       );
     }
