@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { SaasBrandMark } from './SaasBrandMark';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -58,11 +59,7 @@ export function InstallBanner() {
     <div className="no-print sticky top-0 z-50 border-b border-purple-200 bg-purple-50/95 px-3 py-2 text-xs text-slate-900 backdrop-blur dark:border-purple-500/30 dark:bg-slate-900/95 dark:text-slate-100">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <img
-            src="/icons/icon-192.png"
-            alt="Attendance Portal"
-            className="h-7 w-7 shrink-0 rounded-lg bg-white p-0.5 shadow-sm"
-          />
+          <SaasBrandMark className="h-7 w-7 shrink-0" />
           <div className="min-w-0">
             <p className="truncate font-semibold">Attendance Portal App</p>
             <p className="truncate text-[11px] text-slate-600 dark:text-slate-300">

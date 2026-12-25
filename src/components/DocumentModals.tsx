@@ -22,6 +22,7 @@ import {
 } from '@/lib/clinic-config';
 import { resolveTenantBranding } from '@/lib/tenant';
 import type { Employee, PortalState, SessionUser, TenantBranding } from '@/lib/types';
+import { SaasBrandMark } from './SaasBrandMark';
 
 export type ActiveDocumentModal =
   | { type: 'offer'; emp: Partial<Employee> }
@@ -212,7 +213,11 @@ function OfferLetterContent({
       <div className="a4-sheet-scroll">
       <div className="a4-doc-sheet shadow-xl">
         <div className="a4-watermark" aria-hidden="true">
-          <img src="/icons/logo.png" alt="" />
+          {tenant.logoUrl ? (
+            <img src={tenant.logoUrl} alt="" />
+          ) : (
+            <SaasBrandMark className="h-44 w-44 opacity-15" />
+          )}
         </div>
         <div className="a4-content space-y-2.5 text-[10pt]">
           <div className="border-b-2 border-[#132a4a] pb-2 text-center">
@@ -441,7 +446,11 @@ function ExperienceLetterContent({
       <div className="a4-sheet-scroll">
       <div className="a4-doc-sheet shadow-xl">
         <div className="a4-watermark" aria-hidden="true">
-          <img src="/icons/logo.png" alt="" />
+          {tenant.logoUrl ? (
+            <img src={tenant.logoUrl} alt="" />
+          ) : (
+            <SaasBrandMark className="h-44 w-44 opacity-15" />
+          )}
         </div>
         <div className="a4-content space-y-3.5 text-[10.3pt]">
           <div className="border-b-2 border-[#132a4a] pb-2.5 text-center">
@@ -664,11 +673,19 @@ function SalarySlipContent({
       <div className="a4-sheet-scroll">
       <div className="a4-doc-sheet salary-slip-sheet shadow-xl">
         <div className="a4-watermark" aria-hidden="true">
-          <img src={tenant.logoUrl} alt="" />
+          {tenant.logoUrl ? (
+            <img src={tenant.logoUrl} alt="" />
+          ) : (
+            <SaasBrandMark className="h-44 w-44 opacity-15" />
+          )}
         </div>
         <div className="a4-content space-y-3.5 font-sans text-[10pt]">
           <div className="flex flex-wrap items-center gap-3 border-b-2 border-[#132a4a] pb-3 sm:gap-4">
-            <img src={tenant.logoUrl} alt={tenant.companyName} className="h-12 w-12 shrink-0 object-contain sm:h-14 sm:w-14" />
+            {tenant.logoUrl ? (
+              <img src={tenant.logoUrl} alt={tenant.companyName} className="h-12 w-12 shrink-0 object-contain sm:h-14 sm:w-14" />
+            ) : (
+              <SaasBrandMark className="h-12 w-12 shrink-0 sm:h-14 sm:w-14" />
+            )}
             <div className="min-w-0">
               <h2 className="text-sm font-extrabold tracking-wide text-[#132a4a] sm:text-base">
                 {tenant.companyName.toUpperCase()}

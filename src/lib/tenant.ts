@@ -4,7 +4,7 @@ export const DEFAULT_TENANT_BRANDING: TenantBranding = {
   id: 'default-tenant',
   slug: 'workspace',
   companyName: 'Attendance Operations Portal',
-  logoUrl: '/icons/logo.png',
+  logoUrl: '',
   address: 'Workspace Headquarters',
   signatoryName: 'Authorized Signatory',
   planTier: 'free',
@@ -27,7 +27,10 @@ export function resolveTenantBranding(
     companyName: String(
       partial?.companyName || DEFAULT_TENANT_BRANDING.companyName
     ).trim(),
-    logoUrl: String(partial?.logoUrl || DEFAULT_TENANT_BRANDING.logoUrl).trim(),
+    logoUrl:
+      partial?.logoUrl && partial.logoUrl !== '/icons/logo.png'
+        ? String(partial.logoUrl).trim()
+        : '',
     address: String(partial?.address || DEFAULT_TENANT_BRANDING.address).trim(),
     signatoryName: String(
       partial?.signatoryName || DEFAULT_TENANT_BRANDING.signatoryName
