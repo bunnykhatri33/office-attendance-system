@@ -1,0 +1,204 @@
+import { NextResponse } from 'next/server';
+import { estimatePasswordStrength, hashPasswordSync, normalizeEmail } from '@/lib/attendance-engine';
+import { getIstTodayYmd } from '@/lib/clinic-config';
+import {
+  getSupabaseAdminConfig,
+  supabaseAdminCreateAuthUser,
+  supabaseAdminRest,
+} from '@/lib/supabase/admin';
+import type { PlanTier } from '@/lib/types';
+
+export const dynamic = 'force-dynamic';
+
+function sanitizeSlug(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
+
+export async function POST(request: Request) {
+  try {
+    const cfg = getSupabaseAdminConfig();
+    if (!cfg.configured) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Supabase is not configured yet. Set NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY.',
+        },
+        { status: 503 }
+      );
+    }
+
+    const body = (await request.json()) as {
+      company_name?: string;
+      slug?: string;
+      logo_url?: string;
+      address?: string;
+      signatory_name?: string;
+      plan_tier?: PlanTier;
+      owner_name?: string;
+      owner_email?: string;
+      owner_password?: string;
+    };
+
+    const companyName = String(body?.company_name || '').trim();
+    const slug = sanitizeSlug(body?.slug || companyName);
+    const logoUrl = String(body?.logo_url || '/icons/logo.png').trim() || '/icons/logo.png';
+    const address = String(body?.address || '').trim() || 'Workspace Headquarters';
+    const signatoryName = String(body?.signatory_name || '').trim() || 'Authorized Signatory';
+    const tierRaw = String(body?.plan_tier || 'free').toLowerCase();
+    const planTier: PlanTier =
+      tierRaw === 'silver' || tierRaw === 'gold' || tierRaw === 'diamond' ? tierRaw : 'free';
+    const ownerName = String(body?.owner_name || '').trim();
+    const ownerEmail = normalizeEmail(body?.owner_email);
+    const ownerPassword = String(body?.owner_password || '');
+
+    if (!companyName || !slug) {
+      return NextResponse.json(
+        { ok: false, error: 'Company Name and valid workspace slug are required.' },
+        { status: 400 }
+      );
+    }
+    if (!ownerName || !ownerEmail) {
+      return NextResponse.json(
+        { ok: false, error: 'Owner Name and valid Owner Email are required.' },
+        { status: 400 }
+      );
+    }
+    const strength = estimatePasswordStrength(ownerPassword);
+    if (ownerPassword.length < 8 || strength.level < 2) {
+      return NextResponse.json(
+        { ok: false, error: 'Owner password must be at least 8 characters with letters and numbers/symbols.' },
+        { status: 400 }
+      );
+    }
+
+    // 1. Check slug availability
+    const existingRes = await supabaseAdminRest<Array<{ id: string }>>(
+      `/tenants?slug=eq.${encodeURIComponent(slug)}&select=id&limit=1`
+    );
+    if (existingRes.ok && existingRes.data && existingRes.data.length > 0) {
+      return NextResponse.json(
+        { ok: false, error: `Workspace slug "${slug}" is already taken. Please choose another.` },
+        { status: 409 }
+      );
+    }
+
+    // 2. Create Supabase Auth user
+    const authRes = await supabaseAdminCreateAuthUser({
+      email: ownerEmail,
+      password: ownerPassword,
+      name: ownerName,
+    });
+    if (!authRes.ok || !authRes.userId) {
+      return NextResponse.json(
+        { ok: false, error: authRes.error || 'Failed to create owner auth account.' },
+        { status: authRes.status || 400 }
+      );
+    }
+
+    // 3. Insert tenant
+    const tenantInsert = await supabaseAdminRest<
+      Array<{
+        id: string;
+        slug: string;
+        company_name: string;
+        logo_url: string;
+        address: string;
+        signatory_name: string;
+        plan_tier: PlanTier;
+      }>
+    >('/tenants', {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify({
+        slug,
+        company_name: companyName,
+        logo_url: logoUrl,
+        address,
+        signatory_name: signatoryName,
+        plan_tier: planTier,
+      }),
+    });
+
+    const tenant = tenantInsert.data?.[0];
+    if (!tenantInsert.ok || !tenant) {
+      return NextResponse.json(
+        { ok: false, error: tenantInsert.error || 'Failed to create tenant workspace.' },
+        { status: tenantInsert.status || 500 }
+      );
+    }
+
+    // 4. Insert tenant_members (role = 'owner')
+    const memberInsert = await supabaseAdminRest('/tenant_members', {
+      method: 'POST',
+      body: JSON.stringify({
+        tenant_id: tenant.id,
+        user_id: authRes.userId,
+        role: 'owner',
+      }),
+    });
+    if (!memberInsert.ok) {
+      return NextResponse.json(
+        { ok: false, error: memberInsert.error || 'Failed to link owner membership.' },
+        { status: memberInsert.status || 500 }
+      );
+    }
+
+    // 5. Create default branch & initial Owner staff profile
+    await supabaseAdminRest('/branches', {
+      method: 'POST',
+      body: JSON.stringify({
+        tenant_id: tenant.id,
+        name: `${companyName} HQ`,
+        address,
+        allowed_radius_meters: 150,
+      }),
+    });
+
+    const salt = `OWN_${Date.now()}`;
+    await supabaseAdminRest('/staff', {
+      method: 'POST',
+      body: JSON.stringify({
+        tenant_id: tenant.id,
+        login_id: ownerEmail,
+        display_id: ownerEmail,
+        emp_code: 'EMP001',
+        name: ownerName,
+        email: ownerEmail,
+        role: 'Owner',
+        department: 'Executive Management',
+        monthly_salary: 0,
+        shift_start: '09:30',
+        shift_end: '18:30',
+        week_off_day: 'Sunday',
+        join_date: getIstTodayYmd(),
+        salt,
+        password_hash: hashPasswordSync(ownerPassword, salt),
+      }),
+    });
+
+    return NextResponse.json({
+      ok: true,
+      redirectUrl: `/c/${tenant.slug}`,
+      tenant: {
+        id: tenant.id,
+        slug: tenant.slug,
+        companyName: tenant.company_name,
+        logoUrl: tenant.logo_url,
+        address: tenant.address,
+        signatoryName: tenant.signatory_name,
+        planTier: tenant.plan_tier,
+      },
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { ok: false, error: err instanceof Error ? err.message : 'Workspace setup failed.' },
+      { status: 500 }
+    );
+  }
+}
