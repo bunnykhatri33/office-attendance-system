@@ -23,6 +23,7 @@ import {
   formatInr,
   normalizeBillingCycle,
   normalizeCheckoutPlan,
+  PAYMENT_QR_PATH,
   PAYMENT_UPI_ID,
   SETUP_FEE_INR,
   SUPPORT_WHATSAPP,
@@ -527,30 +528,43 @@ function SetupWorkspaceInner() {
                     </div>
 
                     {checkout.finalPayableInr > 0 && (
-                      <div className="space-y-2.5 border-t border-[var(--glass-border)] pt-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] px-3 py-2">
-                          <div>
-                            <div className="text-[10px] uppercase tracking-wider text-[var(--ink-3)]">
-                              UPI Payment ID
+                      <div className="space-y-3 border-t border-[var(--glass-border)] pt-3">
+                        <div className="flex flex-col items-center gap-3 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-3 sm:flex-row">
+                          <img
+                            src={PAYMENT_QR_PATH}
+                            alt={`UPI QR Code (${upiId})`}
+                            className="h-32 w-32 shrink-0 rounded-xl border border-[var(--glass-border)] bg-white object-contain p-1"
+                          />
+                          <div className="min-w-0 flex-1 space-y-2 text-center sm:text-left">
+                            <div>
+                              <div className="text-[10px] uppercase tracking-wider text-[var(--ink-3)]">
+                                Scan &amp; Pay via any UPI App
+                              </div>
+                              <div className="font-mono text-xs font-bold text-[var(--ink)]">
+                                {upiId}
+                              </div>
                             </div>
-                            <div className="font-mono text-xs font-bold text-[var(--ink)]">
-                              {upiId}
+                            <div className="flex flex-wrap justify-center gap-2 sm:justify-start">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard?.writeText(upiId);
+                                  setUpiCopied(true);
+                                  window.setTimeout(() => setUpiCopied(false), 2000);
+                                }}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--glass-border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--ink)]"
+                              >
+                                {upiCopied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                                {upiCopied ? 'Copied' : 'Copy UPI ID'}
+                              </button>
+                              <a
+                                href={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=Jatin%20Khatri&am=${encodeURIComponent(String(checkout.finalPayableInr))}&cu=INR`}
+                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700"
+                              >
+                                Pay {formatInr(checkout.finalPayableInr)} in UPI App
+                              </a>
                             </div>
                           </div>
-                          {PAYMENT_UPI_ID && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void navigator.clipboard?.writeText(PAYMENT_UPI_ID);
-                                setUpiCopied(true);
-                                window.setTimeout(() => setUpiCopied(false), 2000);
-                              }}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--glass-border)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)]"
-                            >
-                              {upiCopied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                              {upiCopied ? 'Copied' : 'Copy UPI'}
-                            </button>
-                          )}
                         </div>
 
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

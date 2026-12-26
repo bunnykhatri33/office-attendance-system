@@ -17,8 +17,11 @@ export const SETUP_FEE_INR = Math.max(
 );
 
 export const PAYMENT_UPI_ID = String(
-  process.env.NEXT_PUBLIC_PAYMENT_UPI_ID || ''
+  process.env.NEXT_PUBLIC_PAYMENT_UPI_ID || 'jatinkhatri119@pingpay'
 ).trim();
+
+export const PAYMENT_QR_PATH =
+  String(process.env.NEXT_PUBLIC_PAYMENT_QR_PATH || '/upi-qr.png').trim() || '/upi-qr.png';
 
 export const SUPPORT_WHATSAPP = String(
   process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || ''
