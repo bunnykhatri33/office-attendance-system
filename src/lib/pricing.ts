@@ -1,0 +1,143 @@
+import type { PlanTier } from './types';
+
+export type BillingCycle = '1m' | '6m' | '12m';
+
+export interface SubscriptionPlanSpec {
+  id: 'silver' | 'gold' | 'diamond';
+  name: string;
+  subtitle: string;
+  popular?: boolean;
+  features: string[];
+  prices: Record<BillingCycle, number>;
+}
+
+export const SETUP_FEE_INR = Math.max(
+  0,
+  Number(process.env.NEXT_PUBLIC_SETUP_FEE_INR || 299) || 299
+);
+
+export const PAYMENT_UPI_ID = String(
+  process.env.NEXT_PUBLIC_PAYMENT_UPI_ID || ''
+).trim();
+
+export const SUPPORT_WHATSAPP = String(
+  process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || ''
+)
+  .replace(/\D/g, '')
+  .trim();
+
+export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
+  {
+    id: 'silver',
+    name: 'Silver',
+    subtitle: 'Ad-free multi-branch operations',
+    features: [
+      '100% Ad-free workspace',
+      'Multi-branch GPS & polygon geofence',
+      'Email & WhatsApp OTP login',
+      'Up to 50 active staff',
+    ],
+    prices: {
+      '1m': 699,
+      '6m': 3599,
+      '12m': 6299,
+    },
+  },
+  {
+    id: 'gold',
+    name: 'Gold',
+    subtitle: 'Full HR, Payroll & A4 Letters',
+    popular: true,
+    features: [
+      'Everything in Silver',
+      'Automated Monthly Payroll & LWP cuts',
+      '1-Click A4 Offer, Experience & Salary Slips',
+      'Role-based Room & Hygiene Checklists',
+    ],
+    prices: {
+      '1m': 1799,
+      '6m': 9199,
+      '12m': 16199,
+    },
+  },
+  {
+    id: 'diamond',
+    name: 'Diamond / Pro',
+    subtitle: 'Enterprise SLA & priority support',
+    features: [
+      'Everything in Gold',
+      'Unlimited staff & branches',
+      'Priority WhatsApp & onboarding support',
+      'Custom integrations & JSON backup restore',
+    ],
+    prices: {
+      '1m': 3999,
+      '6m': 20399,
+      '12m': 35999,
+    },
+  },
+];
+
+export function formatInr(amount: number): string {
+  return `₹${Math.max(0, Math.round(amount)).toLocaleString('en-IN')}`;
+}
+
+export function normalizeCheckoutPlan(raw?: string | null): 'setup' | PlanTier {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'setup') return 'setup';
+  if (val === 'silver' || val === 'gold' || val === 'diamond' || val === 'pro') {
+    return val;
+  }
+  return 'free';
+}
+
+export function normalizeBillingCycle(raw?: string | null): BillingCycle {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === '6m' || val === '12m') return val;
+  return '1m';
+}
+
+export function calculatePlanCheckout(
+  plan: 'setup' | PlanTier,
+  cycle: BillingCycle
+): {
+  label: string;
+  basePriceInr: number;
+  discountInr: number;
+  finalPayableInr: number;
+  waiverApplied: boolean;
+} {
+  if (plan === 'setup') {
+    return {
+      label: 'One-Time Portal Setup',
+      basePriceInr: SETUP_FEE_INR,
+      discountInr: 0,
+      finalPayableInr: SETUP_FEE_INR,
+      waiverApplied: false,
+    };
+  }
+  if (plan === 'free') {
+    return {
+      label: 'Free Workspace (Ad-Supported)',
+      basePriceInr: 0,
+      discountInr: 0,
+      finalPayableInr: 0,
+      waiverApplied: false,
+    };
+  }
+
+  const specId = plan === 'pro' ? 'diamond' : plan;
+  const spec = SUBSCRIPTION_PLANS.find((p) => p.id === specId) || SUBSCRIPTION_PLANS[0];
+  const basePriceInr = spec.prices[cycle];
+  const waiverApplied = cycle === '6m' || cycle === '12m';
+  const discountInr = waiverApplied ? SETUP_FEE_INR : 0;
+  const finalPayableInr = Math.max(0, basePriceInr - discountInr);
+
+  return {
+    label: `${spec.name} Plan (${cycle === '1m' ? '1 Month' : cycle === '6m' ? '6 Months' : '12 Months'})`,
+    basePriceInr,
+    discountInr,
+    finalPayableInr,
+    waiverApplied,
+  };
+}

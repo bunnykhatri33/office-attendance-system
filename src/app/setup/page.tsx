@@ -1,10 +1,33 @@
 'use client';
 
 import { Suspense, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Building2, CheckCircle2, Moon, Sparkles, Sun, Trash2, Upload } from 'lucide-react';
+import {
+  Building2,
+  Check,
+  CheckCircle2,
+  Copy,
+  Moon,
+  Send,
+  ShoppingBag,
+  Sparkles,
+  Sun,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { PasswordStrengthBlock } from '@/components/PasswordStrengthBlock';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
+import {
+  calculatePlanCheckout,
+  formatInr,
+  normalizeBillingCycle,
+  normalizeCheckoutPlan,
+  PAYMENT_UPI_ID,
+  SETUP_FEE_INR,
+  SUPPORT_WHATSAPP,
+  type BillingCycle,
+} from '@/lib/pricing';
 import type { PlanTier } from '@/lib/types';
 
 const MAX_LOGO_BYTES = 5 * 1024 * 1024;
@@ -32,6 +55,8 @@ function SetupWorkspaceInner() {
   const searchParams = useSearchParams();
   const isUpgradeMode = searchParams.get('upgrade') === '1';
   const presetSlug = toSlug(searchParams.get('slug') || '');
+  const queryPlan = normalizeCheckoutPlan(searchParams.get('plan'));
+  const queryCycle = normalizeBillingCycle(searchParams.get('cycle'));
 
   const logoInputRef = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
@@ -45,7 +70,19 @@ function SetupWorkspaceInner() {
   const [address, setAddress] = useState('');
   const [signatoryName, setSignatoryName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
-  const [planTier, setPlanTier] = useState<PlanTier>(isUpgradeMode ? 'silver' : 'free');
+  const [isSetupOnly, setIsSetupOnly] = useState(queryPlan === 'setup');
+  const [planTier, setPlanTier] = useState<PlanTier>(
+    queryPlan === 'setup'
+      ? 'free'
+      : queryPlan !== 'free'
+        ? queryPlan
+        : isUpgradeMode
+          ? 'silver'
+          : 'free'
+  );
+  const [billingCycle, setBillingCycle] = useState<BillingCycle>(queryCycle);
+  const [utrNumber, setUtrNumber] = useState('');
+  const [upiCopied, setUpiCopied] = useState(false);
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerPassword, setOwnerPassword] = useState('');
@@ -58,10 +95,18 @@ function SetupWorkspaceInner() {
       setSlug(presetSlug);
       setSlugEdited(true);
     }
-    if (isUpgradeMode) {
+    if (queryPlan === 'setup') {
+      setIsSetupOnly(true);
+      setPlanTier('free');
+    } else if (queryPlan !== 'free') {
+      setIsSetupOnly(false);
+      setPlanTier(queryPlan);
+    } else if (isUpgradeMode) {
+      setIsSetupOnly(false);
       setPlanTier((prev) => (prev === 'free' ? 'silver' : prev));
     }
-  }, [presetSlug, isUpgradeMode]);
+    setBillingCycle(queryCycle);
+  }, [presetSlug, isUpgradeMode, queryPlan, queryCycle]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem('derma_portal_v1_theme');
@@ -380,22 +425,35 @@ function SetupWorkspaceInner() {
               )}
 
               <div>
-                <label className="text-xs font-semibold text-[var(--ink-2)]">Plan Tier</label>
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-[var(--ink-2)]">Plan Tier</label>
+                  <Link
+                    href="/pricing"
+                    className="text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
+                  >
+                    Compare Plans &amp; Save ₹{SETUP_FEE_INR}
+                  </Link>
+                </div>
                 <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {PLAN_OPTIONS.map((plan) => (
                     <button
                       key={plan.id}
                       type="button"
-                      onClick={() => setPlanTier(plan.id)}
+                      onClick={() => {
+                        setIsSetupOnly(false);
+                        setPlanTier(plan.id);
+                      }}
                       className={`cursor-pointer rounded-2xl border p-2.5 text-left transition ${
-                        planTier === plan.id
+                        !isSetupOnly && planTier === plan.id
                           ? 'border-indigo-500 bg-indigo-500/12 text-[var(--ink)] shadow-sm'
                           : 'border-[var(--glass-border)] bg-[var(--surface-muted)] text-[var(--ink-2)]'
                       }`}
                     >
                       <div className="flex items-center justify-between text-xs font-bold">
                         <span>{plan.label}</span>
-                        {planTier === plan.id && <Sparkles className="h-3 w-3 text-indigo-500" />}
+                        {!isSetupOnly && planTier === plan.id && (
+                          <Sparkles className="h-3 w-3 text-indigo-500" />
+                        )}
                       </div>
                       <div className="mt-1 text-[10px] leading-tight text-[var(--ink-3)]">
                         {plan.desc}
@@ -403,7 +461,120 @@ function SetupWorkspaceInner() {
                     </button>
                   ))}
                 </div>
+
+                {!isSetupOnly && planTier !== 'free' && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {(['1m', '6m', '12m'] as const).map((cyc) => (
+                      <button
+                        key={cyc}
+                        type="button"
+                        onClick={() => setBillingCycle(cyc)}
+                        className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                          billingCycle === cyc
+                            ? 'border-indigo-500 bg-indigo-600 text-white'
+                            : 'border-[var(--glass-border)] bg-[var(--surface-muted)] text-[var(--ink-2)]'
+                        }`}
+                      >
+                        {cyc === '1m' ? '1 Month' : cyc === '6m' ? '6 Months (−₹299)' : '12 Months (−₹299)'}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
+
+              {/* Order / Cart Summary & UPI Payment */}
+              {(() => {
+                const activeCheckoutPlan = isSetupOnly ? 'setup' : planTier;
+                const checkout = calculatePlanCheckout(activeCheckoutPlan, billingCycle);
+                const upiId = PAYMENT_UPI_ID || 'Configure NEXT_PUBLIC_PAYMENT_UPI_ID';
+                const targetSlug = slug || toSlug(companyName) || 'workspace';
+                const waText = `Hi, I have paid ${formatInr(checkout.finalPayableInr)} for ${checkout.label} (Workspace: /c/${targetSlug}${companyName ? `, Company: ${companyName}` : ''}). UTR / Ref: ${utrNumber || 'PENDING'}`;
+                const waHref = SUPPORT_WHATSAPP
+                  ? `https://wa.me/${encodeURIComponent(SUPPORT_WHATSAPP)}?text=${encodeURIComponent(waText)}`
+                  : `https://wa.me/?text=${encodeURIComponent(waText)}`;
+
+                return (
+                  <div className="rounded-2xl border border-indigo-500/25 bg-[var(--surface-muted)] p-4 text-xs space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 font-extrabold text-[var(--ink)]">
+                        <ShoppingBag className="h-3.5 w-3.5 text-indigo-500" />
+                        Order Summary
+                      </span>
+                      {checkout.waiverApplied && (
+                        <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          ₹{SETUP_FEE_INR} Setup Fee Waived
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-[var(--glass-border)] pt-2">
+                      <div className="flex justify-between text-[var(--ink-2)]">
+                        <span>{checkout.label}</span>
+                        <span className="font-semibold text-[var(--ink)]">
+                          {formatInr(checkout.basePriceInr)}
+                        </span>
+                      </div>
+                      {checkout.waiverApplied && (
+                        <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
+                          <span>Setup Fee Credit / Launch Discount</span>
+                          <span className="font-bold">−{formatInr(checkout.discountInr)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between border-t border-[var(--glass-border)] pt-1.5 text-sm font-extrabold text-[var(--ink)]">
+                        <span>Total Payable</span>
+                        <span>{formatInr(checkout.finalPayableInr)}</span>
+                      </div>
+                    </div>
+
+                    {checkout.finalPayableInr > 0 && (
+                      <div className="space-y-2.5 border-t border-[var(--glass-border)] pt-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] px-3 py-2">
+                          <div>
+                            <div className="text-[10px] uppercase tracking-wider text-[var(--ink-3)]">
+                              UPI Payment ID
+                            </div>
+                            <div className="font-mono text-xs font-bold text-[var(--ink)]">
+                              {upiId}
+                            </div>
+                          </div>
+                          {PAYMENT_UPI_ID && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(PAYMENT_UPI_ID);
+                                setUpiCopied(true);
+                                window.setTimeout(() => setUpiCopied(false), 2000);
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--glass-border)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)]"
+                            >
+                              {upiCopied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                              {upiCopied ? 'Copied' : 'Copy UPI'}
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <input
+                            type="text"
+                            placeholder="Enter UPI UTR / Transaction ID"
+                            value={utrNumber}
+                            onChange={(e) => setUtrNumber(e.target.value)}
+                            className="portal-input py-2 text-xs"
+                          />
+                          <a
+                            href={waHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                          >
+                            <Send className="h-3.5 w-3.5" /> Send Confirmation on WhatsApp
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {!isUpgradeMode && (
               <div className="border-t border-[var(--glass-border)] pt-4">
@@ -468,6 +639,18 @@ function SetupWorkspaceInner() {
             </form>
           )}
         </div>
+
+        <footer className="mt-6 flex flex-wrap items-center justify-center gap-4 text-xs text-[var(--ink-3)]">
+          <Link href="/pricing" className="hover:underline">
+            Pricing
+          </Link>
+          <Link href="/privacy" className="hover:underline">
+            Privacy Policy
+          </Link>
+          <Link href="/terms" className="hover:underline">
+            Terms of Service
+          </Link>
+        </footer>
       </div>
     </div>
   );

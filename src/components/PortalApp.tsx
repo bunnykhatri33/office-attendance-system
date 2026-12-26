@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Calendar,
   CheckCircle2,
   Clock,
+  CreditCard,
   Download,
   Eye,
   EyeOff,
@@ -42,6 +44,13 @@ import { buildInitialPortalState } from '@/lib/clinic-seed';
 import { type GpsPayload, validateClinicGeofencePunch } from '@/lib/geofence';
 import { getDefaultLanguageForUser, tr } from '@/lib/i18n';
 import { stripDemoRecordsFromState } from '@/lib/live-import';
+import {
+  calculatePlanCheckout,
+  formatInr,
+  SETUP_FEE_INR,
+  SUBSCRIPTION_PLANS,
+  type BillingCycle,
+} from '@/lib/pricing';
 import { resolveTenantBranding } from '@/lib/tenant';
 import type {
   AttendanceRecord,
@@ -168,6 +177,8 @@ export function PortalApp({
   const [cycleMonth, setCycleMonth] = useState(DEFAULT_CYCLE_MONTH);
   const [activeTab, setActiveTab] = useState<NavTabId>('all');
   const [docModal, setDocModal] = useState<ActiveDocumentModal>(null);
+  const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [planModalCycle, setPlanModalCycle] = useState<BillingCycle>('6m');
   const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
 
   // Login form state (credentials must be entered explicitly; no prefilled bypass)
@@ -1422,8 +1433,13 @@ export function PortalApp({
             />
           </div>
 
-          <footer className="mt-6 text-center text-xs text-[var(--ink-3)] opacity-80">
-            {tenant.companyName} © {new Date().getFullYear()}. All Rights Reserved.
+          <footer className="mt-6 space-y-1 text-center text-xs text-[var(--ink-3)] opacity-80">
+            <div>{tenant.companyName} © {new Date().getFullYear()}. All Rights Reserved.</div>
+            <div className="flex justify-center gap-3 text-[11px]">
+              <Link href="/pricing" className="hover:underline">Pricing</Link>
+              <Link href="/privacy" className="hover:underline">Privacy</Link>
+              <Link href="/terms" className="hover:underline">Terms</Link>
+            </div>
           </footer>
         </div>
 
@@ -1763,6 +1779,16 @@ export function PortalApp({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setPlanModalOpen(true)}
+                  title="View current plan, expiry & subscription upgrades"
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-500/30 bg-indigo-500/12 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-200"
+                >
+                  <CreditCard className="h-3.5 w-3.5" />
+                  <span className="hidden lg:inline">Plan &amp; Subscription</span>
+                  <span className="lg:hidden">Plan</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleExportFullBackup}
                   title="Export Full Backup (JSON): staff, attendance, leaves, salary slips & GPS logs"
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
@@ -1958,10 +1984,113 @@ export function PortalApp({
           />
         )}
 
-        <footer className="pt-4 pb-2 text-center text-xs text-[var(--ink-3)] opacity-80">
-          {tenant.companyName} © {new Date().getFullYear()}. All Rights Reserved.
+        <footer className="space-y-1 pt-4 pb-2 text-center text-xs text-[var(--ink-3)] opacity-80">
+          <div>{tenant.companyName} © {new Date().getFullYear()}. All Rights Reserved.</div>
+          <div className="flex justify-center gap-3 text-[11px]">
+            <Link href="/pricing" className="hover:underline">Pricing</Link>
+            <Link href="/privacy" className="hover:underline">Privacy</Link>
+            <Link href="/terms" className="hover:underline">Terms</Link>
+          </div>
         </footer>
       </main>
+
+      {/* Plan & Subscription Modal (Owner / Admin) */}
+      {planModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+          <div className="glass-card max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-3xl p-6 shadow-2xl">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-extrabold text-[var(--ink)]">
+                  Plan &amp; Subscription
+                </h3>
+                <p className="text-xs text-[var(--ink-3)]">
+                  Current Plan:{' '}
+                  <span className="font-bold uppercase text-indigo-600 dark:text-indigo-300">
+                    {tenant.planTier}
+                  </span>
+                  {tenant.planExpiresAt
+                    ? ` • Expires on ${new Date(tenant.planExpiresAt).toLocaleDateString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}`
+                    : tenant.planTier === 'free'
+                      ? ' • Ad-supported'
+                      : ' • Active'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPlanModalOpen(false)}
+                className="cursor-pointer rounded-xl border border-[var(--glass-border)] px-3 py-1 text-xs font-semibold text-[var(--ink-2)]"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
+              <span className="font-bold text-emerald-800 dark:text-emerald-200">
+                Save {formatInr(SETUP_FEE_INR)} — ₹{SETUP_FEE_INR} off on 6-month &amp; 12-month plans
+              </span>
+              <div className="inline-flex rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-0.5">
+                {(['1m', '6m', '12m'] as const).map((cyc) => (
+                  <button
+                    key={cyc}
+                    type="button"
+                    onClick={() => setPlanModalCycle(cyc)}
+                    className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                      planModalCycle === cyc
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-[var(--ink-2)]'
+                    }`}
+                  >
+                    {cyc === '1m' ? '1m' : cyc === '6m' ? '6m (−₹299)' : '12m (−₹299)'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {SUBSCRIPTION_PLANS.map((plan) => {
+                const calc = calculatePlanCheckout(plan.id, planModalCycle);
+                const href = `/setup?upgrade=1&slug=${encodeURIComponent(tenant.slug)}&plan=${plan.id}&cycle=${planModalCycle}`;
+                return (
+                  <div
+                    key={plan.id}
+                    className="flex flex-col justify-between rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-4 text-xs"
+                  >
+                    <div>
+                      <div className="font-extrabold text-[var(--ink)]">{plan.name}</div>
+                      <div className="text-[11px] text-[var(--ink-3)]">{plan.subtitle}</div>
+                      <div className="mt-2 flex items-baseline gap-1.5">
+                        <span className="text-xl font-extrabold text-[var(--ink)]">
+                          {formatInr(calc.finalPayableInr)}
+                        </span>
+                        {calc.waiverApplied && (
+                          <span className="text-[11px] text-[var(--ink-3)] line-through">
+                            {formatInr(calc.basePriceInr)}
+                          </span>
+                        )}
+                      </div>
+                      {calc.waiverApplied && (
+                        <div className="mt-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-300">
+                          ₹{SETUP_FEE_INR} off applied
+                        </div>
+                      )}
+                    </div>
+                    <Link
+                      href={href}
+                      className="mt-4 inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-pink-500 px-3 py-2 text-[11px] font-bold text-white hover:brightness-110"
+                    >
+                      {tenant.planTier === plan.id ? 'Renew Plan' : `Upgrade to ${plan.name}`}
+                    </Link>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Animated Expand Pill Floating Bottom Navigation */}
       <ExpandPillNav
