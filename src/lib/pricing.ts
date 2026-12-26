@@ -23,11 +23,16 @@ export const PAYMENT_UPI_ID = String(
 export const PAYMENT_QR_PATH =
   String(process.env.NEXT_PUBLIC_PAYMENT_QR_PATH || '/upi-qr.png').trim() || '/upi-qr.png';
 
-export const SUPPORT_WHATSAPP = String(
-  process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || ''
-)
-  .replace(/\D/g, '')
-  .trim();
+export const SUPPORT_WHATSAPP = (
+  String(process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || '919315140414')
+    .replace(/\D/g, '')
+    .trim() || '919315140414'
+);
+
+export function buildWhatsAppSupportUrl(message: string): string {
+  const digits = SUPPORT_WHATSAPP.replace(/\D/g, '') || '919315140414';
+  return `https://api.whatsapp.com/send?phone=${encodeURIComponent(digits)}&text=${encodeURIComponent(message)}`;
+}
 
 export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
   {

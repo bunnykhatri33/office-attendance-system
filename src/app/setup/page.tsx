@@ -26,9 +26,9 @@ import {
   PAYMENT_QR_PATH,
   PAYMENT_UPI_ID,
   SETUP_FEE_INR,
-  SUPPORT_WHATSAPP,
   type BillingCycle,
 } from '@/lib/pricing';
+import { WhatsAppTopicButton } from '@/components/WhatsAppTopicSupport';
 import type { PlanTier } from '@/lib/types';
 
 const MAX_LOGO_BYTES = 5 * 1024 * 1024;
@@ -487,12 +487,8 @@ function SetupWorkspaceInner() {
               {(() => {
                 const activeCheckoutPlan = isSetupOnly ? 'setup' : planTier;
                 const checkout = calculatePlanCheckout(activeCheckoutPlan, billingCycle);
-                const upiId = PAYMENT_UPI_ID || 'Configure NEXT_PUBLIC_PAYMENT_UPI_ID';
+                const upiId = PAYMENT_UPI_ID || 'jatinkhatri119@pingpay';
                 const targetSlug = slug || toSlug(companyName) || 'workspace';
-                const waText = `Hi, I have paid ${formatInr(checkout.finalPayableInr)} for ${checkout.label} (Workspace: /c/${targetSlug}${companyName ? `, Company: ${companyName}` : ''}). UTR / Ref: ${utrNumber || 'PENDING'}`;
-                const waHref = SUPPORT_WHATSAPP
-                  ? `https://wa.me/${encodeURIComponent(SUPPORT_WHATSAPP)}?text=${encodeURIComponent(waText)}`
-                  : `https://wa.me/?text=${encodeURIComponent(waText)}`;
 
                 return (
                   <div className="rounded-2xl border border-indigo-500/25 bg-[var(--surface-muted)] p-4 text-xs space-y-3">
@@ -575,14 +571,19 @@ function SetupWorkspaceInner() {
                             onChange={(e) => setUtrNumber(e.target.value)}
                             className="portal-input py-2 text-xs"
                           />
-                          <a
-                            href={waHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
-                          >
-                            <Send className="h-3.5 w-3.5" /> Send Confirmation on WhatsApp
-                          </a>
+                          <WhatsAppTopicButton
+                            label="Send Confirmation on WhatsApp"
+                            defaultTopic="payment_utr"
+                            context={{
+                              workspaceSlug: targetSlug,
+                              companyName,
+                              planLabel: checkout.label,
+                              amountInr: checkout.finalPayableInr,
+                              utr: utrNumber,
+                              waiverApplied: checkout.waiverApplied,
+                            }}
+                            className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                          />
                         </div>
                       </div>
                     )}
@@ -664,6 +665,15 @@ function SetupWorkspaceInner() {
           <Link href="/terms" className="hover:underline">
             Terms of Service
           </Link>
+          <WhatsAppTopicButton
+            label="WhatsApp Support"
+            defaultTopic={isUpgradeMode ? 'upgrade_renewal' : 'new_setup'}
+            context={{
+              workspaceSlug: slug || presetSlug || 'workspace',
+              companyName,
+            }}
+            className="inline-flex cursor-pointer items-center gap-1 hover:underline"
+          />
         </footer>
       </div>
     </div>

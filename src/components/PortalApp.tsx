@@ -52,6 +52,7 @@ import {
   type BillingCycle,
 } from '@/lib/pricing';
 import { resolveTenantBranding } from '@/lib/tenant';
+import { WhatsAppTopicButton } from './WhatsAppTopicSupport';
 import type {
   AttendanceRecord,
   AttendanceStatus,
@@ -1439,6 +1440,16 @@ export function PortalApp({
               <Link href="/pricing" className="hover:underline">Pricing</Link>
               <Link href="/privacy" className="hover:underline">Privacy</Link>
               <Link href="/terms" className="hover:underline">Terms</Link>
+              <WhatsAppTopicButton
+                label="Support"
+                defaultTopic="general_support"
+                context={{
+                  workspaceSlug: tenant.slug,
+                  companyName: tenant.companyName,
+                  planLabel: tenant.planTier.toUpperCase(),
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 hover:underline"
+              />
             </div>
           </footer>
         </div>
@@ -1990,6 +2001,16 @@ export function PortalApp({
             <Link href="/pricing" className="hover:underline">Pricing</Link>
             <Link href="/privacy" className="hover:underline">Privacy</Link>
             <Link href="/terms" className="hover:underline">Terms</Link>
+            <WhatsAppTopicButton
+              label="Support"
+              defaultTopic="general_support"
+              context={{
+                workspaceSlug: tenant.slug,
+                companyName: tenant.companyName,
+                planLabel: tenant.planTier.toUpperCase(),
+              }}
+              className="inline-flex cursor-pointer items-center gap-1 hover:underline"
+            />
           </div>
         </footer>
       </main>
@@ -2019,13 +2040,26 @@ export function PortalApp({
                       : ' • Active'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setPlanModalOpen(false)}
-                className="cursor-pointer rounded-xl border border-[var(--glass-border)] px-3 py-1 text-xs font-semibold text-[var(--ink-2)]"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-2">
+                <WhatsAppTopicButton
+                  label="Need Help?"
+                  defaultTopic="upgrade_renewal"
+                  context={{
+                    workspaceSlug: tenant.slug,
+                    companyName: tenant.companyName,
+                    planLabel: `${tenant.planTier.toUpperCase()} (${planModalCycle})`,
+                    waiverApplied: planModalCycle === '6m' || planModalCycle === '12m',
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1 text-xs font-bold text-white hover:bg-emerald-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => setPlanModalOpen(false)}
+                  className="cursor-pointer rounded-xl border border-[var(--glass-border)] px-3 py-1 text-xs font-semibold text-[var(--ink-2)]"
+                >
+                  Close
+                </button>
+              </div>
             </div>
 
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs">

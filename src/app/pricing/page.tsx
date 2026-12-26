@@ -12,6 +12,7 @@ import {
   Tag,
 } from 'lucide-react';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
+import { WhatsAppTopicButton } from '@/components/WhatsAppTopicSupport';
 import {
   calculatePlanCheckout,
   formatInr,
@@ -243,6 +244,11 @@ export default function PricingPage() {
           <Link href="/terms" className="hover:underline">
             Terms of Service
           </Link>
+          <WhatsAppTopicButton
+            label="WhatsApp Support &amp; Sponsor Inquiry"
+            defaultTopic="upgrade_renewal"
+            className="inline-flex cursor-pointer items-center gap-1 hover:underline"
+          />
         </footer>
       </div>
     </div>

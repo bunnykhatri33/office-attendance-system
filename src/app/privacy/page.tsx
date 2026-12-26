@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
+import { WhatsAppTopicButton } from '@/components/WhatsAppTopicSupport';
 
 export default function PrivacyPolicyPage() {
   return (
@@ -60,10 +61,15 @@ export default function PrivacyPolicyPage() {
           </section>
         </article>
 
-        <footer className="flex justify-center gap-4 text-xs text-[var(--ink-3)]">
+        <footer className="flex flex-wrap justify-center gap-4 text-xs text-[var(--ink-3)]">
           <Link href="/" className="hover:underline">Home</Link>
           <Link href="/pricing" className="hover:underline">Pricing</Link>
           <Link href="/terms" className="hover:underline">Terms of Service</Link>
+          <WhatsAppTopicButton
+            label="Support"
+            defaultTopic="general_support"
+            className="inline-flex cursor-pointer items-center gap-1 hover:underline"
+          />
         </footer>
       </div>
     </div>
