@@ -17,6 +17,39 @@ import type {
   TenantBranding,
 } from './types';
 
+interface SupabaseTenantRow {
+  id: string;
+  slug: string;
+  company_name: string;
+  logo_url?: string;
+  address?: string;
+  signatory_name?: string;
+  plan_tier?: PlanTier;
+  contact_phone?: string | null;
+  plan_expires_at?: string | null;
+  is_active?: boolean | null;
+  ad_max_slots?: number | null;
+  ad_cpm_inr?: number | null;
+  ad_cpc_inr?: number | null;
+}
+
+async function fetchTenantRowBySlug(
+  slug: string
+): Promise<SupabaseTenantRow | null> {
+  const fullSelect =
+    'id,slug,company_name,logo_url,address,signatory_name,plan_tier,contact_phone,plan_expires_at,is_active,ad_max_slots,ad_cpm_inr,ad_cpc_inr';
+  const res = await supabaseAdminRest<SupabaseTenantRow[]>(
+    `/tenants?slug=eq.${encodeURIComponent(slug)}&select=${fullSelect}&limit=1`
+  );
+  if (res.ok) {
+    return res.data?.[0] || null;
+  }
+  const fallbackRes = await supabaseAdminRest<SupabaseTenantRow[]>(
+    `/tenants?slug=eq.${encodeURIComponent(slug)}&select=id,slug,company_name,logo_url,address,signatory_name,plan_tier&limit=1`
+  );
+  return fallbackRes.ok ? fallbackRes.data?.[0] || null : null;
+}
+
 export async function loadTenantBrandingFromSupabase(
   slug?: string
 ): Promise<TenantBranding> {
@@ -27,20 +60,7 @@ export async function loadTenantBrandingFromSupabase(
 
   const adminCfg = getSupabaseAdminConfig();
   if (adminCfg.configured) {
-    const res = await supabaseAdminRest<
-      Array<{
-        id?: string;
-        slug?: string;
-        company_name?: string;
-        logo_url?: string;
-        address?: string;
-        signatory_name?: string;
-        plan_tier?: PlanTier;
-      }>
-    >(
-      `/tenants?slug=eq.${encodeURIComponent(targetSlug)}&select=id,slug,company_name,logo_url,address,signatory_name,plan_tier&limit=1`
-    );
-    const row = res.ok ? res.data?.[0] : null;
+    const row = await fetchTenantRowBySlug(targetSlug);
     if (row) {
       return resolveTenantBranding({
         id: row.id,
@@ -50,21 +70,17 @@ export async function loadTenantBrandingFromSupabase(
         address: row.address,
         signatoryName: row.signatory_name,
         planTier: row.plan_tier,
+        contactPhone: row.contact_phone || '',
+        planExpiresAt: row.plan_expires_at || null,
+        isActive: row.is_active !== false,
+        adMaxSlots: row.ad_max_slots ?? 1,
+        adCpmInr: row.ad_cpm_inr ?? 120,
+        adCpcInr: row.ad_cpc_inr ?? 8,
       });
     }
   }
 
   return DEFAULT_TENANT_BRANDING;
-}
-
-interface SupabaseTenantRow {
-  id: string;
-  slug: string;
-  company_name: string;
-  logo_url?: string;
-  address?: string;
-  signatory_name?: string;
-  plan_tier?: PlanTier;
 }
 
 interface SupabaseBranchRow {
@@ -117,10 +133,7 @@ export async function loadTenantWorkspaceState(
     };
   }
 
-  const tenantRes = await supabaseAdminRest<SupabaseTenantRow[]>(
-    `/tenants?slug=eq.${encodeURIComponent(cleanSlug)}&select=id,slug,company_name,logo_url,address,signatory_name,plan_tier&limit=1`
-  );
-  const tenantRow = tenantRes.ok ? tenantRes.data?.[0] : null;
+  const tenantRow = await fetchTenantRowBySlug(cleanSlug);
   if (!tenantRow) {
     return {
       found: false,
@@ -137,6 +150,12 @@ export async function loadTenantWorkspaceState(
     address: tenantRow.address,
     signatoryName: tenantRow.signatory_name,
     planTier: tenantRow.plan_tier,
+    contactPhone: tenantRow.contact_phone || '',
+    planExpiresAt: tenantRow.plan_expires_at || null,
+    isActive: tenantRow.is_active !== false,
+    adMaxSlots: tenantRow.ad_max_slots ?? 1,
+    adCpmInr: tenantRow.ad_cpm_inr ?? 120,
+    adCpcInr: tenantRow.ad_cpc_inr ?? 8,
   });
 
   const [branchesRes, staffRes, attRes, leavesRes, checkRes] = await Promise.all([

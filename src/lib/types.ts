@@ -1,4 +1,4 @@
-export type PlanTier = 'free' | 'silver' | 'gold' | 'diamond';
+export type PlanTier = 'free' | 'silver' | 'gold' | 'diamond' | 'pro';
 
 export interface TenantBranding {
   id: string;
@@ -8,6 +8,12 @@ export interface TenantBranding {
   address: string;
   signatoryName: string;
   planTier: PlanTier;
+  contactPhone?: string;
+  planExpiresAt?: string | null;
+  isActive?: boolean;
+  adMaxSlots?: number;
+  adCpmInr?: number;
+  adCpcInr?: number;
 }
 
 export type Role =

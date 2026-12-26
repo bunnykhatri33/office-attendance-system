@@ -15,9 +15,14 @@ export function resolveTenantBranding(
 ): TenantBranding {
   const tierRaw = String(partial?.planTier || DEFAULT_TENANT_BRANDING.planTier).toLowerCase();
   const planTier: PlanTier =
-    tierRaw === 'silver' || tierRaw === 'gold' || tierRaw === 'diamond'
+    tierRaw === 'silver' || tierRaw === 'gold' || tierRaw === 'diamond' || tierRaw === 'pro'
       ? tierRaw
       : 'free';
+
+  const adMaxSlotsRaw = Number(partial?.adMaxSlots);
+  const adMaxSlots = Number.isFinite(adMaxSlotsRaw) && adMaxSlotsRaw >= 1
+    ? Math.min(3, Math.floor(adMaxSlotsRaw))
+    : 1;
 
   return {
     id: String(partial?.id || DEFAULT_TENANT_BRANDING.id).trim(),
@@ -36,5 +41,11 @@ export function resolveTenantBranding(
       partial?.signatoryName || DEFAULT_TENANT_BRANDING.signatoryName
     ).trim(),
     planTier,
+    contactPhone: partial?.contactPhone ? String(partial.contactPhone).trim() : '',
+    planExpiresAt: partial?.planExpiresAt ? String(partial.planExpiresAt).trim() : null,
+    isActive: partial?.isActive !== false,
+    adMaxSlots,
+    adCpmInr: Number.isFinite(Number(partial?.adCpmInr)) ? Number(partial?.adCpmInr) : 120,
+    adCpcInr: Number.isFinite(Number(partial?.adCpcInr)) ? Number(partial?.adCpcInr) : 8,
   };
 }

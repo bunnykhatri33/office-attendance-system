@@ -1,0 +1,812 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  Building2,
+  CalendarClock,
+  CheckCircle2,
+  ExternalLink,
+  IndianRupee,
+  Lock,
+  LogOut,
+  MessageSquare,
+  Moon,
+  RefreshCw,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { SaasBrandMark } from '@/components/SaasBrandMark';
+
+interface CompanyItem {
+  id: string;
+  slug: string;
+  companyName: string;
+  logoUrl: string;
+  address: string;
+  planTier: string;
+  contactPhone: string;
+  planExpiresAt: string | null;
+  daysLeft: number | null;
+  isExpiringSoon: boolean;
+  isActive: boolean;
+  adMaxSlots: number;
+  adCpmInr: number;
+  adCpcInr: number;
+  staffCount: number;
+  impressions: number;
+  clicks: number;
+  estimatedRevenueInr: number;
+  portalUrl: string;
+  createdAt: string | null;
+}
+
+interface OverviewTotals {
+  totalCompanies: number;
+  activeCompanies: number;
+  freeCompanies: number;
+  paidCompanies: number;
+  expiringSoon: number;
+  totalImpressions: number;
+  totalClicks: number;
+  totalEstimatedRevenueInr: number;
+}
+
+interface BroadcastRecipient {
+  tenantId: string;
+  slug: string;
+  companyName: string;
+  planTier: string;
+  phone: string;
+  message: string;
+  waLink: string;
+  gatewayStatus: 'ready' | 'sent' | 'unsupported';
+}
+
+const PLAN_TIERS = ['free', 'silver', 'gold', 'pro', 'diamond'] as const;
+
+function toDateInputValue(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 10);
+}
+
+function addDaysIso(days: number): string {
+  const d = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
+  return d.toISOString();
+}
+
+export default function SuperAdminPage() {
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [configured, setConfigured] = useState(true);
+
+  const [email, setEmail] = useState('jatinkhatri119@gmail.com');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+
+  const [loading, setLoading] = useState(false);
+  const [totals, setTotals] = useState<OverviewTotals | null>(null);
+  const [companies, setCompanies] = useState<CompanyItem[]>([]);
+  const [drafts, setDrafts] = useState<Record<string, Partial<CompanyItem>>>({});
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
+
+  const [search, setSearch] = useState('');
+  const [tierFilter, setTierFilter] = useState<'all' | 'free' | 'paid' | 'expiring'>('all');
+  const [cpmRate, setCpmRate] = useState(120);
+  const [cpcRate, setCpcRate] = useState(8);
+
+  // Broadcast state
+  const [broadcastAudience, setBroadcastAudience] = useState<'all' | 'free' | 'paid' | 'expiring'>('free');
+  const [broadcastMessage, setBroadcastMessage] = useState(
+    'Hi {companyName}, upgrade your {planTier} workspace at {portalUrl} to unlock ad-free operations, unlimited branches & automated payroll!'
+  );
+  const [broadcastBusy, setBroadcastBusy] = useState(false);
+  const [broadcastRecipients, setBroadcastRecipients] = useState<BroadcastRecipient[]>([]);
+
+  const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => {
+    setToast({ text, kind });
+    window.setTimeout(() => setToast((c) => (c?.text === text ? null : c)), 3500);
+  };
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem('derma_portal_v1_theme');
+    if (saved === 'dark' || saved === 'light') {
+      setTheme(saved);
+      document.documentElement.setAttribute('data-theme', saved);
+    }
+  }, []);
+
+  const toggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    document.documentElement.setAttribute('data-theme', next);
+    window.localStorage.setItem('derma_portal_v1_theme', next);
+  };
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(
+        `/api/super-admin/overview?cpm=${encodeURIComponent(cpmRate)}&cpc=${encodeURIComponent(cpcRate)}`,
+        { cache: 'no-store' }
+      );
+      if (res.status === 401) {
+        setAuthenticated(false);
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        totals?: OverviewTotals;
+        companies?: CompanyItem[];
+        error?: string;
+      } | null;
+      if (res.ok && data?.ok) {
+        setTotals(data.totals || null);
+        setCompanies(data.companies || []);
+      } else {
+        showToast(data?.error || 'Failed to load platform overview.', 'err');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [cpmRate, cpcRate]);
+
+  useEffect(() => {
+    fetch('/api/super-admin/login', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((data: { authenticated?: boolean; configured?: boolean }) => {
+        setConfigured(data?.configured !== false);
+        setAuthenticated(Boolean(data?.authenticated));
+        if (data?.authenticated) {
+          void loadOverview();
+        }
+      })
+      .catch(() => {})
+      .finally(() => setCheckingAuth(false));
+  }, [loadOverview]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (authBusy) return;
+    setAuthError('');
+    setAuthBusy(true);
+    try {
+      const res = await fetch('/api/super-admin/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        setAuthError(data?.error || 'Invalid credentials.');
+        return;
+      }
+      setPassword('');
+      setAuthenticated(true);
+      await loadOverview();
+    } catch {
+      setAuthError('Network error during sign-in.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await fetch('/api/super-admin/login', { method: 'DELETE' }).catch(() => {});
+    setAuthenticated(false);
+    setCompanies([]);
+    setTotals(null);
+  };
+
+  const updateDraft = (id: string, patch: Partial<CompanyItem>) => {
+    setDrafts((prev) => ({ ...prev, [id]: { ...(prev[id] || {}), ...patch } }));
+  };
+
+  const saveCompanyRow = async (company: CompanyItem) => {
+    const patch = drafts[company.id];
+    if (!patch || Object.keys(patch).length === 0) return;
+    setSavingId(company.id);
+    try {
+      const res = await fetch('/api/super-admin/tenants', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: company.id,
+          planTier: patch.planTier ?? company.planTier,
+          planExpiresAt:
+            patch.planExpiresAt !== undefined ? patch.planExpiresAt : company.planExpiresAt,
+          isActive: patch.isActive !== undefined ? patch.isActive : company.isActive,
+          adMaxSlots: patch.adMaxSlots ?? company.adMaxSlots,
+          contactPhone: patch.contactPhone ?? company.contactPhone,
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || 'Failed to save tenant changes.', 'err');
+        return;
+      }
+      setDrafts((prev) => {
+        const next = { ...prev };
+        delete next[company.id];
+        return next;
+      });
+      showToast(`Saved ${company.companyName}`);
+      await loadOverview();
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleStealthOpen = async (slug: string) => {
+    const res = await fetch('/api/super-admin/impersonate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenantSlug: slug }),
+    });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      redirectUrl?: string;
+      error?: string;
+    } | null;
+    if (!res.ok || !data?.ok || !data.redirectUrl) {
+      showToast(data?.error || 'Could not open stealth session.', 'err');
+      return;
+    }
+    window.open(data.redirectUrl, '_blank', 'noopener');
+  };
+
+  const handleBroadcast = async (mode: 'wa_links' | 'openwa') => {
+    setBroadcastBusy(true);
+    try {
+      const res = await fetch('/api/super-admin/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audience: broadcastAudience,
+          message: broadcastMessage,
+          mode,
+          originUrl: typeof window !== 'undefined' ? window.location.origin : '',
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        recipients?: BroadcastRecipient[];
+        recipientCount?: number;
+        sentCount?: number;
+        error?: string;
+      } | null;
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || 'Broadcast failed.', 'err');
+        return;
+      }
+      setBroadcastRecipients(data.recipients || []);
+      showToast(
+        mode === 'openwa'
+          ? `Processed ${data.recipientCount || 0} recipients (${data.sentCount || 0} sent via gateway)`
+          : `Generated ${data.recipientCount || 0} WhatsApp links`
+      );
+    } finally {
+      setBroadcastBusy(false);
+    }
+  };
+
+  const filteredCompanies = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return companies.filter((c) => {
+      if (tierFilter === 'free' && c.planTier !== 'free') return false;
+      if (tierFilter === 'paid' && c.planTier === 'free') return false;
+      if (tierFilter === 'expiring' && !c.isExpiringSoon) return false;
+      if (!q) return true;
+      return (
+        c.companyName.toLowerCase().includes(q) ||
+        c.slug.toLowerCase().includes(q) ||
+        c.contactPhone.toLowerCase().includes(q)
+      );
+    });
+  }, [companies, search, tierFilter]);
+
+  if (checkingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center p-6 text-xs text-[var(--ink-3)]">
+        Verifying platform session...
+      </div>
+    );
+  }
+
+  if (!authenticated) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-4 py-8">
+        <div className="w-full max-w-md">
+          <div className="mb-5 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <SaasBrandMark className="h-10 w-10" />
+              <div>
+                <h1 className="text-base font-extrabold text-[var(--ink)]">Platform Console</h1>
+                <p className="text-[11px] text-[var(--ink-3)]">Restricted Operator Access</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="glass-card cursor-pointer rounded-full p-2 text-[var(--ink)]"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+
+          <div className="glass-card rounded-3xl p-6 shadow-xl">
+            <div className="mb-4 flex items-center gap-2 text-xs font-bold text-indigo-600 dark:text-indigo-300">
+              <Lock className="h-4 w-4" /> Server-Gated Authentication
+            </div>
+
+            {!configured && (
+              <div className="mb-4 rounded-xl bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                Set <code>SUPER_ADMIN_PASSWORD_HASH</code> and <code>SUPER_ADMIN_SESSION_SECRET</code> in Vercel env vars.
+              </div>
+            )}
+
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-[var(--ink-2)]">Operator Email</label>
+                <input
+                  type="email"
+                  className="portal-input mt-1"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-[var(--ink-2)]">Password</label>
+                <input
+                  type="password"
+                  className="portal-input mt-1"
+                  placeholder="Enter operator password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+              </div>
+              {authError && (
+                <div className="rounded-xl bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
+                  {authError}
+                </div>
+              )}
+              <button
+                type="submit"
+                disabled={authBusy}
+                className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 to-pink-500 py-3 text-sm font-bold text-white shadow-md hover:brightness-110 disabled:opacity-60"
+              >
+                {authBusy ? 'Signing In...' : 'Sign In to Super-Admin'}
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen px-4 py-6 sm:px-6">
+      {toast && (
+        <div
+          className={`fixed right-4 top-4 z-50 rounded-2xl px-4 py-2.5 text-xs font-bold text-white shadow-lg ${
+            toast.kind === 'err' ? 'bg-rose-600' : 'bg-emerald-600'
+          }`}
+        >
+          {toast.text}
+        </div>
+      )}
+
+      <div className="mx-auto max-w-7xl space-y-6">
+        <header className="glass-card flex flex-wrap items-center justify-between gap-3 rounded-3xl px-5 py-4">
+          <div className="flex items-center gap-3">
+            <SaasBrandMark className="h-10 w-10" />
+            <div>
+              <h1 className="text-lg font-extrabold text-[var(--ink)]">
+                Clinic-Ops Platform Super-Admin
+              </h1>
+              <p className="text-xs text-[var(--ink-3)]">
+                Multi-Tenant Plans • Expiry Control • Free-Tier Ad Revenue • Stealth Access
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void loadOverview()}
+              disabled={loading}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-1.5 text-xs font-semibold text-[var(--ink)]"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="cursor-pointer rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-2 text-[var(--ink)]"
+            >
+              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-300"
+            >
+              <LogOut className="h-3.5 w-3.5" /> Sign Out
+            </button>
+          </div>
+        </header>
+
+        {/* KPI Cards */}
+        {totals && (
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="glass-card rounded-3xl p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-3)]">
+                <span>Total Companies</span>
+                <Building2 className="h-4 w-4 text-indigo-500" />
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-[var(--ink)]">
+                {totals.totalCompanies}
+              </div>
+              <div className="text-[11px] text-[var(--ink-3)]">
+                {totals.activeCompanies} active • {totals.freeCompanies} free / {totals.paidCompanies} paid
+              </div>
+            </div>
+
+            <div className="glass-card rounded-3xl p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-3)]">
+                <span>Expiring Soon (≤7d)</span>
+                <CalendarClock className="h-4 w-4 text-amber-500" />
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-[var(--ink)]">
+                {totals.expiringSoon}
+              </div>
+              <div className="text-[11px] text-[var(--ink-3)]">Paid workspaces needing renewal</div>
+            </div>
+
+            <div className="glass-card rounded-3xl p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-3)]">
+                <span>Free-Tier Ad Traffic</span>
+                <Sparkles className="h-4 w-4 text-pink-500" />
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-[var(--ink)]">
+                {totals.totalImpressions.toLocaleString()}
+              </div>
+              <div className="text-[11px] text-[var(--ink-3)]">
+                {totals.totalClicks.toLocaleString()} clicks recorded
+              </div>
+            </div>
+
+            <div className="glass-card rounded-3xl p-4">
+              <div className="flex items-center justify-between text-xs font-semibold text-[var(--ink-3)]">
+                <span>Est. Ad Revenue</span>
+                <IndianRupee className="h-4 w-4 text-emerald-500" />
+              </div>
+              <div className="mt-1 text-2xl font-extrabold text-[var(--ink)]">
+                ₹{totals.totalEstimatedRevenueInr.toLocaleString('en-IN')}
+              </div>
+              <div className="mt-1 flex items-center gap-2 text-[10px] text-[var(--ink-3)]">
+                <span>CPM ₹</span>
+                <input
+                  type="number"
+                  value={cpmRate}
+                  onChange={(e) => setCpmRate(Number(e.target.value) || 0)}
+                  className="w-12 rounded border border-[var(--glass-border)] bg-transparent px-1 py-0.5 text-[var(--ink)]"
+                />
+                <span>CPC ₹</span>
+                <input
+                  type="number"
+                  value={cpcRate}
+                  onChange={(e) => setCpcRate(Number(e.target.value) || 0)}
+                  className="w-10 rounded border border-[var(--glass-border)] bg-transparent px-1 py-0.5 text-[var(--ink)]"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Companies Management Table */}
+        <section className="glass-card rounded-3xl p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-extrabold text-[var(--ink)]">
+              Workspaces ({filteredCompanies.length})
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search company, slug, phone..."
+                className="portal-input w-56 py-1.5 text-xs"
+              />
+              {(['all', 'free', 'paid', 'expiring'] as const).map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => setTierFilter(f)}
+                  className={`cursor-pointer rounded-xl px-3 py-1.5 text-xs font-bold capitalize ${
+                    tierFilter === f
+                      ? 'bg-indigo-600 text-white'
+                      : 'border border-[var(--glass-border)] bg-[var(--surface-muted)] text-[var(--ink-2)]'
+                  }`}
+                >
+                  {f}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[980px] text-left text-xs">
+              <thead>
+                <tr className="border-b border-[var(--glass-border)] text-[11px] uppercase text-[var(--ink-3)]">
+                  <th className="py-2 pr-3">Company & Portal</th>
+                  <th className="py-2 pr-3">Contact</th>
+                  <th className="py-2 pr-3">Staff</th>
+                  <th className="py-2 pr-3">Plan</th>
+                  <th className="py-2 pr-3">Expiry Date</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 pr-3">Free Ads (Cap / Rev)</th>
+                  <th className="py-2 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--glass-border)]">
+                {filteredCompanies.map((c) => {
+                  const d = drafts[c.id] || {};
+                  const planTier = (d.planTier ?? c.planTier) as string;
+                  const isActive = d.isActive !== undefined ? d.isActive : c.isActive;
+                  const expiresAt =
+                    d.planExpiresAt !== undefined ? d.planExpiresAt : c.planExpiresAt;
+                  const adMaxSlots = d.adMaxSlots ?? c.adMaxSlots;
+                  const hasChanges = Boolean(drafts[c.id] && Object.keys(drafts[c.id]).length > 0);
+
+                  return (
+                    <tr key={c.id} className="align-middle">
+                      <td className="py-3 pr-3">
+                        <div className="font-bold text-[var(--ink)]">{c.companyName}</div>
+                        <Link
+                          href={c.portalUrl}
+                          target="_blank"
+                          className="inline-flex items-center gap-1 font-mono text-[11px] text-indigo-600 hover:underline dark:text-indigo-300"
+                        >
+                          {c.portalUrl} <ExternalLink className="h-3 w-3" />
+                        </Link>
+                      </td>
+                      <td className="py-3 pr-3">
+                        {c.contactPhone ? (
+                          <a
+                            href={`https://wa.me/${encodeURIComponent(c.contactPhone)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-emerald-600 hover:underline dark:text-emerald-300"
+                          >
+                            +{c.contactPhone}
+                          </a>
+                        ) : (
+                          <span className="text-[11px] text-[var(--ink-3)]">Not set</span>
+                        )}
+                      </td>
+                      <td className="py-3 pr-3">
+                        <span className="inline-flex items-center gap-1 font-semibold text-[var(--ink)]">
+                          <Users className="h-3.5 w-3.5 text-indigo-500" /> {c.staffCount}
+                        </span>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <select
+                          value={planTier}
+                          onChange={(e) => updateDraft(c.id, { planTier: e.target.value })}
+                          className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-2 py-1 text-xs font-semibold capitalize text-[var(--ink)]"
+                        >
+                          {PLAN_TIERS.map((t) => (
+                            <option key={t} value={t}>
+                              {t}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="date"
+                            value={toDateInputValue(expiresAt || null)}
+                            onChange={(e) =>
+                              updateDraft(c.id, {
+                                planExpiresAt: e.target.value
+                                  ? new Date(`${e.target.value}T23:59:59Z`).toISOString()
+                                  : null,
+                              })
+                            }
+                            className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-2 py-1 text-[11px] text-[var(--ink)]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => updateDraft(c.id, { planExpiresAt: addDaysIso(30) })}
+                            className="cursor-pointer rounded-lg border border-[var(--glass-border)] px-1.5 py-1 text-[10px] font-semibold text-[var(--ink-2)]"
+                            title="Set +30 days"
+                          >
+                            +30d
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateDraft(c.id, { planExpiresAt: addDaysIso(365) })}
+                            className="cursor-pointer rounded-lg border border-[var(--glass-border)] px-1.5 py-1 text-[10px] font-semibold text-[var(--ink-2)]"
+                            title="Set +1 year"
+                          >
+                            +1y
+                          </button>
+                        </div>
+                        {c.daysLeft !== null && (
+                          <div
+                            className={`mt-0.5 text-[10px] font-semibold ${
+                              c.daysLeft <= 7 ? 'text-rose-500' : 'text-[var(--ink-3)]'
+                            }`}
+                          >
+                            {c.daysLeft <= 0 ? 'Expired' : `${c.daysLeft}d left`}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 pr-3">
+                        <button
+                          type="button"
+                          onClick={() => updateDraft(c.id, { isActive: !isActive })}
+                          className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                            isActive
+                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                              : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                          }`}
+                        >
+                          {isActive ? 'Active' : 'Suspended'}
+                        </button>
+                      </td>
+                      <td className="py-3 pr-3">
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={adMaxSlots}
+                            onChange={(e) =>
+                              updateDraft(c.id, { adMaxSlots: Number(e.target.value) || 1 })
+                            }
+                            className="rounded-lg border border-[var(--glass-border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--ink)]"
+                            title="Max ad slots for Free tier"
+                          >
+                            <option value={1}>1 slot</option>
+                            <option value={2}>2 slots</option>
+                            <option value={3}>3 slots</option>
+                          </select>
+                          <span className="text-[11px] text-[var(--ink-2)]">
+                            {c.impressions} imp / {c.clicks} clk •{' '}
+                            <strong className="text-emerald-600 dark:text-emerald-300">
+                              ₹{c.estimatedRevenueInr}
+                            </strong>
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3 text-right">
+                        <div className="flex justify-end gap-1.5">
+                          {hasChanges && (
+                            <button
+                              type="button"
+                              disabled={savingId === c.id}
+                              onClick={() => void saveCompanyRow(c)}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white"
+                            >
+                              <CheckCircle2 className="h-3 w-3" />
+                              {savingId === c.id ? 'Saving...' : 'Save'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleStealthOpen(c.slug)}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-indigo-700"
+                            title="Open Tenant Admin without recording Super-Admin identity"
+                          >
+                            <UserCheck className="h-3 w-3" /> Open Tenant Admin
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Broadcast / Offer Messaging */}
+        <section className="glass-card rounded-3xl p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-emerald-500" />
+              <h2 className="text-sm font-extrabold text-[var(--ink)]">
+                WhatsApp Broadcast & Renewal Outreach
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['all', 'free', 'paid', 'expiring'] as const).map((aud) => (
+                <button
+                  key={aud}
+                  type="button"
+                  onClick={() => setBroadcastAudience(aud)}
+                  className={`cursor-pointer rounded-xl px-3 py-1 text-xs font-bold capitalize ${
+                    broadcastAudience === aud
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-[var(--glass-border)] bg-[var(--surface-muted)] text-[var(--ink-2)]'
+                  }`}
+                >
+                  {aud === 'expiring' ? 'Expiring Soon' : aud}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <textarea
+            rows={3}
+            value={broadcastMessage}
+            onChange={(e) => setBroadcastMessage(e.target.value)}
+            className="portal-input w-full text-xs"
+          />
+          <p className="mt-1 text-[11px] text-[var(--ink-3)]">
+            Variables: <code>{'{companyName}'}</code>, <code>{'{planTier}'}</code>,{' '}
+            <code>{'{expiryDate}'}</code>, <code>{'{portalUrl}'}</code>
+          </p>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={broadcastBusy}
+              onClick={() => void handleBroadcast('wa_links')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60"
+            >
+              <Send className="h-3.5 w-3.5" /> Generate WhatsApp Links
+            </button>
+            <button
+              type="button"
+              disabled={broadcastBusy}
+              onClick={() => void handleBroadcast('openwa')}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-4 py-2 text-xs font-bold text-[var(--ink)] disabled:opacity-60"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" /> Send via OpenWA Gateway
+            </button>
+          </div>
+
+          {broadcastRecipients.length > 0 && (
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {broadcastRecipients.map((r) => (
+                <div
+                  key={r.tenantId}
+                  className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate font-bold text-[var(--ink)]">{r.companyName}</div>
+                    <div className="text-[11px] text-[var(--ink-3)]">
+                      +{r.phone} • {r.planTier.toUpperCase()}
+                      {r.gatewayStatus === 'sent' && ' • Sent'}
+                    </div>
+                  </div>
+                  <a
+                    href={r.waLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    Open WA
+                  </a>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}

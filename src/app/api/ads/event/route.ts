@@ -1,41 +1,87 @@
 import { NextResponse } from 'next/server';
+import { getFallbackHouseAds, type SponsorAdCreative } from '@/lib/ads';
 import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request: Request) {
+  const { searchParams } = new URL(request.url);
+  const tenantSlug = String(searchParams.get('tenantSlug') || 'workspace')
+    .trim()
+    .toLowerCase();
+
   const cfg = getSupabaseAdminConfig();
-  if (!cfg.configured) {
-    return NextResponse.json({ ok: true, ad: null });
+  let maxSlots = 1;
+  let planTier = 'free';
+
+  if (cfg.configured && tenantSlug && tenantSlug !== 'workspace') {
+    const tRes = await supabaseAdminRest<
+      Array<{ plan_tier?: string; ad_max_slots?: number | null }>
+    >(
+      `/tenants?slug=eq.${encodeURIComponent(tenantSlug)}&select=plan_tier,ad_max_slots&limit=1`
+    );
+    const tenantRow = tRes.ok ? tRes.data?.[0] : null;
+    if (!tenantRow) {
+      const fallbackTenantRes = await supabaseAdminRest<Array<{ plan_tier?: string }>>(
+        `/tenants?slug=eq.${encodeURIComponent(tenantSlug)}&select=plan_tier&limit=1`
+      );
+      if (fallbackTenantRes.ok && fallbackTenantRes.data?.[0]) {
+        planTier = String(fallbackTenantRes.data[0].plan_tier || 'free').toLowerCase();
+      }
+    } else {
+      planTier = String(tenantRow.plan_tier || 'free').toLowerCase();
+      const rawSlots = Number(tenantRow.ad_max_slots);
+      if (Number.isFinite(rawSlots) && rawSlots >= 1) {
+        maxSlots = Math.min(3, Math.floor(rawSlots));
+      }
+    }
   }
-  const res = await supabaseAdminRest<
-    Array<{
-      id: string;
-      title: string;
-      description?: string;
-      image_url?: string;
-      cta_label?: string;
-      outbound_url: string;
-      badge_label?: string;
-    }>
-  >(
-    '/sponsor_ads?is_active=eq.true&order=priority.desc,created_at.desc&limit=1'
-  );
-  const row = res.ok ? res.data?.[0] : null;
-  if (!row) {
-    return NextResponse.json({ ok: true, ad: null });
+
+  if (planTier !== 'free') {
+    return NextResponse.json({ ok: true, ad: null, ads: [] });
   }
+
+  let dbAds: SponsorAdCreative[] = [];
+  if (cfg.configured) {
+    const res = await supabaseAdminRest<
+      Array<{
+        id: string;
+        title: string;
+        description?: string;
+        image_url?: string;
+        cta_label?: string;
+        outbound_url: string;
+        badge_label?: string;
+      }>
+    >(
+      `/sponsor_ads?is_active=eq.true&order=priority.desc,created_at.desc&limit=${maxSlots}`
+    );
+    if (res.ok && Array.isArray(res.data)) {
+      dbAds = res.data.map((row) => ({
+        id: row.id,
+        title: row.title,
+        description: row.description || '',
+        imageUrl: row.image_url || undefined,
+        ctaLabel: row.cta_label || 'Learn More',
+        outboundUrl: row.outbound_url,
+        badgeLabel: row.badge_label || 'Sponsored',
+      }));
+    }
+  }
+
+  const fallbackPool = getFallbackHouseAds(tenantSlug, maxSlots);
+  const ads: SponsorAdCreative[] = [...dbAds];
+  for (const fb of fallbackPool) {
+    if (ads.length >= maxSlots) break;
+    if (!ads.some((existing) => existing.id === fb.id)) {
+      ads.push(fb);
+    }
+  }
+
   return NextResponse.json({
     ok: true,
-    ad: {
-      id: row.id,
-      title: row.title,
-      description: row.description || '',
-      imageUrl: row.image_url || undefined,
-      ctaLabel: row.cta_label || 'Learn More',
-      outboundUrl: row.outbound_url,
-      badgeLabel: row.badge_label || 'Sponsored',
-    },
+    ad: ads[0] || null,
+    ads,
   });
 }
 

@@ -14,6 +14,7 @@ const PLAN_OPTIONS: Array<{ id: PlanTier; label: string; desc: string }> = [
   { id: 'free', label: 'Free', desc: 'Includes sponsor slot • Up to 15 staff' },
   { id: 'silver', label: 'Silver', desc: 'Ad-free • Multi-branch geofence' },
   { id: 'gold', label: 'Gold', desc: 'Ad-free • Payroll & A4 letters' },
+  { id: 'pro', label: 'Pro', desc: 'Ad-free • Priority OTP & Analytics' },
   { id: 'diamond', label: 'Diamond', desc: 'Ad-free • Priority SLA & API access' },
 ];
 
@@ -43,6 +44,7 @@ function SetupWorkspaceInner() {
   const [uploadedLogoName, setUploadedLogoName] = useState('');
   const [address, setAddress] = useState('');
   const [signatoryName, setSignatoryName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
   const [planTier, setPlanTier] = useState<PlanTier>(isUpgradeMode ? 'silver' : 'free');
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
@@ -146,6 +148,7 @@ function SetupWorkspaceInner() {
                 logo_url: logoUrl,
                 address,
                 signatory_name: signatoryName,
+                contact_phone: contactPhone,
                 plan_tier: planTier,
                 owner_name: ownerName,
                 owner_email: ownerEmail,
@@ -341,6 +344,23 @@ function SetupWorkspaceInner() {
                   onChange={(e) => setAddress(e.target.value)}
                 />
               </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[var(--ink-2)]">
+                  Company Contact / WhatsApp Number *
+                </label>
+                <input
+                  type="tel"
+                  className="portal-input mt-1"
+                  placeholder="e.g. 9876543210 or +919876543210"
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  required
+                />
+                <p className="mt-1 text-[11px] text-[var(--ink-3)]">
+                  Required for account notifications, WhatsApp OTP, and plan renewal alerts.
+                </p>
+              </div>
                 </>
               )}
 
@@ -361,7 +381,7 @@ function SetupWorkspaceInner() {
 
               <div>
                 <label className="text-xs font-semibold text-[var(--ink-2)]">Plan Tier</label>
-                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {PLAN_OPTIONS.map((plan) => (
                     <button
                       key={plan.id}

@@ -148,9 +148,11 @@ async function postJsonWithTimeout<T>(
 export function PortalApp({
   initialState,
   appsScriptConfigured = false,
+  initialStealthSession = null,
 }: {
   initialState: PortalState;
   appsScriptConfigured?: boolean;
+  initialStealthSession?: SessionUser | null;
 }) {
   const tenantSlug = resolveTenantBranding(initialState.tenant).slug;
   const localStateKey = `${LOCAL_STATE_KEY}_${tenantSlug}`;
@@ -159,7 +161,7 @@ export function PortalApp({
   const importInputRef = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<PortalState>(() => stripDemoRecordsFromState(initialState));
   const tenant = resolveTenantBranding(initialState.tenant || state.tenant);
-  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(initialStealthSession);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [lang, setLang] = useState<LanguageCode>('en');
   const [langManualOverride, setLangManualOverride] = useState(false);
@@ -1412,6 +1414,14 @@ export function PortalApp({
               )}
             </div>
           </div>
+          <div className="mt-4">
+            <AdBanner
+              planTier={tenant.planTier}
+              tenantSlug={tenant.slug}
+              maxSlots={tenant.adMaxSlots}
+            />
+          </div>
+
           <footer className="mt-6 text-center text-xs text-[var(--ink-3)] opacity-80">
             {tenant.companyName} © {new Date().getFullYear()}. All Rights Reserved.
           </footer>
@@ -1787,7 +1797,50 @@ export function PortalApp({
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl min-w-0 space-y-5 px-3 pt-5 sm:px-6">
-        <AdBanner planTier={tenant.planTier} tenantSlug={tenant.slug} />
+        <AdBanner
+          planTier={tenant.planTier}
+          tenantSlug={tenant.slug}
+          maxSlots={tenant.adMaxSlots}
+        />
+        {tenant.planTier !== 'free' &&
+          tenant.planExpiresAt &&
+          ROLE_RANK[effectiveSessionUser.role] >= ROLE_RANK.Manager && (() => {
+            const expMs = Date.parse(tenant.planExpiresAt);
+            if (!Number.isFinite(expMs)) return null;
+            const daysLeft = Math.ceil((expMs - Date.now()) / (24 * 60 * 60 * 1000));
+            const formattedDate = new Date(expMs).toLocaleDateString('en-IN', {
+              day: '2-digit',
+              month: 'short',
+              year: 'numeric',
+            });
+            const urgent = daysLeft <= 7;
+            return (
+              <div
+                className={`no-print glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs ${
+                  urgent
+                    ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                    : 'border-indigo-500/20 text-[var(--ink-2)]'
+                }`}
+              >
+                <div className="font-semibold">
+                  <span className="mr-1.5 rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-indigo-600 dark:text-indigo-300">
+                    {tenant.planTier}
+                  </span>
+                  {daysLeft < 0
+                    ? `Plan expired on ${formattedDate} • ${Math.abs(daysLeft)} days ago`
+                    : daysLeft === 0
+                      ? `Plan expires today (${formattedDate})`
+                      : `Plan expires on ${formattedDate} • ${daysLeft} days left`}
+                </div>
+                <a
+                  href={`/setup?slug=${encodeURIComponent(tenant.slug)}&upgrade=1`}
+                  className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-600 to-pink-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm hover:brightness-110"
+                >
+                  Renew Plan
+                </a>
+              </div>
+            );
+          })()}
         {/* KPI Cards Row */}
         {kpiSummary && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

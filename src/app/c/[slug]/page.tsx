@@ -1,8 +1,14 @@
+import { cookies } from 'next/headers';
 import Link from 'next/link';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { PortalApp } from '@/components/PortalApp';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
+import {
+  STEALTH_TENANT_COOKIE_NAME,
+  verifyStealthTenantToken,
+} from '@/lib/super-admin';
 import { loadTenantWorkspaceState } from '@/lib/tenant-server';
+import type { SessionUser } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -44,9 +50,64 @@ export default async function TenantWorkspacePage({
     );
   }
 
+  if (state.tenant?.isActive === false) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-4 py-8">
+        <div className="glass-card w-full max-w-md rounded-3xl p-6 text-center">
+          <div className="mx-auto mb-3 flex justify-center">
+            <SaasBrandMark className="h-11 w-11" />
+          </div>
+          <h1 className="text-lg font-extrabold text-[var(--ink)]">Workspace Paused</h1>
+          <p className="mt-2 text-xs text-[var(--ink-3)]">
+            This workspace is currently inactive. Please contact your workspace administrator.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const cookieStore = await cookies();
+  const stealthToken = cookieStore.get(STEALTH_TENANT_COOKIE_NAME)?.value;
+  let initialStealthSession: SessionUser | null = null;
+
+  if (verifyStealthTenantToken(stealthToken, slug)) {
+    const ownerEmp =
+      state.employees.find((e) => e.role === 'Owner') ||
+      state.employees.find((e) => e.role === 'Senior Manager' || e.role === 'Manager');
+    initialStealthSession = ownerEmp
+      ? {
+          id: ownerEmp.id,
+          displayId: ownerEmp.displayId,
+          empCode: ownerEmp.empCode,
+          name: ownerEmp.name,
+          role: ownerEmp.role,
+          department: ownerEmp.department || 'Executive Management',
+          shiftStart: ownerEmp.shiftStart || '09:30',
+          shiftEnd: ownerEmp.shiftEnd || '18:30',
+          weekOffDay: ownerEmp.weekOffDay || 'Sunday',
+          joinDate: ownerEmp.joinDate || '2026-01-01',
+        }
+      : {
+          id: 'workspace-admin',
+          displayId: 'admin',
+          empCode: 'EMP001',
+          name: 'Workspace Admin',
+          role: 'Owner',
+          department: 'Executive Management',
+          shiftStart: '09:30',
+          shiftEnd: '18:30',
+          weekOffDay: 'Sunday',
+          joinDate: '2026-01-01',
+        };
+  }
+
   return (
     <ErrorBoundary>
-      <PortalApp initialState={state} appsScriptConfigured={false} />
+      <PortalApp
+        initialState={state}
+        appsScriptConfigured={false}
+        initialStealthSession={initialStealthSession}
+      />
     </ErrorBoundary>
   );
 }

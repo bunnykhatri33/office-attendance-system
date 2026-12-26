@@ -1,0 +1,107 @@
+import { NextResponse } from 'next/server';
+import { normalizeIndianPhone } from '@/lib/attendance-engine';
+import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
+import { isSuperAdminRequestAuthenticated } from '@/lib/super-admin';
+
+export const dynamic = 'force-dynamic';
+
+export async function PATCH(request: Request) {
+  if (!(await isSuperAdminRequestAuthenticated())) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  const cfg = getSupabaseAdminConfig();
+  if (!cfg.configured) {
+    return NextResponse.json(
+      { ok: false, error: 'Supabase admin is not configured.' },
+      { status: 503 }
+    );
+  }
+
+  try {
+    const body = (await request.json().catch(() => null)) as {
+      tenantId?: string;
+      slug?: string;
+      planTier?: string;
+      planExpiresAt?: string | null;
+      isActive?: boolean;
+      adMaxSlots?: number;
+      adCpmInr?: number;
+      adCpcInr?: number;
+      contactPhone?: string;
+    } | null;
+
+    const tenantId = String(body?.tenantId || '').trim();
+    const slug = String(body?.slug || '').trim().toLowerCase();
+    if (!tenantId && !slug) {
+      return NextResponse.json(
+        { ok: false, error: 'tenantId or slug is required.' },
+        { status: 400 }
+      );
+    }
+
+    const patch: Record<string, unknown> = {};
+    if (body?.planTier !== undefined) {
+      const tier = String(body.planTier).trim().toLowerCase();
+      if (!['free', 'silver', 'gold', 'diamond', 'pro'].includes(tier)) {
+        return NextResponse.json({ ok: false, error: 'Invalid plan tier.' }, { status: 400 });
+      }
+      patch.plan_tier = tier;
+    }
+    if (body?.planExpiresAt !== undefined) {
+      patch.plan_expires_at = body.planExpiresAt ? String(body.planExpiresAt).trim() : null;
+    }
+    if (body?.isActive !== undefined) {
+      patch.is_active = Boolean(body.isActive);
+    }
+    if (body?.adMaxSlots !== undefined) {
+      const slots = Math.max(1, Math.min(3, Math.floor(Number(body.adMaxSlots) || 1)));
+      patch.ad_max_slots = slots;
+    }
+    if (body?.adCpmInr !== undefined) {
+      patch.ad_cpm_inr = Math.max(0, Number(body.adCpmInr) || 0);
+    }
+    if (body?.adCpcInr !== undefined) {
+      patch.ad_cpc_inr = Math.max(0, Number(body.adCpcInr) || 0);
+    }
+    if (body?.contactPhone !== undefined) {
+      patch.contact_phone = normalizeIndianPhone(body.contactPhone);
+    }
+
+    if (Object.keys(patch).length === 0) {
+      return NextResponse.json({ ok: false, error: 'No fields to update.' }, { status: 400 });
+    }
+
+    const filter = tenantId
+      ? `id=eq.${encodeURIComponent(tenantId)}`
+      : `slug=eq.${encodeURIComponent(slug)}`;
+
+    const res = await supabaseAdminRest<Array<Record<string, unknown>>>(
+      `/tenants?${filter}`,
+      {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(patch),
+      }
+    );
+
+    if (!res.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            res.error ||
+            'Failed to update tenant. Ensure migration 004_saas_super_admin_plans.sql has been applied.',
+        },
+        { status: res.status || 500 }
+      );
+    }
+
+    return NextResponse.json({ ok: true, tenant: res.data?.[0] || null });
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: 'Failed to update tenant.' },
+      { status: 500 }
+    );
+  }
+}

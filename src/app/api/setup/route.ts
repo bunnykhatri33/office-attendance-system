@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { estimatePasswordStrength, hashPasswordSync, normalizeEmail } from '@/lib/attendance-engine';
+import {
+  estimatePasswordStrength,
+  hashPasswordSync,
+  normalizeEmail,
+  normalizeIndianPhone,
+} from '@/lib/attendance-engine';
 import { getIstTodayYmd } from '@/lib/clinic-config';
 import {
   getSupabaseAdminConfig,
@@ -9,6 +14,18 @@ import {
 import type { PlanTier } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+function validateContactPhone(raw?: string | null): string | null {
+  const normalized = normalizeIndianPhone(raw);
+  const digits = normalized.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91') && /^[6-9]\d{9}$/.test(digits.slice(2))) {
+    return digits;
+  }
+  if (digits.length >= 10 && digits.length <= 15) {
+    return digits;
+  }
+  return null;
+}
 
 function sanitizeSlug(raw: string): string {
   return String(raw || '')
@@ -40,6 +57,8 @@ export async function POST(request: Request) {
       logo_url?: string;
       address?: string;
       signatory_name?: string;
+      contact_phone?: string;
+      contactPhone?: string;
       plan_tier?: PlanTier;
       owner_name?: string;
       owner_email?: string;
@@ -48,7 +67,9 @@ export async function POST(request: Request) {
 
     const tierRaw = String(body?.plan_tier || 'free').toLowerCase();
     const planTier: PlanTier =
-      tierRaw === 'silver' || tierRaw === 'gold' || tierRaw === 'diamond' ? tierRaw : 'free';
+      tierRaw === 'silver' || tierRaw === 'gold' || tierRaw === 'diamond' || tierRaw === 'pro'
+        ? tierRaw
+        : 'free';
 
     if (body?.upgrade) {
       const targetSlug = sanitizeSlug(body?.slug || '');
@@ -84,6 +105,7 @@ export async function POST(request: Request) {
     const logoUrl = String(body?.logo_url || '').trim();
     const address = String(body?.address || '').trim() || 'Workspace Headquarters';
     const signatoryName = String(body?.signatory_name || '').trim() || 'Authorized Signatory';
+    const contactPhone = validateContactPhone(body?.contact_phone ?? body?.contactPhone);
     const ownerName = String(body?.owner_name || '').trim();
     const ownerEmail = normalizeEmail(body?.owner_email);
     const ownerPassword = String(body?.owner_password || '');
@@ -91,6 +113,16 @@ export async function POST(request: Request) {
     if (!companyName || !slug) {
       return NextResponse.json(
         { ok: false, error: 'Company Name and valid workspace slug are required.' },
+        { status: 400 }
+      );
+    }
+    if (!contactPhone) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Valid Contact / WhatsApp Number (10-digit Indian mobile or E.164) is required.',
+        },
         { status: 400 }
       );
     }
@@ -133,7 +165,17 @@ export async function POST(request: Request) {
     }
 
     // 3. Insert tenant
-    const tenantInsert = await supabaseAdminRest<
+    const tenantPayload: Record<string, unknown> = {
+      slug,
+      company_name: companyName,
+      logo_url: logoUrl,
+      address,
+      signatory_name: signatoryName,
+      contact_phone: contactPhone,
+      plan_tier: planTier,
+    };
+
+    let tenantInsert = await supabaseAdminRest<
       Array<{
         id: string;
         slug: string;
@@ -141,20 +183,33 @@ export async function POST(request: Request) {
         logo_url: string;
         address: string;
         signatory_name: string;
+        contact_phone?: string;
         plan_tier: PlanTier;
       }>
     >('/tenants', {
       method: 'POST',
       headers: { Prefer: 'return=representation' },
-      body: JSON.stringify({
-        slug,
-        company_name: companyName,
-        logo_url: logoUrl,
-        address,
-        signatory_name: signatoryName,
-        plan_tier: planTier,
-      }),
+      body: JSON.stringify(tenantPayload),
     });
+
+    if (!tenantInsert.ok && /contact_phone/i.test(tenantInsert.error || '')) {
+      delete tenantPayload.contact_phone;
+      tenantInsert = await supabaseAdminRest<
+        Array<{
+          id: string;
+          slug: string;
+          company_name: string;
+          logo_url: string;
+          address: string;
+          signatory_name: string;
+          plan_tier: PlanTier;
+        }>
+      >('/tenants', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(tenantPayload),
+      });
+    }
 
     const tenant = tenantInsert.data?.[0];
     if (!tenantInsert.ok || !tenant) {
@@ -201,6 +256,7 @@ export async function POST(request: Request) {
         emp_code: 'EMP001',
         name: ownerName,
         email: ownerEmail,
+        phone: contactPhone,
         role: 'Owner',
         department: 'Executive Management',
         monthly_salary: 0,
@@ -223,6 +279,7 @@ export async function POST(request: Request) {
         logoUrl: tenant.logo_url,
         address: tenant.address,
         signatoryName: tenant.signatory_name,
+        contactPhone: contactPhone,
         planTier: tenant.plan_tier,
       },
     });
