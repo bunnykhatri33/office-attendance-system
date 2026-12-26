@@ -14,37 +14,70 @@ export function getSupabaseAdminConfig() {
     .trim()
     .replace(/\/+$/, '');
   const serviceRoleKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const looksPublishable = serviceRoleKey.startsWith('sb_publishable_');
+  const validUrl = /^https?:\/\/[^/\s]+/i.test(url);
   return {
     url,
     serviceRoleKey,
-    configured: Boolean(url && serviceRoleKey),
+    validUrl,
+    looksPublishable,
+    configured: Boolean(validUrl && serviceRoleKey && !looksPublishable),
   };
+}
+
+export function validateSupabaseAdminConfig():
+  | { ok: true; url: string; serviceRoleKey: string }
+  | { ok: false; status: number; error: string } {
+  const cfg = getSupabaseAdminConfig();
+  if (!cfg.url || !cfg.validUrl) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'NEXT_PUBLIC_SUPABASE_URL is missing or invalid on the server.',
+    };
+  }
+  if (!cfg.serviceRoleKey) {
+    return {
+      ok: false,
+      status: 503,
+      error: 'SUPABASE_SERVICE_ROLE_KEY is missing on the server.',
+    };
+  }
+  if (cfg.looksPublishable) {
+    return {
+      ok: false,
+      status: 503,
+      error:
+        'SUPABASE_SERVICE_ROLE_KEY is set to a publishable/anon key (sb_publishable_...). Replace it with the server-only service-role key.',
+    };
+  }
+  return { ok: true, url: cfg.url, serviceRoleKey: cfg.serviceRoleKey };
 }
 
 export async function supabaseAdminRest<T = unknown>(
   path: string,
   options: RequestInit = {}
 ): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
-  const cfg = getSupabaseAdminConfig();
-  if (!cfg.configured) {
+  const check = validateSupabaseAdminConfig();
+  if (!check.ok) {
     return {
       ok: false,
-      status: 503,
+      status: check.status,
       data: null,
-      error: 'Supabase admin credentials are not configured (missing SUPABASE_SERVICE_ROLE_KEY).',
+      error: check.error,
     };
   }
 
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const headers = new Headers(options.headers);
-  headers.set('apikey', cfg.serviceRoleKey);
-  headers.set('Authorization', `Bearer ${cfg.serviceRoleKey}`);
+  headers.set('apikey', check.serviceRoleKey);
+  headers.set('Authorization', `Bearer ${check.serviceRoleKey}`);
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
   try {
-    const res = await fetch(`${cfg.url}/rest/v1${cleanPath}`, {
+    const res = await fetch(`${check.url}/rest/v1${cleanPath}`, {
       ...options,
       headers,
       cache: 'no-store',
@@ -59,11 +92,16 @@ export async function supabaseAdminRest<T = unknown>(
       }
     }
     if (!res.ok) {
+      const detail = parsed?.message || parsed?.error || `HTTP ${res.status}`;
+      const error =
+        res.status === 401 || res.status === 403
+          ? `Invalid or unauthorized SUPABASE_SERVICE_ROLE_KEY (${res.status}): ${detail}`
+          : detail;
       return {
         ok: false,
         status: res.status,
         data: null,
-        error: parsed?.message || parsed?.error || `Supabase admin error (${res.status})`,
+        error,
       };
     }
     return { ok: true, status: res.status, data: parsed };

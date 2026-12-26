@@ -4,7 +4,10 @@ import {
   generatePartnerRefCode,
   normalizeReferralCode,
 } from '@/lib/commissions';
-import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
+import {
+  supabaseAdminRest,
+  validateSupabaseAdminConfig,
+} from '@/lib/supabase/admin';
 import { isSuperAdminRequestAuthenticated } from '@/lib/super-admin';
 
 export const dynamic = 'force-dynamic';
@@ -31,11 +34,11 @@ export async function GET() {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  const cfg = getSupabaseAdminConfig();
-  if (!cfg.configured) {
+  const cfgCheck = validateSupabaseAdminConfig();
+  if (!cfgCheck.ok) {
     return NextResponse.json(
-      { ok: false, error: 'Supabase admin is not configured.' },
-      { status: 503 }
+      { ok: false, error: cfgCheck.error },
+      { status: cfgCheck.status }
     );
   }
 
@@ -47,6 +50,7 @@ export async function GET() {
   ]);
 
   if (!partnersRes.ok) {
+    const isAuthErr = partnersRes.status === 401 || partnersRes.status === 403;
     return NextResponse.json(
       {
         ok: false,
@@ -54,7 +58,7 @@ export async function GET() {
           partnersRes.error ||
           'Failed to load partners. Ensure migration 008_partner_referrals.sql has been applied.',
       },
-      { status: 500 }
+      { status: isAuthErr ? 503 : partnersRes.status || 500 }
     );
   }
 
@@ -102,11 +106,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  const cfg = getSupabaseAdminConfig();
-  if (!cfg.configured) {
+  const cfgCheck = validateSupabaseAdminConfig();
+  if (!cfgCheck.ok) {
     return NextResponse.json(
-      { ok: false, error: 'Supabase admin is not configured.' },
-      { status: 503 }
+      { ok: false, error: cfgCheck.error },
+      { status: cfgCheck.status }
     );
   }
 
@@ -164,11 +168,11 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  const cfg = getSupabaseAdminConfig();
-  if (!cfg.configured) {
+  const cfgCheck = validateSupabaseAdminConfig();
+  if (!cfgCheck.ok) {
     return NextResponse.json(
-      { ok: false, error: 'Supabase admin is not configured.' },
-      { status: 503 }
+      { ok: false, error: cfgCheck.error },
+      { status: cfgCheck.status }
     );
   }
 

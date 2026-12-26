@@ -5,7 +5,10 @@ import {
   normalizeReferralCode,
 } from '@/lib/commissions';
 import { normalizePlanTier } from '@/lib/entitlements';
-import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
+import {
+  supabaseAdminRest,
+  validateSupabaseAdminConfig,
+} from '@/lib/supabase/admin';
 import { isSuperAdminRequestAuthenticated } from '@/lib/super-admin';
 
 export const dynamic = 'force-dynamic';
@@ -15,11 +18,11 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
   }
 
-  const cfg = getSupabaseAdminConfig();
-  if (!cfg.configured) {
+  const cfgCheck = validateSupabaseAdminConfig();
+  if (!cfgCheck.ok) {
     return NextResponse.json(
-      { ok: false, error: 'Supabase admin is not configured.' },
-      { status: 503 }
+      { ok: false, error: cfgCheck.error },
+      { status: cfgCheck.status }
     );
   }
 
@@ -101,6 +104,7 @@ export async function PATCH(request: Request) {
     );
 
     if (!res.ok) {
+      const isAuthErr = res.status === 401 || res.status === 403;
       return NextResponse.json(
         {
           ok: false,
@@ -108,7 +112,7 @@ export async function PATCH(request: Request) {
             res.error ||
             'Failed to update tenant. Ensure migration 004_saas_super_admin_plans.sql has been applied.',
         },
-        { status: res.status || 500 }
+        { status: isAuthErr ? 503 : res.status || 500 }
       );
     }
 
