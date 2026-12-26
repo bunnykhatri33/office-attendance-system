@@ -1755,7 +1755,7 @@ export function PortalApp({
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl min-w-0 space-y-5 px-3 pt-5 sm:px-6">
-        <AdBanner planTier={tenant.planTier} />
+        <AdBanner planTier={tenant.planTier} tenantSlug={tenant.slug} />
         {/* KPI Cards Row */}
         {kpiSummary && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

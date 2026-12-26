@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Building2, CheckCircle2, Moon, Sparkles, Sun, Trash2, Upload } from 'lucide-react';
 import { PasswordStrengthBlock } from '@/components/PasswordStrengthBlock';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
@@ -26,26 +26,40 @@ function toSlug(raw: string): string {
     .slice(0, 48);
 }
 
-export default function SetupWorkspacePage() {
+function SetupWorkspaceInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isUpgradeMode = searchParams.get('upgrade') === '1';
+  const presetSlug = toSlug(searchParams.get('slug') || '');
+
   const logoInputRef = useRef<HTMLInputElement>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [companyName, setCompanyName] = useState('');
-  const [slug, setSlug] = useState('');
-  const [slugEdited, setSlugEdited] = useState(false);
+  const [slug, setSlug] = useState(presetSlug);
+  const [slugEdited, setSlugEdited] = useState(Boolean(presetSlug));
   const [logoUrl, setLogoUrl] = useState('');
   const [logoUploading, setLogoUploading] = useState(false);
   const [logoError, setLogoError] = useState('');
   const [uploadedLogoName, setUploadedLogoName] = useState('');
   const [address, setAddress] = useState('');
   const [signatoryName, setSignatoryName] = useState('');
-  const [planTier, setPlanTier] = useState<PlanTier>('free');
+  const [planTier, setPlanTier] = useState<PlanTier>(isUpgradeMode ? 'silver' : 'free');
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerPassword, setOwnerPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [createdUrl, setCreatedUrl] = useState('');
+
+  useEffect(() => {
+    if (presetSlug) {
+      setSlug(presetSlug);
+      setSlugEdited(true);
+    }
+    if (isUpgradeMode) {
+      setPlanTier((prev) => (prev === 'free' ? 'silver' : prev));
+    }
+  }, [presetSlug, isUpgradeMode]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem('derma_portal_v1_theme');
@@ -119,17 +133,25 @@ export default function SetupWorkspacePage() {
       const res = await fetch('/api/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          company_name: companyName,
-          slug: slug || toSlug(companyName),
-          logo_url: logoUrl,
-          address,
-          signatory_name: signatoryName,
-          plan_tier: planTier,
-          owner_name: ownerName,
-          owner_email: ownerEmail,
-          owner_password: ownerPassword,
-        }),
+        body: JSON.stringify(
+          isUpgradeMode
+            ? {
+                upgrade: true,
+                slug: slug || presetSlug,
+                plan_tier: planTier,
+              }
+            : {
+                company_name: companyName,
+                slug: slug || toSlug(companyName),
+                logo_url: logoUrl,
+                address,
+                signatory_name: signatoryName,
+                plan_tier: planTier,
+                owner_name: ownerName,
+                owner_email: ownerEmail,
+                owner_password: ownerPassword,
+              }
+        ),
       });
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
@@ -160,10 +182,12 @@ export default function SetupWorkspacePage() {
             </div>
             <div>
               <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
-                Create Your Attendance Workspace
+                {isUpgradeMode ? 'Upgrade Workspace Plan' : 'Create Your Attendance Workspace'}
               </h1>
               <p className="text-xs text-[var(--ink-3)]">
-                White-Label B2B SaaS Onboarding • Instant Branded Portal
+                {isUpgradeMode
+                  ? `Switch /c/${slug || 'workspace'} to an ad-free Silver, Gold, or Diamond plan`
+                  : 'White-Label B2B SaaS Onboarding • Instant Branded Portal'}
               </p>
             </div>
           </div>
@@ -188,6 +212,8 @@ export default function SetupWorkspacePage() {
             </div>
           ) : (
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+              {!isUpgradeMode && (
+                <>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label className="text-xs font-semibold text-[var(--ink-2)]">
@@ -315,6 +341,23 @@ export default function SetupWorkspacePage() {
                   onChange={(e) => setAddress(e.target.value)}
                 />
               </div>
+                </>
+              )}
+
+              {isUpgradeMode && (
+                <div>
+                  <label className="text-xs font-semibold text-[var(--ink-2)]">
+                    Workspace URL Slug (/c/slug)
+                  </label>
+                  <input
+                    type="text"
+                    className="portal-input mt-1 font-mono"
+                    value={slug}
+                    onChange={(e) => setSlug(toSlug(e.target.value))}
+                    required
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="text-xs font-semibold text-[var(--ink-2)]">Plan Tier</label>
@@ -342,6 +385,7 @@ export default function SetupWorkspacePage() {
                 </div>
               </div>
 
+              {!isUpgradeMode && (
               <div className="border-t border-[var(--glass-border)] pt-4">
                 <h2 className="text-xs font-bold uppercase tracking-wide text-[var(--ink-2)]">
                   Owner Account
@@ -380,6 +424,7 @@ export default function SetupWorkspacePage() {
                   />
                 </div>
               </div>
+              )}
 
               {error && (
                 <div className="rounded-xl bg-rose-500/12 px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300">
@@ -392,12 +437,26 @@ export default function SetupWorkspacePage() {
                 disabled={busy}
                 className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110 disabled:opacity-60"
               >
-                {busy ? 'Provisioning Workspace...' : 'Create Branded Workspace'}
+                {busy
+                  ? isUpgradeMode
+                    ? 'Upgrading Plan...'
+                    : 'Provisioning Workspace...'
+                  : isUpgradeMode
+                    ? `Upgrade to ${planTier.charAt(0).toUpperCase() + planTier.slice(1)}`
+                    : 'Create Branded Workspace'}
               </button>
             </form>
           )}
         </div>
       </div>
     </div>
+  );
+}
+
+export default function SetupWorkspacePage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen" />}>
+      <SetupWorkspaceInner />
+    </Suspense>
   );
 }

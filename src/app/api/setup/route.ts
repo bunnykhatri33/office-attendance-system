@@ -34,6 +34,7 @@ export async function POST(request: Request) {
     }
 
     const body = (await request.json()) as {
+      upgrade?: boolean;
       company_name?: string;
       slug?: string;
       logo_url?: string;
@@ -45,14 +46,44 @@ export async function POST(request: Request) {
       owner_password?: string;
     };
 
+    const tierRaw = String(body?.plan_tier || 'free').toLowerCase();
+    const planTier: PlanTier =
+      tierRaw === 'silver' || tierRaw === 'gold' || tierRaw === 'diamond' ? tierRaw : 'free';
+
+    if (body?.upgrade) {
+      const targetSlug = sanitizeSlug(body?.slug || '');
+      if (!targetSlug) {
+        return NextResponse.json(
+          { ok: false, error: 'Workspace slug is required to upgrade plan.' },
+          { status: 400 }
+        );
+      }
+      const upgradeRes = await supabaseAdminRest<
+        Array<{ id: string; slug: string; plan_tier: PlanTier }>
+      >(`/tenants?slug=eq.${encodeURIComponent(targetSlug)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify({ plan_tier: planTier }),
+      });
+      const updated = upgradeRes.data?.[0];
+      if (!upgradeRes.ok || !updated) {
+        return NextResponse.json(
+          { ok: false, error: upgradeRes.error || `Workspace "${targetSlug}" not found.` },
+          { status: upgradeRes.status === 200 ? 404 : upgradeRes.status }
+        );
+      }
+      return NextResponse.json({
+        ok: true,
+        redirectUrl: `/c/${updated.slug}`,
+        planTier: updated.plan_tier,
+      });
+    }
+
     const companyName = String(body?.company_name || '').trim();
     const slug = sanitizeSlug(body?.slug || companyName);
     const logoUrl = String(body?.logo_url || '').trim();
     const address = String(body?.address || '').trim() || 'Workspace Headquarters';
     const signatoryName = String(body?.signatory_name || '').trim() || 'Authorized Signatory';
-    const tierRaw = String(body?.plan_tier || 'free').toLowerCase();
-    const planTier: PlanTier =
-      tierRaw === 'silver' || tierRaw === 'gold' || tierRaw === 'diamond' ? tierRaw : 'free';
     const ownerName = String(body?.owner_name || '').trim();
     const ownerEmail = normalizeEmail(body?.owner_email);
     const ownerPassword = String(body?.owner_password || '');
