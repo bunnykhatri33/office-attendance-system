@@ -1,3 +1,5 @@
+export type AdMonetizationType = 'sponsor' | 'affiliate' | 'house';
+
 export interface SponsorAdCreative {
   id: string;
   title: string;
@@ -6,6 +8,7 @@ export interface SponsorAdCreative {
   ctaLabel: string;
   outboundUrl: string;
   badgeLabel?: string;
+  adType?: AdMonetizationType;
 }
 
 export function getFallbackHouseAd(tenantSlug = 'workspace'): SponsorAdCreative {
@@ -18,6 +21,7 @@ export function getFallbackHouseAd(tenantSlug = 'workspace'): SponsorAdCreative 
     ctaLabel: 'Explore Plans',
     outboundUrl: `/setup?slug=${encodeURIComponent(tenantSlug)}&upgrade=1`,
     badgeLabel: 'House Ad',
+    adType: 'house',
   };
 }
 
@@ -37,6 +41,7 @@ export function getFallbackHouseAds(
       ctaLabel: 'Upgrade to Pro',
       outboundUrl: `/setup?slug=${encodeURIComponent(tenantSlug)}&upgrade=1`,
       badgeLabel: 'Partner Offer',
+      adType: 'house',
     },
     {
       id: 'house-whatsapp-otp-ad',
@@ -47,6 +52,7 @@ export function getFallbackHouseAds(
       ctaLabel: 'View Tiers',
       outboundUrl: `/setup?slug=${encodeURIComponent(tenantSlug)}&upgrade=1`,
       badgeLabel: 'Sponsored',
+      adType: 'house',
     },
   ];
   return pool.slice(0, count);

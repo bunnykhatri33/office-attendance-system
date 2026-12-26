@@ -77,6 +77,7 @@ interface SponsorAdItem {
   ctaLabel: string;
   outboundUrl: string;
   badgeLabel: string;
+  adType: 'sponsor' | 'affiliate' | 'house';
   isActive: boolean;
   priority: number;
   targetTenantSlug: string;
@@ -139,6 +140,8 @@ export default function SuperAdminPage() {
   const [adCtaLabel, setAdCtaLabel] = useState('Learn More');
   const [adOutboundUrl, setAdOutboundUrl] = useState('');
   const [adBadgeLabel, setAdBadgeLabel] = useState('Sponsored');
+  const [adType, setAdType] = useState<'sponsor' | 'affiliate' | 'house'>('sponsor');
+  const [adTypeFilter, setAdTypeFilter] = useState<'all' | 'sponsor' | 'affiliate'>('all');
   const [adPriority, setAdPriority] = useState(10);
   const [adTargetSlug, setAdTargetSlug] = useState('');
   const [adIsActive, setAdIsActive] = useState(true);
@@ -805,29 +808,62 @@ export default function SuperAdminPage() {
                 Free-Tier Ads / Creatives ({ads.length})
               </h2>
               <p className="text-[11px] text-[var(--ink-3)]">
-                Shown only on Free workspaces up to each tenant&apos;s slot cap. Fallback house ad appears automatically when none are active.
+                Shown only on Free workspaces up to each tenant&apos;s slot cap. Priority: Sponsor/Affiliate → Alt Ad Network → House Ad.
               </p>
+              <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11px] text-[var(--ink-2)]">
+                <span>
+                  Sponsor:{' '}
+                  <strong>
+                    {ads.filter((a) => a.adType === 'sponsor').reduce((s, a) => s + a.impressions, 0)} imp /{' '}
+                    {ads.filter((a) => a.adType === 'sponsor').reduce((s, a) => s + a.clicks, 0)} clk
+                  </strong>
+                </span>
+                <span>
+                  Affiliate:{' '}
+                  <strong>
+                    {ads.filter((a) => a.adType === 'affiliate').reduce((s, a) => s + a.impressions, 0)} imp /{' '}
+                    {ads.filter((a) => a.adType === 'affiliate').reduce((s, a) => s + a.clicks, 0)} clk
+                  </strong>
+                </span>
+              </div>
             </div>
-            {editingAdId && (
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingAdId(null);
-                  setAdTitle('');
-                  setAdDescription('');
-                  setAdImageUrl('');
-                  setAdCtaLabel('Learn More');
-                  setAdOutboundUrl('');
-                  setAdBadgeLabel('Sponsored');
-                  setAdPriority(10);
-                  setAdTargetSlug('');
-                  setAdIsActive(true);
-                }}
-                className="cursor-pointer rounded-xl border border-[var(--glass-border)] px-3 py-1 text-xs font-semibold text-[var(--ink-2)]"
-              >
-                Cancel Edit
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['all', 'sponsor', 'affiliate'] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setAdTypeFilter(t)}
+                  className={`cursor-pointer rounded-xl px-2.5 py-1 text-xs font-bold capitalize ${
+                    adTypeFilter === t
+                      ? 'bg-indigo-600 text-white'
+                      : 'border border-[var(--glass-border)] bg-[var(--surface-muted)] text-[var(--ink-2)]'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+              {editingAdId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingAdId(null);
+                    setAdTitle('');
+                    setAdDescription('');
+                    setAdImageUrl('');
+                    setAdCtaLabel('Learn More');
+                    setAdOutboundUrl('');
+                    setAdBadgeLabel('Sponsored');
+                    setAdType('sponsor');
+                    setAdPriority(10);
+                    setAdTargetSlug('');
+                    setAdIsActive(true);
+                  }}
+                  className="cursor-pointer rounded-xl border border-[var(--glass-border)] px-3 py-1 text-xs font-semibold text-[var(--ink-2)]"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
           </div>
 
           <form
@@ -847,6 +883,7 @@ export default function SuperAdminPage() {
                     ctaLabel: adCtaLabel,
                     outboundUrl: adOutboundUrl,
                     badgeLabel: adBadgeLabel,
+                    adType,
                     priority: adPriority,
                     targetTenantSlug: adTargetSlug,
                     isActive: adIsActive,
@@ -865,6 +902,7 @@ export default function SuperAdminPage() {
                 setAdCtaLabel('Learn More');
                 setAdOutboundUrl('');
                 setAdBadgeLabel('Sponsored');
+                setAdType('sponsor');
                 setAdPriority(10);
                 setAdTargetSlug('');
                 setAdIsActive(true);
@@ -922,6 +960,24 @@ export default function SuperAdminPage() {
               />
             </div>
             <select
+              value={adType}
+              onChange={(e) => {
+                const nextType = e.target.value as 'sponsor' | 'affiliate' | 'house';
+                setAdType(nextType);
+                if (nextType === 'affiliate' && adBadgeLabel === 'Sponsored') {
+                  setAdBadgeLabel('Affiliate');
+                } else if (nextType === 'sponsor' && adBadgeLabel === 'Affiliate') {
+                  setAdBadgeLabel('Sponsored');
+                }
+              }}
+              className="portal-input text-xs"
+              aria-label="Ad Monetization Type"
+            >
+              <option value="sponsor">Sponsor Ad</option>
+              <option value="affiliate">Affiliate Link (Amazon / SaaS)</option>
+              <option value="house">House Ad</option>
+            </select>
+            <select
               value={adTargetSlug}
               onChange={(e) => setAdTargetSlug(e.target.value)}
               className="portal-input text-xs"
@@ -966,15 +1022,26 @@ export default function SuperAdminPage() {
             </div>
           </form>
 
-          {ads.length > 0 && (
+          {ads.filter((a) => adTypeFilter === 'all' || a.adType === adTypeFilter).length > 0 && (
             <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {ads.map((ad) => (
+              {ads
+                .filter((a) => adTypeFilter === 'all' || a.adType === adTypeFilter)
+                .map((ad) => (
                 <div
                   key={ad.id}
                   className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-3 text-xs"
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          ad.adType === 'affiliate'
+                            ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                            : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                        }`}
+                      >
+                        {ad.adType}
+                      </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           ad.isActive
@@ -1001,6 +1068,7 @@ export default function SuperAdminPage() {
                         setAdCtaLabel(ad.ctaLabel);
                         setAdOutboundUrl(ad.outboundUrl);
                         setAdBadgeLabel(ad.badgeLabel);
+                        setAdType(ad.adType || 'sponsor');
                         setAdPriority(ad.priority);
                         setAdTargetSlug(ad.targetTenantSlug);
                         setAdIsActive(ad.isActive);

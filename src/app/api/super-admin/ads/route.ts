@@ -12,10 +12,17 @@ interface SponsorAdRow {
   cta_label: string;
   outbound_url: string;
   badge_label: string;
+  ad_type?: string | null;
   is_active: boolean;
   priority: number;
   target_tenant_slug?: string | null;
   created_at: string;
+}
+
+function normalizeAdType(raw?: string | null): 'sponsor' | 'affiliate' | 'house' {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'affiliate' || val === 'house') return val;
+  return 'sponsor';
 }
 
 export async function GET() {
@@ -73,6 +80,7 @@ export async function GET() {
       ctaLabel: row.cta_label || 'Learn More',
       outboundUrl: row.outbound_url,
       badgeLabel: row.badge_label || 'Sponsored',
+      adType: normalizeAdType(row.ad_type),
       isActive: row.is_active !== false,
       priority: Number(row.priority) || 0,
       targetTenantSlug: row.target_tenant_slug || '',
@@ -106,6 +114,7 @@ export async function POST(request: Request) {
       ctaLabel?: string;
       outboundUrl?: string;
       badgeLabel?: string;
+      adType?: string;
       priority?: number;
       isActive?: boolean;
       targetTenantSlug?: string;
@@ -120,13 +129,17 @@ export async function POST(request: Request) {
       );
     }
 
+    const adType = normalizeAdType(body?.adType);
     const payload: Record<string, unknown> = {
       title,
       description: String(body?.description || '').trim(),
       image_url: String(body?.imageUrl || '').trim() || null,
       cta_label: String(body?.ctaLabel || '').trim() || 'Learn More',
       outbound_url: outboundUrl,
-      badge_label: String(body?.badgeLabel || '').trim() || 'Sponsored',
+      badge_label:
+        String(body?.badgeLabel || '').trim() ||
+        (adType === 'affiliate' ? 'Affiliate' : 'Sponsored'),
+      ad_type: adType,
       priority: Number.isFinite(Number(body?.priority)) ? Math.floor(Number(body?.priority)) : 0,
       is_active: body?.isActive !== false,
       target_tenant_slug: String(body?.targetTenantSlug || '').trim().toLowerCase() || null,
@@ -138,8 +151,9 @@ export async function POST(request: Request) {
       body: JSON.stringify(payload),
     });
 
-    if (!res.ok && /target_tenant_slug/i.test(res.error || '')) {
+    if (!res.ok && /(target_tenant_slug|ad_type)/i.test(res.error || '')) {
       delete payload.target_tenant_slug;
+      delete payload.ad_type;
       res = await supabaseAdminRest<SponsorAdRow[]>('/sponsor_ads', {
         method: 'POST',
         headers: { Prefer: 'return=representation' },
@@ -188,6 +202,7 @@ export async function PATCH(request: Request) {
       ctaLabel?: string;
       outboundUrl?: string;
       badgeLabel?: string;
+      adType?: string;
       priority?: number;
       isActive?: boolean;
       targetTenantSlug?: string;
@@ -221,6 +236,7 @@ export async function PATCH(request: Request) {
     if (body?.ctaLabel !== undefined) patch.cta_label = String(body.ctaLabel).trim() || 'Learn More';
     if (body?.outboundUrl !== undefined) patch.outbound_url = String(body.outboundUrl).trim();
     if (body?.badgeLabel !== undefined) patch.badge_label = String(body.badgeLabel).trim() || 'Sponsored';
+    if (body?.adType !== undefined) patch.ad_type = normalizeAdType(body.adType);
     if (body?.priority !== undefined) patch.priority = Math.floor(Number(body.priority) || 0);
     if (body?.isActive !== undefined) patch.is_active = Boolean(body.isActive);
     if (body?.targetTenantSlug !== undefined) {
@@ -236,8 +252,9 @@ export async function PATCH(request: Request) {
       }
     );
 
-    if (!res.ok && /target_tenant_slug/i.test(res.error || '')) {
+    if (!res.ok && /(target_tenant_slug|ad_type)/i.test(res.error || '')) {
       delete patch.target_tenant_slug;
+      delete patch.ad_type;
       res = await supabaseAdminRest<SponsorAdRow[]>(
         `/sponsor_ads?id=eq.${encodeURIComponent(id)}`,
         {

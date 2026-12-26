@@ -3,7 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Sparkles } from 'lucide-react';
-import { getFallbackHouseAds, type SponsorAdCreative } from '@/lib/ads';
+import {
+  getFallbackHouseAds,
+  type AdMonetizationType,
+  type SponsorAdCreative,
+} from '@/lib/ads';
 import type { PlanTier } from '@/lib/types';
 
 interface AdBannerProps {
@@ -12,18 +16,27 @@ interface AdBannerProps {
   maxSlots?: number;
 }
 
+const ALT_AD_SCRIPT_URL = String(process.env.NEXT_PUBLIC_ALT_AD_SCRIPT_URL || '').trim();
+const ALT_AD_CONTAINER_ID =
+  String(process.env.NEXT_PUBLIC_ALT_AD_CONTAINER_ID || '').trim() ||
+  'clinic-ops-alt-ad-slot';
+
 /**
- * Renders configurable sponsor / house ad slots ONLY when planTier === 'free'.
- * Returns null for 'silver', 'gold', 'diamond', and 'pro'.
+ * Renders Free-tier monetization slots ONLY when planTier === 'free'.
+ * Priority:
+ *   1. Active Sponsor / Affiliate ad from public.sponsor_ads
+ *   2. External Alternative Ad Network script if configured (NEXT_PUBLIC_ALT_AD_SCRIPT_URL)
+ *   3. Default House Ad (Upgrade to Pro)
+ * Returns null and skips all external scripts on paid/Pro plans (silver, gold, diamond, pro).
  */
 export function AdBanner({
   planTier = 'free',
   tenantSlug = 'workspace',
   maxSlots = 1,
 }: AdBannerProps) {
-  const [creatives, setCreatives] = useState<SponsorAdCreative[]>(() =>
-    getFallbackHouseAds(tenantSlug, maxSlots)
-  );
+  const [loaded, setLoaded] = useState(false);
+  const [creatives, setCreatives] = useState<SponsorAdCreative[]>([]);
+  const [useAltNetwork, setUseAltNetwork] = useState(false);
   const impressionsSentFor = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -33,26 +46,85 @@ export function AdBanner({
       cache: 'no-store',
     })
       .then((r) => r.json())
-      .then((res: { ok?: boolean; ad?: SponsorAdCreative | null; ads?: SponsorAdCreative[] }) => {
+      .then(
+        (res: {
+          ok?: boolean;
+          ad?: SponsorAdCreative | null;
+          ads?: SponsorAdCreative[];
+          fallbackAds?: SponsorAdCreative[];
+          hasCustomAds?: boolean;
+        }) => {
+          if (cancelled) return;
+          if (res?.ok && res.hasCustomAds && Array.isArray(res.ads) && res.ads.length > 0) {
+            setCreatives(res.ads);
+            setUseAltNetwork(false);
+          } else if (ALT_AD_SCRIPT_URL) {
+            setCreatives([]);
+            setUseAltNetwork(true);
+          } else if (res?.ok && Array.isArray(res.fallbackAds) && res.fallbackAds.length > 0) {
+            setCreatives(res.fallbackAds);
+            setUseAltNetwork(false);
+          } else {
+            setCreatives(getFallbackHouseAds(tenantSlug, maxSlots));
+            setUseAltNetwork(false);
+          }
+          setLoaded(true);
+        }
+      )
+      .catch(() => {
         if (cancelled) return;
-        if (res?.ok && Array.isArray(res.ads) && res.ads.length > 0) {
-          setCreatives(res.ads);
-        } else if (res?.ok && res.ad) {
-          setCreatives([res.ad]);
+        if (ALT_AD_SCRIPT_URL) {
+          setCreatives([]);
+          setUseAltNetwork(true);
         } else {
           setCreatives(getFallbackHouseAds(tenantSlug, maxSlots));
+          setUseAltNetwork(false);
         }
-      })
-      .catch(() => {
-        if (!cancelled) setCreatives(getFallbackHouseAds(tenantSlug, maxSlots));
+        setLoaded(true);
       });
+
     return () => {
       cancelled = true;
     };
   }, [planTier, tenantSlug, maxSlots]);
 
+  // Inject external ad network script ONLY when planTier === 'free' and no custom Sponsor/Affiliate ad is active
   useEffect(() => {
-    if (planTier !== 'free') return;
+    if (planTier !== 'free' || !useAltNetwork || !ALT_AD_SCRIPT_URL) return;
+    const container = document.getElementById(ALT_AD_CONTAINER_ID);
+    if (!container) return;
+
+    const script = document.createElement('script');
+    script.src = ALT_AD_SCRIPT_URL;
+    script.async = true;
+    script.setAttribute('data-cfasync', 'false');
+    container.appendChild(script);
+
+    const impKey = `${tenantSlug}:alt-ad-network`;
+    if (!impressionsSentFor.current.has(impKey)) {
+      impressionsSentFor.current.add(impKey);
+      fetch('/api/ads/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          adId: 'alt-ad-network',
+          tenantSlug,
+          planTier,
+          adType: 'sponsor',
+          eventType: 'impression',
+        }),
+      }).catch(() => {});
+    }
+
+    return () => {
+      if (script.parentNode) {
+        script.parentNode.removeChild(script);
+      }
+    };
+  }, [planTier, useAltNetwork, tenantSlug]);
+
+  useEffect(() => {
+    if (planTier !== 'free' || !loaded || useAltNetwork) return;
     for (const creative of creatives) {
       const key = `${tenantSlug}:${creative.id}`;
       if (impressionsSentFor.current.has(key)) continue;
@@ -64,21 +136,23 @@ export function AdBanner({
           adId: creative.id,
           tenantSlug,
           planTier,
+          adType: creative.adType || 'sponsor',
           eventType: 'impression',
         }),
       }).catch(() => {});
     }
-  }, [planTier, tenantSlug, creatives]);
+  }, [planTier, tenantSlug, creatives, loaded, useAltNetwork]);
 
   if (planTier !== 'free') {
     return null;
   }
 
-  const handleAdClick = (creativeId: string) => {
+  const handleAdClick = (creativeId: string, adType?: AdMonetizationType) => {
     const payload = JSON.stringify({
       adId: creativeId,
       tenantSlug,
       planTier,
+      adType: adType || 'sponsor',
     });
     if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
       navigator.sendBeacon('/api/ads/click', new Blob([payload], { type: 'application/json' }));
@@ -94,10 +168,41 @@ export function AdBanner({
 
   const upgradeHref = `/setup?slug=${encodeURIComponent(tenantSlug)}&upgrade=1`;
 
+  if (useAltNetwork && ALT_AD_SCRIPT_URL) {
+    return (
+      <aside
+        aria-label="Sponsored network banner"
+        className="no-print glass-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-500/20 px-4 py-3 text-xs"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
+            Sponsored
+          </span>
+          <div id={ALT_AD_CONTAINER_ID} className="min-h-[36px] min-w-0 flex-1" />
+        </div>
+        <Link
+          href={upgradeHref}
+          className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-indigo-600 to-pink-500 px-3 py-1.5 text-[11px] font-bold text-white shadow-sm hover:brightness-110"
+        >
+          <Sparkles className="h-3 w-3" /> Upgrade
+        </Link>
+      </aside>
+    );
+  }
+
+  const displayCreatives =
+    creatives.length > 0 ? creatives : getFallbackHouseAds(tenantSlug, maxSlots);
+
   return (
     <div className="no-print space-y-2">
-      {creatives.map((creative, idx) => {
+      {displayCreatives.map((creative, idx) => {
         const isExternalOutbound = /^https?:\/\//i.test(creative.outboundUrl);
+        const isAffiliate = creative.adType === 'affiliate';
+        const openNewTab = isExternalOutbound || isAffiliate;
+        const relAttr = isAffiliate
+          ? 'noopener noreferrer sponsored'
+          : 'noopener noreferrer';
+
         return (
           <aside
             key={creative.id}
@@ -114,8 +219,14 @@ export function AdBanner({
               )}
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
-                    {creative.badgeLabel || 'Sponsored'}
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      isAffiliate
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300'
+                    }`}
+                  >
+                    {creative.badgeLabel || (isAffiliate ? 'Affiliate' : 'Sponsored')}
                   </span>
                   <span className="truncate font-bold text-[var(--ink)]">{creative.title}</span>
                 </div>
@@ -128,12 +239,12 @@ export function AdBanner({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {isExternalOutbound ? (
+              {openNewTab ? (
                 <a
                   href={creative.outboundUrl}
                   target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => handleAdClick(creative.id)}
+                  rel={relAttr}
+                  onClick={() => handleAdClick(creative.id, creative.adType)}
                   className="inline-flex items-center gap-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:border-indigo-400"
                 >
                   {creative.ctaLabel} <ArrowUpRight className="h-3 w-3" />
@@ -141,7 +252,7 @@ export function AdBanner({
               ) : (
                 <Link
                   href={creative.outboundUrl}
-                  onClick={() => handleAdClick(creative.id)}
+                  onClick={() => handleAdClick(creative.id, creative.adType)}
                   className="inline-flex items-center gap-1 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-3 py-1.5 text-[11px] font-semibold text-[var(--ink)] hover:border-indigo-400"
                 >
                   {creative.ctaLabel} <ArrowUpRight className="h-3 w-3" />

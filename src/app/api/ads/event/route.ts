@@ -1,8 +1,18 @@
 import { NextResponse } from 'next/server';
-import { getFallbackHouseAds, type SponsorAdCreative } from '@/lib/ads';
+import {
+  getFallbackHouseAds,
+  type AdMonetizationType,
+  type SponsorAdCreative,
+} from '@/lib/ads';
 import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
+
+function normalizeAdType(raw?: string | null): AdMonetizationType {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'affiliate' || val === 'house') return val;
+  return 'sponsor';
+}
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -38,7 +48,13 @@ export async function GET(request: Request) {
   }
 
   if (planTier !== 'free') {
-    return NextResponse.json({ ok: true, ad: null, ads: [] });
+    return NextResponse.json({
+      ok: true,
+      ad: null,
+      ads: [],
+      fallbackAds: [],
+      hasCustomAds: false,
+    });
   }
 
   let dbAds: SponsorAdCreative[] = [];
@@ -57,6 +73,7 @@ export async function GET(request: Request) {
         cta_label?: string;
         outbound_url: string;
         badge_label?: string;
+        ad_type?: string;
       }>
     >(
       `/sponsor_ads?is_active=eq.true${targetedFilter}&order=priority.desc,created_at.desc&limit=${maxSlots}`
@@ -86,24 +103,20 @@ export async function GET(request: Request) {
         imageUrl: row.image_url || undefined,
         ctaLabel: row.cta_label || 'Learn More',
         outboundUrl: row.outbound_url,
-        badgeLabel: row.badge_label || 'Sponsored',
+        badgeLabel: row.badge_label || (row.ad_type === 'affiliate' ? 'Affiliate' : 'Sponsored'),
+        adType: normalizeAdType(row.ad_type),
       }));
     }
   }
 
-  const fallbackPool = getFallbackHouseAds(tenantSlug, maxSlots);
-  const ads: SponsorAdCreative[] = [...dbAds];
-  for (const fb of fallbackPool) {
-    if (ads.length >= maxSlots) break;
-    if (!ads.some((existing) => existing.id === fb.id)) {
-      ads.push(fb);
-    }
-  }
+  const fallbackAds = getFallbackHouseAds(tenantSlug, maxSlots);
 
   return NextResponse.json({
     ok: true,
-    ad: ads[0] || null,
-    ads,
+    ad: dbAds[0] || fallbackAds[0] || null,
+    ads: dbAds,
+    fallbackAds,
+    hasCustomAds: dbAds.length > 0,
   });
 }
 
@@ -113,12 +126,14 @@ export async function POST(request: Request) {
       adId?: string;
       tenantSlug?: string;
       planTier?: string;
+      adType?: string;
       eventType?: 'impression' | 'click';
     } | null;
 
     const adId = String(body?.adId || 'house-upgrade-ad').trim();
     const tenantSlug = String(body?.tenantSlug || 'workspace').trim().toLowerCase();
     const planTier = String(body?.planTier || 'free').trim().toLowerCase();
+    const adType = normalizeAdType(body?.adType || (adId.startsWith('house-') ? 'house' : 'sponsor'));
     const eventType = body?.eventType === 'click' ? 'click' : 'impression';
 
     if (planTier !== 'free') {
@@ -128,15 +143,24 @@ export async function POST(request: Request) {
     const cfg = getSupabaseAdminConfig();
     let tracked = false;
     if (cfg.configured) {
-      const insertRes = await supabaseAdminRest('/ad_events', {
+      const payload: Record<string, unknown> = {
+        ad_id: adId,
+        tenant_slug: tenantSlug,
+        plan_tier: planTier,
+        ad_type: adType,
+        event_type: eventType,
+      };
+      let insertRes = await supabaseAdminRest('/ad_events', {
         method: 'POST',
-        body: JSON.stringify({
-          ad_id: adId,
-          tenant_slug: tenantSlug,
-          plan_tier: planTier,
-          event_type: eventType,
-        }),
+        body: JSON.stringify(payload),
       });
+      if (!insertRes.ok && /ad_type/i.test(insertRes.error || '')) {
+        delete payload.ad_type;
+        insertRes = await supabaseAdminRest('/ad_events', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
       tracked = insertRes.ok;
       if (!insertRes.ok) {
         console.warn('[AdEvents] insert failed:', insertRes.status, insertRes.error);
