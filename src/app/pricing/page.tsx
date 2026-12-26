@@ -28,6 +28,7 @@ const REF_STORAGE_KEY = 'clinic_ops_ref_code';
 
 const CYCLES: Array<{ id: BillingCycle; label: string; badge?: string }> = [
   { id: '1m', label: '1 Month' },
+  { id: '3m', label: '3 Months' },
   { id: '6m', label: '6 Months', badge: `Save ₹${SETUP_FEE_INR}` },
   { id: '12m', label: '12 Months', badge: `Save ₹${SETUP_FEE_INR}` },
 ];
@@ -266,25 +267,37 @@ function PricingPageInner() {
                     <p className="mt-0.5 text-xs text-[var(--ink-3)]">{plan.subtitle}</p>
 
                     <div className="mt-4">
-                      {calc.waiverApplied ? (
-                        <div className="space-y-1">
-                          <div className="flex items-baseline gap-2">
-                            <span className="text-3xl font-extrabold text-[var(--ink)]">
-                              {formatInr(calc.finalPayableInr)}
-                            </span>
+                      {calc.months > 1 ? (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-baseline gap-2">
                             <span className="text-xs text-[var(--ink-3)] line-through">
-                              {formatInr(calc.basePriceInr)}
+                              {formatInr(calc.listTotalInr)}
+                            </span>
+                            <span className="text-3xl font-extrabold text-[var(--ink)]">
+                              {formatInr(calc.planPriceInr)}
+                            </span>
+                            <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                              {calc.percentOff}% OFF
                             </span>
                           </div>
-                          <div className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                            −{formatInr(calc.discountInr)} Setup Fee Credit Applied
+                          <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            You save {formatInr(calc.savingsInr)} • ≈ {formatInr(calc.perMonthInr)}/mo
                           </div>
+                          {calc.waiverApplied ? (
+                            <div className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                              + {formatInr(calc.discountInr)} Setup Fee Waived
+                            </div>
+                          ) : (
+                            <div className="text-[11px] text-[var(--ink-3)]">
+                              + {formatInr(SETUP_FEE_INR)} one-time setup on new workspaces
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className="space-y-1">
                           <div className="flex items-baseline gap-1.5">
                             <span className="text-3xl font-extrabold text-[var(--ink)]">
-                              {formatInr(calc.basePriceInr)}
+                              {formatInr(calc.planPriceInr)}
                             </span>
                             <span className="text-xs text-[var(--ink-3)]">/ 1 month</span>
                           </div>

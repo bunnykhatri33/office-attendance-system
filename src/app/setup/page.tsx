@@ -534,7 +534,7 @@ function SetupWorkspaceInner() {
 
                 {!isSetupOnly && planTier !== 'free' && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {(['1m', '6m', '12m'] as const).map((cyc) => (
+                    {(['1m', '3m', '6m', '12m'] as const).map((cyc) => (
                       <button
                         key={cyc}
                         type="button"
@@ -545,7 +545,13 @@ function SetupWorkspaceInner() {
                             : 'border-[var(--glass-border)] bg-[var(--surface-muted)] text-[var(--ink-2)]'
                         }`}
                       >
-                        {cyc === '1m' ? '1 Month' : cyc === '6m' ? '6 Months (−₹299)' : '12 Months (−₹299)'}
+                        {cyc === '1m'
+                          ? '1 Month'
+                          : cyc === '3m'
+                            ? '3 Months'
+                            : cyc === '6m'
+                              ? '6 Months (−₹299)'
+                              : '12 Months (−₹299)'}
                       </button>
                     ))}
                   </div>
@@ -603,12 +609,29 @@ function SetupWorkspaceInner() {
                     </div>
 
                     <div className="space-y-1.5 border-t border-[var(--glass-border)] pt-2">
-                      <div className="flex justify-between text-[var(--ink-2)]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--ink-2)]">
                         <span>{checkout.label}</span>
-                        <span className="font-semibold text-[var(--ink)]">
-                          {formatInr(checkout.basePriceInr)}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {checkout.months > 1 && (
+                            <>
+                              <span className="text-[11px] text-[var(--ink-3)] line-through">
+                                {formatInr(checkout.listTotalInr)}
+                              </span>
+                              <span className="rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                                {checkout.percentOff}% OFF
+                              </span>
+                            </>
+                          )}
+                          <span className="font-bold text-[var(--ink)]">
+                            {formatInr(checkout.planPriceInr)}
+                          </span>
+                        </div>
                       </div>
+                      {checkout.months > 1 && (
+                        <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                          You save {formatInr(checkout.savingsInr)} • ≈ {formatInr(checkout.perMonthInr)}/mo
+                        </div>
+                      )}
                       {checkout.setupFeeInr > 0 && (
                         <div className="flex justify-between text-[var(--ink-2)]">
                           <span>One-Time Portal Setup Fee</span>

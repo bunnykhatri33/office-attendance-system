@@ -1,7 +1,7 @@
 import { normalizePlanTier } from './entitlements';
 import type { PlanTier } from './types';
 
-export type BillingCycle = '1m' | '6m' | '12m';
+export type BillingCycle = '1m' | '3m' | '6m' | '12m';
 
 export interface SubscriptionPlanSpec {
   id: 'silver' | 'gold' | 'diamond';
@@ -11,6 +11,13 @@ export interface SubscriptionPlanSpec {
   features: string[];
   prices: Record<BillingCycle, number>;
 }
+
+export const CYCLE_MONTHS: Record<BillingCycle, number> = {
+  '1m': 1,
+  '3m': 3,
+  '6m': 6,
+  '12m': 12,
+};
 
 export const SETUP_FEE_INR = Math.max(
   0,
@@ -47,6 +54,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     ],
     prices: {
       '1m': 699,
+      '3m': 1899,
       '6m': 3599,
       '12m': 6299,
     },
@@ -64,6 +72,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     ],
     prices: {
       '1m': 1799,
+      '3m': 4899,
       '6m': 9199,
       '12m': 16199,
     },
@@ -80,6 +89,7 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
     ],
     prices: {
       '1m': 3999,
+      '3m': 10799,
       '6m': 20399,
       '12m': 35999,
     },
@@ -114,7 +124,7 @@ export function normalizeCheckoutPlan(raw?: string | null): 'setup' | PlanTier {
 
 export function normalizeBillingCycle(raw?: string | null): BillingCycle {
   const val = String(raw || '').trim().toLowerCase();
-  if (val === '6m' || val === '12m') return val;
+  if (val === '3m' || val === '6m' || val === '12m') return val;
   return '1m';
 }
 
@@ -124,6 +134,12 @@ export function calculatePlanCheckout(
   options?: { isUpgrade?: boolean }
 ): {
   label: string;
+  months: number;
+  listTotalInr: number;
+  planPriceInr: number;
+  percentOff: number;
+  savingsInr: number;
+  perMonthInr: number;
   basePriceInr: number;
   setupFeeInr: number;
   discountInr: number;
@@ -133,6 +149,12 @@ export function calculatePlanCheckout(
   if (plan === 'setup') {
     return {
       label: 'One-Time Portal Setup',
+      months: 1,
+      listTotalInr: SETUP_FEE_INR,
+      planPriceInr: SETUP_FEE_INR,
+      percentOff: 0,
+      savingsInr: 0,
+      perMonthInr: SETUP_FEE_INR,
       basePriceInr: SETUP_FEE_INR,
       setupFeeInr: 0,
       discountInr: 0,
@@ -147,6 +169,12 @@ export function calculatePlanCheckout(
       label: options?.isUpgrade
         ? 'Free Workspace (Ad-Supported • 1 Branch)'
         : 'Free Workspace + Clinic Portal Setup',
+      months: 1,
+      listTotalInr: 0,
+      planPriceInr: 0,
+      percentOff: 0,
+      savingsInr: 0,
+      perMonthInr: 0,
       basePriceInr: 0,
       setupFeeInr,
       discountInr: 0,
@@ -156,15 +184,41 @@ export function calculatePlanCheckout(
   }
 
   const spec = SUBSCRIPTION_PLANS.find((p) => p.id === canonical) || SUBSCRIPTION_PLANS[0];
-  const basePriceInr = spec.prices[cycle];
+  const months = CYCLE_MONTHS[cycle];
+  const monthlyRate = spec.prices['1m'];
+  const listTotalInr = monthlyRate * months;
+  const planPriceInr = spec.prices[cycle];
+  const savingsInr = Math.max(0, listTotalInr - planPriceInr);
+  const percentOff =
+    months > 1 && listTotalInr > 0
+      ? Math.round((1 - planPriceInr / listTotalInr) * 100)
+      : 0;
+  const perMonthInr = Math.round(planPriceInr / months);
+
+  // ₹299 setup fee waiver applies ONLY on 6m and 12m paid plans (not 1m or 3m)
   const waiverApplied = cycle === '6m' || cycle === '12m';
   const setupFeeInr = !waiverApplied && !options?.isUpgrade ? SETUP_FEE_INR : 0;
   const discountInr = waiverApplied ? SETUP_FEE_INR : 0;
-  const finalPayableInr = Math.max(0, basePriceInr + setupFeeInr - discountInr);
+  const finalPayableInr = Math.max(0, planPriceInr + setupFeeInr - discountInr);
+
+  const cycleLabel =
+    cycle === '1m'
+      ? '1 Month'
+      : cycle === '3m'
+        ? '3 Months'
+        : cycle === '6m'
+          ? '6 Months'
+          : '12 Months';
 
   return {
-    label: `${spec.name} Plan (${cycle === '1m' ? '1 Month' : cycle === '6m' ? '6 Months' : '12 Months'})`,
-    basePriceInr,
+    label: `${spec.name} Plan (${cycleLabel})`,
+    months,
+    listTotalInr,
+    planPriceInr,
+    percentOff,
+    savingsInr,
+    perMonthInr,
+    basePriceInr: planPriceInr,
     setupFeeInr,
     discountInr,
     finalPayableInr,

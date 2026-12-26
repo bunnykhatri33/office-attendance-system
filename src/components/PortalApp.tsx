@@ -2129,7 +2129,7 @@ export function PortalApp({
                 Save {formatInr(SETUP_FEE_INR)} — ₹{SETUP_FEE_INR} off on 6-month &amp; 12-month plans
               </span>
               <div className="inline-flex rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-0.5">
-                {(['1m', '6m', '12m'] as const).map((cyc) => (
+                {(['1m', '3m', '6m', '12m'] as const).map((cyc) => (
                   <button
                     key={cyc}
                     type="button"
@@ -2140,7 +2140,7 @@ export function PortalApp({
                         : 'text-[var(--ink-2)]'
                     }`}
                   >
-                    {cyc === '1m' ? '1m' : cyc === '6m' ? '6m (−₹299)' : '12m (−₹299)'}
+                    {cyc === '1m' ? '1m' : cyc === '3m' ? '3m' : cyc === '6m' ? '6m (−₹299)' : '12m (−₹299)'}
                   </button>
                 ))}
               </div>
@@ -2158,16 +2158,26 @@ export function PortalApp({
                     <div>
                       <div className="font-extrabold text-[var(--ink)]">{plan.name}</div>
                       <div className="text-[11px] text-[var(--ink-3)]">{plan.subtitle}</div>
-                      <div className="mt-2 flex items-baseline gap-1.5">
+                      <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
+                        {calc.months > 1 && (
+                          <span className="text-[11px] text-[var(--ink-3)] line-through">
+                            {formatInr(calc.listTotalInr)}
+                          </span>
+                        )}
                         <span className="text-xl font-extrabold text-[var(--ink)]">
                           {formatInr(calc.finalPayableInr)}
                         </span>
-                        {calc.waiverApplied && (
-                          <span className="text-[11px] text-[var(--ink-3)] line-through">
-                            {formatInr(calc.basePriceInr)}
+                        {calc.months > 1 && (
+                          <span className="rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                            {calc.percentOff}% OFF
                           </span>
                         )}
                       </div>
+                      {calc.months > 1 && (
+                        <div className="mt-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-300">
+                          You save {formatInr(calc.savingsInr)} • ≈ {formatInr(calc.perMonthInr)}/mo
+                        </div>
+                      )}
                       {calc.waiverApplied && (
                         <div className="mt-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-300">
                           ₹{SETUP_FEE_INR} off applied
