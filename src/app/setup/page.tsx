@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import { PasswordStrengthBlock } from '@/components/PasswordStrengthBlock';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
+import { WhatsAppTopicButton } from '@/components/WhatsAppTopicSupport';
+import { normalizeReferralCode } from '@/lib/commissions';
 import {
   calculatePlanCheckout,
   formatInr,
@@ -30,7 +32,6 @@ import {
   SETUP_FEE_INR,
   type BillingCycle,
 } from '@/lib/pricing';
-import { WhatsAppTopicButton } from '@/components/WhatsAppTopicSupport';
 import type { PlanTier } from '@/lib/types';
 
 const MAX_LOGO_BYTES = 5 * 1024 * 1024;
@@ -83,6 +84,9 @@ function SetupWorkspaceInner() {
           : 'free'
   );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(queryCycle);
+  const [referralCode, setReferralCode] = useState(() =>
+    normalizeReferralCode(searchParams.get('ref'))
+  );
   const [utrNumber, setUtrNumber] = useState('');
   const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [upiCopied, setUpiCopied] = useState(false);
@@ -110,7 +114,27 @@ function SetupWorkspaceInner() {
       setPlanTier((prev) => (prev === 'free' ? 'silver' : prev));
     }
     setBillingCycle(queryCycle);
-  }, [presetSlug, isUpgradeMode, queryPlan, queryCycle]);
+    const urlRef = normalizeReferralCode(searchParams.get('ref'));
+    if (urlRef) {
+      setReferralCode(urlRef);
+      try {
+        window.sessionStorage.setItem('clinic_ops_ref_code', urlRef);
+        window.localStorage.setItem('clinic_ops_ref_code', urlRef);
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        const storedRef = normalizeReferralCode(
+          window.sessionStorage.getItem('clinic_ops_ref_code') ||
+            window.localStorage.getItem('clinic_ops_ref_code')
+        );
+        if (storedRef) setReferralCode(storedRef);
+      } catch {
+        // ignore
+      }
+    }
+  }, [presetSlug, isUpgradeMode, queryPlan, queryCycle, searchParams]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem('derma_portal_v1_theme');
@@ -203,6 +227,7 @@ function SetupWorkspaceInner() {
                 slug: slug || presetSlug,
                 plan_tier: planTier,
                 billing_cycle: billingCycle,
+                referral_code: normalizeReferralCode(referralCode) || undefined,
                 utr_number: cleanUtr,
                 payment_confirmed: paymentConfirmed,
               }
@@ -215,6 +240,7 @@ function SetupWorkspaceInner() {
                 contact_phone: contactPhone,
                 plan_tier: planTier,
                 billing_cycle: billingCycle,
+                referral_code: normalizeReferralCode(referralCode) || undefined,
                 utr_number: cleanUtr,
                 payment_confirmed: paymentConfirmed,
                 owner_name: ownerName,
@@ -524,6 +550,33 @@ function SetupWorkspaceInner() {
                     ))}
                   </div>
                 )}
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-[var(--ink-2)]">
+                  Referral Code (Optional)
+                </label>
+                <input
+                  type="text"
+                  className="portal-input mt-1 font-mono uppercase"
+                  placeholder="e.g. REF-RAHUL"
+                  value={referralCode}
+                  onChange={(e) => {
+                    const next = normalizeReferralCode(e.target.value);
+                    setReferralCode(next);
+                    try {
+                      if (next) {
+                        window.sessionStorage.setItem('clinic_ops_ref_code', next);
+                        window.localStorage.setItem('clinic_ops_ref_code', next);
+                      } else {
+                        window.sessionStorage.removeItem('clinic_ops_ref_code');
+                        window.localStorage.removeItem('clinic_ops_ref_code');
+                      }
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                />
               </div>
 
               {/* Order / Cart Summary & UPI Payment */}

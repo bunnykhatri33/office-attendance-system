@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   ArrowRight,
   Check,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
 import { WhatsAppTopicButton } from '@/components/WhatsAppTopicSupport';
+import { normalizeReferralCode } from '@/lib/commissions';
 import {
   calculatePlanCheckout,
   formatInr,
@@ -22,15 +24,44 @@ import {
   type BillingCycle,
 } from '@/lib/pricing';
 
+const REF_STORAGE_KEY = 'clinic_ops_ref_code';
+
 const CYCLES: Array<{ id: BillingCycle; label: string; badge?: string }> = [
   { id: '1m', label: '1 Month' },
   { id: '6m', label: '6 Months', badge: `Save ₹${SETUP_FEE_INR}` },
   { id: '12m', label: '12 Months', badge: `Save ₹${SETUP_FEE_INR}` },
 ];
 
-export default function PricingPage() {
+function PricingPageInner() {
+  const searchParams = useSearchParams();
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [cycle, setCycle] = useState<BillingCycle>('6m');
+  const [refCode, setRefCode] = useState('');
+
+  useEffect(() => {
+    const fromUrl = normalizeReferralCode(searchParams.get('ref'));
+    if (fromUrl) {
+      setRefCode(fromUrl);
+      try {
+        window.sessionStorage.setItem(REF_STORAGE_KEY, fromUrl);
+        window.localStorage.setItem(REF_STORAGE_KEY, fromUrl);
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+    try {
+      const savedRef = normalizeReferralCode(
+        window.sessionStorage.getItem(REF_STORAGE_KEY) ||
+          window.localStorage.getItem(REF_STORAGE_KEY)
+      );
+      if (savedRef) setRefCode(savedRef);
+    } catch {
+      // ignore storage errors
+    }
+  }, [searchParams]);
+
+  const refQuery = refCode ? `&ref=${encodeURIComponent(refCode)}` : '';
 
   useEffect(() => {
     const saved = window.localStorage.getItem('derma_portal_v1_theme');
@@ -115,7 +146,7 @@ export default function PricingPage() {
               <span className="ml-1.5 text-xs font-semibold text-[var(--ink-3)]">one-time</span>
             </div>
             <Link
-              href="/setup?plan=setup"
+              href={`/setup?plan=setup${refQuery}`}
               className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-pink-500 px-5 py-3 text-xs font-bold text-white shadow-lg hover:brightness-110"
             >
               Start Clinic Portal Setup <ArrowRight className="h-3.5 w-3.5" />
@@ -208,7 +239,7 @@ export default function PricingPage() {
               </div>
 
               <Link
-                href="/setup?plan=free"
+                href={`/setup?plan=free${refQuery}`}
                 className="mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] py-3 text-xs font-bold text-[var(--ink)] transition hover:border-indigo-400"
               >
                 Select Free <ArrowRight className="h-3.5 w-3.5" />
@@ -275,7 +306,7 @@ export default function PricingPage() {
                   </div>
 
                   <Link
-                    href={`/setup?plan=${plan.id}&cycle=${cycle}`}
+                    href={`/setup?plan=${plan.id}&cycle=${cycle}${refQuery}`}
                     className={`mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl py-3 text-xs font-bold transition ${
                       plan.popular
                         ? 'bg-gradient-to-r from-indigo-600 to-pink-500 text-white shadow-md hover:brightness-110'
@@ -308,5 +339,13 @@ export default function PricingPage() {
         </footer>
       </div>
     </div>
+  );
+}
+
+export default function PricingPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen" />}>
+      <PricingPageInner />
+    </Suspense>
   );
 }

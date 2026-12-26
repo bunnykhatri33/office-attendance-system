@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
 import { normalizeIndianPhone } from '@/lib/attendance-engine';
+import {
+  calculatePartnerCommission,
+  normalizeReferralCode,
+} from '@/lib/commissions';
+import { normalizePlanTier } from '@/lib/entitlements';
 import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
 import { isSuperAdminRequestAuthenticated } from '@/lib/super-admin';
 
@@ -107,7 +112,80 @@ export async function PATCH(request: Request) {
       );
     }
 
-    return NextResponse.json({ ok: true, tenant: res.data?.[0] || null });
+    const updatedTenant = res.data?.[0] as
+      | {
+          id?: string;
+          plan_tier?: string;
+          referral_code?: string | null;
+          payment_utr?: string | null;
+          payment_cycle?: string | null;
+          payment_amount_inr?: number | null;
+        }
+      | undefined;
+
+    // Auto-credit Partner Commission when approving a tenant with a valid referral_code
+    let creditedCommissionInr = 0;
+    if (body?.action === 'approve' && updatedTenant?.id && updatedTenant.referral_code) {
+      const refCode = normalizeReferralCode(updatedTenant.referral_code);
+      if (refCode) {
+        const partnerRes = await supabaseAdminRest<Array<{ id: string }>>(
+          `/partners?ref_code=eq.${encodeURIComponent(refCode)}&is_active=eq.true&select=id&limit=1`
+        );
+        const partner = partnerRes.ok ? partnerRes.data?.[0] : null;
+        if (partner?.id) {
+          const existingCommRes = await supabaseAdminRest<
+            Array<{ id: string; payment_utr?: string | null; commission_type?: string }>
+          >(
+            `/partner_commissions?tenant_id=eq.${encodeURIComponent(updatedTenant.id)}&select=id,payment_utr,commission_type`
+          );
+          const existingRows =
+            existingCommRes.ok && Array.isArray(existingCommRes.data)
+              ? existingCommRes.data
+              : [];
+          const utr = String(updatedTenant.payment_utr || '').trim();
+          const duplicateByUtr =
+            utr && existingRows.some((r) => String(r.payment_utr || '').trim() === utr);
+          const tier = normalizePlanTier(updatedTenant.plan_tier);
+          const commissionType = existingRows.length === 0 ? 'first' : 'recurring';
+          const duplicateFreeFirst =
+            tier === 'free' &&
+            existingRows.some((r) => r.commission_type === 'first');
+
+          if (!duplicateByUtr && !duplicateFreeFirst) {
+            const amount = calculatePartnerCommission({
+              planTier: tier,
+              saleAmountInr: Number(updatedTenant.payment_amount_inr) || 0,
+              commissionType,
+            });
+            if (amount > 0) {
+              const insRes = await supabaseAdminRest('/partner_commissions', {
+                method: 'POST',
+                body: JSON.stringify({
+                  partner_id: partner.id,
+                  tenant_id: updatedTenant.id,
+                  plan_tier: tier,
+                  billing_cycle: String(updatedTenant.payment_cycle || '1m'),
+                  sale_amount_inr: Number(updatedTenant.payment_amount_inr) || 0,
+                  commission_amount_inr: amount,
+                  commission_type: commissionType,
+                  status: 'pending',
+                  payment_utr: utr || null,
+                }),
+              });
+              if (insRes.ok) {
+                creditedCommissionInr = amount;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return NextResponse.json({
+      ok: true,
+      tenant: updatedTenant || null,
+      creditedCommissionInr,
+    });
   } catch {
     return NextResponse.json(
       { ok: false, error: 'Failed to update tenant.' },

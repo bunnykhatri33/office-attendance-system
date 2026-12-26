@@ -6,6 +6,7 @@ import {
   normalizeIndianPhone,
 } from '@/lib/attendance-engine';
 import { getIstTodayYmd } from '@/lib/clinic-config';
+import { normalizeReferralCode } from '@/lib/commissions';
 import { normalizePlanTier } from '@/lib/entitlements';
 import {
   calculatePlanCheckout,
@@ -68,6 +69,7 @@ export async function POST(request: Request) {
       contactPhone?: string;
       plan_tier?: PlanTier;
       billing_cycle?: string;
+      referral_code?: string;
       utr_number?: string;
       payment_confirmed?: boolean;
       owner_name?: string;
@@ -77,6 +79,7 @@ export async function POST(request: Request) {
 
     const planTier: PlanTier = normalizePlanTier(body?.plan_tier);
     const billingCycle = normalizeBillingCycle(body?.billing_cycle);
+    const referralCode = normalizeReferralCode(body?.referral_code);
     const utrNumber = normalizeUtr(body?.utr_number);
     const paymentConfirmed = body?.payment_confirmed === true;
 
@@ -121,6 +124,7 @@ export async function POST(request: Request) {
         payment_cycle: billingCycle,
         payment_amount_inr: checkout.finalPayableInr,
         payment_confirmed: true,
+        ...(referralCode ? { referral_code: referralCode } : {}),
       };
       let upgradeRes = await supabaseAdminRest<
         Array<{ id: string; slug: string; plan_tier: PlanTier }>
@@ -234,6 +238,7 @@ export async function POST(request: Request) {
       payment_cycle: billingCycle,
       payment_amount_inr: checkout.finalPayableInr,
       payment_confirmed: true,
+      ...(referralCode ? { referral_code: referralCode } : {}),
     };
 
     let tenantInsert = await supabaseAdminRest<
@@ -253,13 +258,14 @@ export async function POST(request: Request) {
       body: JSON.stringify(tenantPayload),
     });
 
-    if (!tenantInsert.ok && /(payment_|entitlements_enabled)/i.test(tenantInsert.error || '')) {
+    if (!tenantInsert.ok && /(payment_|entitlements_enabled|referral_code)/i.test(tenantInsert.error || '')) {
       delete tenantPayload.payment_status;
       delete tenantPayload.entitlements_enabled;
       delete tenantPayload.payment_utr;
       delete tenantPayload.payment_cycle;
       delete tenantPayload.payment_amount_inr;
       delete tenantPayload.payment_confirmed;
+      delete tenantPayload.referral_code;
       tenantInsert = await supabaseAdminRest<
         Array<{
           id: string;

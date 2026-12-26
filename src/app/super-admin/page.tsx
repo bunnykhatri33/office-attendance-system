@@ -5,7 +5,9 @@ import Link from 'next/link';
 import {
   Building2,
   CalendarClock,
+  Check,
   CheckCircle2,
+  Copy,
   ExternalLink,
   IndianRupee,
   Lock,
@@ -91,6 +93,18 @@ interface SponsorAdItem {
   clicks: number;
 }
 
+interface PartnerItem {
+  id: string;
+  name: string;
+  phone: string;
+  upiId: string;
+  refCode: string;
+  isActive: boolean;
+  totalDeals: number;
+  pendingInr: number;
+  paidInr: number;
+}
+
 const PLAN_TIERS = ['free', 'silver', 'gold', 'diamond'] as const;
 
 function toDateInputValue(iso: string | null): string {
@@ -153,6 +167,15 @@ export default function SuperAdminPage() {
   const [adIsActive, setAdIsActive] = useState(true);
   const [ratesBusy, setRatesBusy] = useState(false);
 
+  // Partners / Referrals state
+  const [partners, setPartners] = useState<PartnerItem[]>([]);
+  const [partnerName, setPartnerName] = useState('');
+  const [partnerPhone, setPartnerPhone] = useState('');
+  const [partnerUpi, setPartnerUpi] = useState('');
+  const [partnerRefCode, setPartnerRefCode] = useState('');
+  const [partnerBusy, setPartnerBusy] = useState(false);
+  const [copiedPartnerId, setCopiedPartnerId] = useState<string | null>(null);
+
   const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ text, kind });
     window.setTimeout(() => setToast((c) => (c?.text === text ? null : c)), 3500);
@@ -172,6 +195,18 @@ export default function SuperAdminPage() {
     document.documentElement.setAttribute('data-theme', next);
     window.localStorage.setItem('derma_portal_v1_theme', next);
   };
+
+  const loadPartners = useCallback(async () => {
+    const res = await fetch('/api/super-admin/partners', { cache: 'no-store' }).catch(() => null);
+    if (!res || !res.ok) return;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      partners?: PartnerItem[];
+    } | null;
+    if (data?.ok && Array.isArray(data.partners)) {
+      setPartners(data.partners);
+    }
+  }, []);
 
   const loadAds = useCallback(async () => {
     const res = await fetch('/api/super-admin/ads', { cache: 'no-store' }).catch(() => null);
@@ -206,6 +241,7 @@ export default function SuperAdminPage() {
         setTotals(data.totals || null);
         setCompanies(data.companies || []);
         void loadAds();
+        void loadPartners();
       } else {
         showToast(data?.error || 'Failed to load platform overview.', 'err');
       }
@@ -308,12 +344,22 @@ export default function SuperAdminPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tenantId: companyId, action }),
       });
-      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        creditedCommissionInr?: number;
+        error?: string;
+      } | null;
       if (!res.ok || !data?.ok) {
         showToast(data?.error || 'Could not update verification status.', 'err');
         return;
       }
-      showToast(action === 'approve' ? 'Workspace approved & activated!' : 'Workspace rejected.');
+      showToast(
+        action === 'approve'
+          ? data.creditedCommissionInr
+            ? `Workspace approved! Partner credited ₹${data.creditedCommissionInr}.`
+            : 'Workspace approved & activated!'
+          : 'Workspace rejected.'
+      );
       await loadOverview();
     } finally {
       setSavingId(null);
@@ -1172,6 +1218,178 @@ export default function SuperAdminPage() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </section>
+
+        {/* Partners / Referrals */}
+        <section className="glass-card rounded-3xl p-5">
+          <div className="mb-4">
+            <h2 className="text-sm font-extrabold text-[var(--ink)]">
+              Partners / Referrals ({partners.length})
+            </h2>
+            <p className="text-[11px] text-[var(--ink-3)]">
+              Free setup: ₹60 flat on first approval • Paid tiers: 25% first cycle, 10% recurring renewals.
+            </p>
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (partnerBusy) return;
+              setPartnerBusy(true);
+              try {
+                const res = await fetch('/api/super-admin/partners', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    name: partnerName,
+                    phone: partnerPhone,
+                    upiId: partnerUpi,
+                    refCode: partnerRefCode,
+                  }),
+                });
+                const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+                if (!res.ok || !data?.ok) {
+                  showToast(data?.error || 'Could not add partner.', 'err');
+                  return;
+                }
+                setPartnerName('');
+                setPartnerPhone('');
+                setPartnerUpi('');
+                setPartnerRefCode('');
+                showToast('Partner added');
+                await loadPartners();
+              } finally {
+                setPartnerBusy(false);
+              }
+            }}
+            className="grid grid-cols-1 gap-2 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-4 sm:grid-cols-5"
+          >
+            <input
+              type="text"
+              placeholder="Partner Name *"
+              value={partnerName}
+              onChange={(e) => setPartnerName(e.target.value)}
+              className="portal-input text-xs"
+              required
+            />
+            <input
+              type="tel"
+              placeholder="Phone / WhatsApp *"
+              value={partnerPhone}
+              onChange={(e) => setPartnerPhone(e.target.value)}
+              className="portal-input text-xs"
+              required
+            />
+            <input
+              type="text"
+              placeholder="UPI ID * (name@upi)"
+              value={partnerUpi}
+              onChange={(e) => setPartnerUpi(e.target.value)}
+              className="portal-input text-xs"
+              required
+            />
+            <input
+              type="text"
+              placeholder="Ref Code (auto if blank)"
+              value={partnerRefCode}
+              onChange={(e) => setPartnerRefCode(e.target.value.toUpperCase())}
+              className="portal-input font-mono text-xs uppercase"
+            />
+            <button
+              type="submit"
+              disabled={partnerBusy}
+              className="inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {partnerBusy ? 'Adding...' : 'Add Partner'}
+            </button>
+          </form>
+
+          {partners.length > 0 && (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[820px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-[var(--glass-border)] text-[11px] uppercase text-[var(--ink-3)]">
+                    <th className="py-2 pr-3">Partner</th>
+                    <th className="py-2 pr-3">Phone &amp; UPI</th>
+                    <th className="py-2 pr-3">Ref Code &amp; Link</th>
+                    <th className="py-2 pr-3">Verified Deals</th>
+                    <th className="py-2 pr-3">Pending (₹)</th>
+                    <th className="py-2 pr-3">Total Paid (₹)</th>
+                    <th className="py-2 text-right">Payout</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--glass-border)]">
+                  {partners.map((p) => {
+                    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                    const refLink = `${origin}/pricing?ref=${encodeURIComponent(p.refCode)}`;
+                    return (
+                      <tr key={p.id}>
+                        <td className="py-2.5 pr-3 font-bold text-[var(--ink)]">{p.name}</td>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-mono text-[11px] text-[var(--ink-2)]">+{p.phone}</div>
+                          <div className="font-mono text-[11px] text-[var(--ink-3)]">{p.upiId}</div>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-lg bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-600 dark:text-indigo-300">
+                              {p.refCode}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(refLink);
+                                setCopiedPartnerId(p.id);
+                                window.setTimeout(() => setCopiedPartnerId(null), 2000);
+                              }}
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--glass-border)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-2)]"
+                            >
+                              {copiedPartnerId === p.id ? (
+                                <Check className="h-3 w-3 text-emerald-500" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              {copiedPartnerId === p.id ? 'Copied' : 'Copy Link'}
+                            </button>
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-3 font-bold text-[var(--ink)]">{p.totalDeals}</td>
+                        <td className="py-2.5 pr-3 font-bold text-amber-600 dark:text-amber-300">
+                          ₹{p.pendingInr.toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-2.5 pr-3 font-bold text-emerald-600 dark:text-emerald-300">
+                          ₹{p.paidInr.toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          <button
+                            type="button"
+                            disabled={p.pendingInr <= 0}
+                            onClick={async () => {
+                              const r = await fetch('/api/super-admin/partners', {
+                                method: 'PATCH',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ action: 'mark_paid', partnerId: p.id }),
+                              });
+                              const d = (await r.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+                              if (!r.ok || !d?.ok) {
+                                showToast(d?.error || 'Could not mark paid.', 'err');
+                                return;
+                              }
+                              showToast(`Marked ₹${p.pendingInr} paid for ${p.name}`);
+                              await loadPartners();
+                            }}
+                            className="cursor-pointer rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            Mark Paid
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
         </section>
