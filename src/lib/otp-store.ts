@@ -51,12 +51,56 @@ const consumedResetJtis: Set<string> =
 (globalThis as unknown as { __dermaResetUsed?: Set<string> }).__dermaResetUsed =
   consumedResetJtis;
 
+function pickFirstNonEmptyEnv(
+  entries: Array<[string, string | undefined]>,
+  defaultValue = ''
+): { value: string; source: string } {
+  for (const [name, raw] of entries) {
+    const trimmed = String(raw || '').trim();
+    if (trimmed) return { value: trimmed, source: name };
+  }
+  return { value: defaultValue, source: 'default' };
+}
+
+function resolveOpenWaConfig() {
+  const baseUrlPick = pickFirstNonEmptyEnv(
+    [
+      ['WHATSAPP_OTP_BASE_URL', process.env.WHATSAPP_OTP_BASE_URL],
+      ['OPENWA_OTP_URL', process.env.OPENWA_OTP_URL],
+      ['OPENWA_BASE_URL', process.env.OPENWA_BASE_URL],
+      ['OPENWA_GATEWAY_URL', process.env.OPENWA_GATEWAY_URL],
+    ],
+    'https://openwa-otp-ccdj.onrender.com'
+  );
+  const apiKeyPick = pickFirstNonEmptyEnv([
+    ['WHATSAPP_OTP_API_KEY', process.env.WHATSAPP_OTP_API_KEY],
+    ['OPENWA_OTP_API_KEY', process.env.OPENWA_OTP_API_KEY],
+    ['OPENWA_API_KEY', process.env.OPENWA_API_KEY],
+  ]);
+  const appSlugPick = pickFirstNonEmptyEnv(
+    [
+      ['WHATSAPP_OTP_APP_SLUG', process.env.WHATSAPP_OTP_APP_SLUG],
+      ['OPENWA_OTP_APP_SLUG', process.env.OPENWA_OTP_APP_SLUG],
+      ['OPENWA_APP_SLUG', process.env.OPENWA_APP_SLUG],
+    ],
+    'derma-redefined-portal-otp'
+  );
+
+  return {
+    baseUrl: baseUrlPick.value.replace(/\/+$/, ''),
+    baseUrlSource: baseUrlPick.source,
+    apiKey: apiKeyPick.value,
+    apiKeySource: apiKeyPick.source,
+    appSlug: appSlugPick.value,
+    appSlugSource: appSlugPick.source,
+  };
+}
+
 function getOtpSecret(): string {
+  const openWa = resolveOpenWaConfig();
   return (
     process.env.OTP_SIGNING_SECRET ||
-    process.env.WHATSAPP_OTP_API_KEY ||
-    process.env.OPENWA_OTP_API_KEY ||
-    process.env.OPENWA_API_KEY ||
+    openWa.apiKey ||
     process.env.SMTP_PASS ||
     'derma-otp-dev-signing-secret'
   );
@@ -175,28 +219,23 @@ export async function verifyOtpAgainstChallenge(
   }
 
   if (payload.channel === 'whatsapp') {
-    const baseUrl = String(
-      process.env.WHATSAPP_OTP_BASE_URL ||
-        process.env.OPENWA_OTP_URL ||
-        process.env.OPENWA_BASE_URL ||
-        process.env.OPENWA_GATEWAY_URL ||
-        'https://openwa-otp-ccdj.onrender.com'
-    )
-      .trim()
-      .replace(/\/+$/, '');
-    const apiKey = String(
-      process.env.WHATSAPP_OTP_API_KEY ||
-        process.env.OPENWA_OTP_API_KEY ||
-        process.env.OPENWA_API_KEY ||
-        ''
-    ).trim();
-    const appSlug = String(
-      process.env.OPENWA_OTP_APP_SLUG ||
-        process.env.OPENWA_APP_SLUG ||
-        'derma-redefined-portal-otp'
-    ).trim();
+    const {
+      baseUrl,
+      baseUrlSource,
+      apiKey,
+      apiKeySource,
+      appSlug,
+      appSlugSource,
+    } = resolveOpenWaConfig();
 
     if (!baseUrl || !apiKey) {
+      console.warn('[OpenWA-OTP]', {
+        action: 'verify',
+        baseUrlSource,
+        apiKeySource,
+        apiKeyPresent: Boolean(apiKey),
+        apiKeyLength: apiKey.length,
+      });
       return {
         ok: false,
         error: 'WhatsApp OTP is not configured on the server.',
@@ -211,6 +250,17 @@ export async function verifyOtpAgainstChallenge(
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
 
+    console.info('[OpenWA-OTP]', {
+      action: 'verify',
+      endpoint,
+      appSlug,
+      appSlugSource,
+      baseUrlSource,
+      apiKeySource,
+      apiKeyPresent: true,
+      apiKeyLength: apiKey.length,
+    });
+
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -218,7 +268,6 @@ export async function verifyOtpAgainstChallenge(
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': apiKey,
-          Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
           phone: phone10,
@@ -717,28 +766,23 @@ async function sendWhatsAppOtp(params: {
   tenantSlug?: string;
   companyName?: string;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
-  const baseUrl = String(
-    process.env.WHATSAPP_OTP_BASE_URL ||
-      process.env.OPENWA_OTP_URL ||
-      process.env.OPENWA_BASE_URL ||
-      process.env.OPENWA_GATEWAY_URL ||
-      'https://openwa-otp-ccdj.onrender.com'
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  const apiKey = String(
-    process.env.WHATSAPP_OTP_API_KEY ||
-      process.env.OPENWA_OTP_API_KEY ||
-      process.env.OPENWA_API_KEY ||
-      ''
-  ).trim();
-  const appSlug = String(
-    process.env.OPENWA_OTP_APP_SLUG ||
-      process.env.OPENWA_APP_SLUG ||
-      'derma-redefined-portal-otp'
-  ).trim();
+  const {
+    baseUrl,
+    baseUrlSource,
+    apiKey,
+    apiKeySource,
+    appSlug,
+    appSlugSource,
+  } = resolveOpenWaConfig();
 
   if (!baseUrl || !apiKey) {
+    console.warn('[OpenWA-OTP]', {
+      action: 'send',
+      baseUrlSource,
+      apiKeySource,
+      apiKeyPresent: Boolean(apiKey),
+      apiKeyLength: apiKey.length,
+    });
     return {
       ok: false,
       status: 503,
@@ -755,6 +799,17 @@ async function sendWhatsAppOtp(params: {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
 
+  console.info('[OpenWA-OTP]', {
+    action: 'send',
+    endpoint,
+    appSlug,
+    appSlugSource,
+    baseUrlSource,
+    apiKeySource,
+    apiKeyPresent: true,
+    apiKeyLength: apiKey.length,
+  });
+
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -762,7 +817,6 @@ async function sendWhatsAppOtp(params: {
       headers: {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
-        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         phone: phone10,
