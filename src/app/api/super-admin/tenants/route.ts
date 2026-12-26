@@ -20,6 +20,7 @@ export async function PATCH(request: Request) {
 
   try {
     const body = (await request.json().catch(() => null)) as {
+      action?: 'approve' | 'reject';
       tenantId?: string;
       slug?: string;
       planTier?: string;
@@ -41,6 +42,15 @@ export async function PATCH(request: Request) {
     }
 
     const patch: Record<string, unknown> = {};
+    if (body?.action === 'approve') {
+      patch.payment_status = 'verified';
+      patch.is_active = true;
+      patch.entitlements_enabled = true;
+    } else if (body?.action === 'reject') {
+      patch.payment_status = 'rejected';
+      patch.is_active = false;
+      patch.entitlements_enabled = false;
+    }
     if (body?.planTier !== undefined) {
       const tier = String(body.planTier).trim().toLowerCase();
       if (!['free', 'silver', 'gold', 'diamond', 'pro'].includes(tier)) {

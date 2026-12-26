@@ -16,6 +16,11 @@ interface TenantRow {
   contact_phone?: string | null;
   plan_expires_at?: string | null;
   is_active?: boolean | null;
+  payment_status?: string | null;
+  entitlements_enabled?: boolean | null;
+  payment_utr?: string | null;
+  payment_cycle?: string | null;
+  payment_amount_inr?: number | null;
   ad_max_slots?: number | null;
   ad_cpm_inr?: number | null;
   ad_cpc_inr?: number | null;
@@ -40,10 +45,15 @@ export async function GET(request: Request) {
   const defaultCpc = Number(searchParams.get('cpc')) || 8;
 
   const fullSelect =
-    'id,slug,company_name,logo_url,address,signatory_name,plan_tier,contact_phone,plan_expires_at,is_active,ad_max_slots,ad_cpm_inr,ad_cpc_inr,created_at';
+    'id,slug,company_name,logo_url,address,signatory_name,plan_tier,contact_phone,plan_expires_at,is_active,payment_status,entitlements_enabled,payment_utr,payment_cycle,payment_amount_inr,ad_max_slots,ad_cpm_inr,ad_cpc_inr,created_at';
   let tenantsRes = await supabaseAdminRest<TenantRow[]>(
     `/tenants?select=${fullSelect}&order=created_at.desc`
   );
+  if (!tenantsRes.ok) {
+    tenantsRes = await supabaseAdminRest<TenantRow[]>(
+      '/tenants?select=id,slug,company_name,logo_url,address,signatory_name,plan_tier,contact_phone,plan_expires_at,is_active,ad_max_slots,ad_cpm_inr,ad_cpc_inr,created_at&order=created_at.desc'
+    );
+  }
   if (!tenantsRes.ok) {
     tenantsRes = await supabaseAdminRest<TenantRow[]>(
       '/tenants?select=id,slug,company_name,logo_url,address,signatory_name,plan_tier,created_at&order=created_at.desc'
@@ -131,6 +141,11 @@ export async function GET(request: Request) {
         Number.isFinite(expiresMs) &&
         expiresMs - nowMs <= sevenDaysMs,
       isActive: row.is_active !== false,
+      paymentStatus: String(row.payment_status || 'verified').toLowerCase(),
+      entitlementsEnabled: row.entitlements_enabled !== false,
+      paymentUtr: row.payment_utr || '',
+      paymentCycle: row.payment_cycle || '',
+      paymentAmountInr: row.payment_amount_inr ?? null,
       adMaxSlots: Number(row.ad_max_slots) || 1,
       adCpmInr: cpm,
       adCpcInr: cpc,
@@ -147,6 +162,7 @@ export async function GET(request: Request) {
     (acc, c) => {
       acc.totalCompanies += 1;
       if (c.isActive) acc.activeCompanies += 1;
+      if (c.paymentStatus === 'pending_verification') acc.pendingVerificationCount += 1;
       if (c.planTier === 'free') acc.freeCompanies += 1;
       else acc.paidCompanies += 1;
       if (c.isExpiringSoon) acc.expiringSoon += 1;
@@ -158,6 +174,7 @@ export async function GET(request: Request) {
     {
       totalCompanies: 0,
       activeCompanies: 0,
+      pendingVerificationCount: 0,
       freeCompanies: 0,
       paidCompanies: 0,
       expiringSoon: 0,

@@ -28,6 +28,8 @@ interface SupabaseTenantRow {
   contact_phone?: string | null;
   plan_expires_at?: string | null;
   is_active?: boolean | null;
+  payment_status?: 'pending_verification' | 'verified' | 'rejected' | null;
+  entitlements_enabled?: boolean | null;
   ad_max_slots?: number | null;
   ad_cpm_inr?: number | null;
   ad_cpc_inr?: number | null;
@@ -37,17 +39,69 @@ async function fetchTenantRowBySlug(
   slug: string
 ): Promise<SupabaseTenantRow | null> {
   const fullSelect =
-    'id,slug,company_name,logo_url,address,signatory_name,plan_tier,contact_phone,plan_expires_at,is_active,ad_max_slots,ad_cpm_inr,ad_cpc_inr';
+    'id,slug,company_name,logo_url,address,signatory_name,plan_tier,contact_phone,plan_expires_at,is_active,payment_status,entitlements_enabled,ad_max_slots,ad_cpm_inr,ad_cpc_inr';
   const res = await supabaseAdminRest<SupabaseTenantRow[]>(
     `/tenants?slug=eq.${encodeURIComponent(slug)}&select=${fullSelect}&limit=1`
   );
   if (res.ok) {
     return res.data?.[0] || null;
   }
+  const midSelect =
+    'id,slug,company_name,logo_url,address,signatory_name,plan_tier,contact_phone,plan_expires_at,is_active,ad_max_slots,ad_cpm_inr,ad_cpc_inr';
+  const midRes = await supabaseAdminRest<SupabaseTenantRow[]>(
+    `/tenants?slug=eq.${encodeURIComponent(slug)}&select=${midSelect}&limit=1`
+  );
+  if (midRes.ok) {
+    return midRes.data?.[0] || null;
+  }
   const fallbackRes = await supabaseAdminRest<SupabaseTenantRow[]>(
     `/tenants?slug=eq.${encodeURIComponent(slug)}&select=id,slug,company_name,logo_url,address,signatory_name,plan_tier&limit=1`
   );
   return fallbackRes.ok ? fallbackRes.data?.[0] || null : null;
+}
+
+export async function assertTenantActiveById(
+  tenantId?: string | null
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const id = String(tenantId || '').trim();
+  if (!id || id === 'default-tenant') return { ok: true };
+
+  const adminCfg = getSupabaseAdminConfig();
+  if (!adminCfg.configured) return { ok: true };
+
+  let res = await supabaseAdminRest<
+    Array<{
+      is_active?: boolean | null;
+      payment_status?: string | null;
+      entitlements_enabled?: boolean | null;
+    }>
+  >(
+    `/tenants?id=eq.${encodeURIComponent(id)}&select=is_active,payment_status,entitlements_enabled&limit=1`
+  );
+
+  if (!res.ok) {
+    res = await supabaseAdminRest<Array<{ is_active?: boolean | null }>>(
+      `/tenants?id=eq.${encodeURIComponent(id)}&select=is_active&limit=1`
+    );
+  }
+
+  const row = res.ok ? res.data?.[0] : null;
+  if (!row) return { ok: true };
+
+  const paymentStatus = String(row.payment_status || 'verified').toLowerCase();
+  if (
+    row.is_active === false ||
+    paymentStatus === 'pending_verification' ||
+    paymentStatus === 'rejected' ||
+    row.entitlements_enabled === false
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Workspace is pending payment verification and Super-Admin approval.',
+    };
+  }
+  return { ok: true };
 }
 
 export async function loadTenantBrandingFromSupabase(
@@ -73,6 +127,8 @@ export async function loadTenantBrandingFromSupabase(
         contactPhone: row.contact_phone || '',
         planExpiresAt: row.plan_expires_at || null,
         isActive: row.is_active !== false,
+        paymentStatus: row.payment_status || 'verified',
+        entitlementsEnabled: row.entitlements_enabled !== false,
         adMaxSlots: row.ad_max_slots ?? 1,
         adCpmInr: row.ad_cpm_inr ?? 120,
         adCpcInr: row.ad_cpc_inr ?? 8,
@@ -153,6 +209,8 @@ export async function loadTenantWorkspaceState(
     contactPhone: tenantRow.contact_phone || '',
     planExpiresAt: tenantRow.plan_expires_at || null,
     isActive: tenantRow.is_active !== false,
+    paymentStatus: tenantRow.payment_status || 'verified',
+    entitlementsEnabled: tenantRow.entitlements_enabled !== false,
     adMaxSlots: tenantRow.ad_max_slots ?? 1,
     adCpmInr: tenantRow.ad_cpm_inr ?? 120,
     adCpcInr: tenantRow.ad_cpc_inr ?? 8,

@@ -21,8 +21,10 @@ import { SaasBrandMark } from '@/components/SaasBrandMark';
 import {
   calculatePlanCheckout,
   formatInr,
+  isValidUtr,
   normalizeBillingCycle,
   normalizeCheckoutPlan,
+  normalizeUtr,
   PAYMENT_QR_PATH,
   PAYMENT_UPI_ID,
   SETUP_FEE_INR,
@@ -82,6 +84,7 @@ function SetupWorkspaceInner() {
   );
   const [billingCycle, setBillingCycle] = useState<BillingCycle>(queryCycle);
   const [utrNumber, setUtrNumber] = useState('');
+  const [paymentConfirmed, setPaymentConfirmed] = useState(false);
   const [upiCopied, setUpiCopied] = useState(false);
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
@@ -89,6 +92,7 @@ function SetupWorkspaceInner() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [createdUrl, setCreatedUrl] = useState('');
+  const [submittedUtr, setSubmittedUtr] = useState('');
 
   useEffect(() => {
     if (presetSlug) {
@@ -171,12 +175,24 @@ function SetupWorkspaceInner() {
     if (logoInputRef.current) logoInputRef.current.value = '';
   };
 
+  const utrValid = isValidUtr(utrNumber);
+  const canSubmitPayment = utrValid && paymentConfirmed;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
+    if (!utrValid) {
+      setError('Please enter a valid 12-digit numeric UTR or 10–24 char UPI transaction reference.');
+      return;
+    }
+    if (!paymentConfirmed) {
+      setError(`Please confirm that UPI payment to ${PAYMENT_UPI_ID} has been completed.`);
+      return;
+    }
     setError('');
     setBusy(true);
     try {
+      const cleanUtr = normalizeUtr(utrNumber);
       const res = await fetch('/api/setup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -186,6 +202,9 @@ function SetupWorkspaceInner() {
                 upgrade: true,
                 slug: slug || presetSlug,
                 plan_tier: planTier,
+                billing_cycle: billingCycle,
+                utr_number: cleanUtr,
+                payment_confirmed: paymentConfirmed,
               }
             : {
                 company_name: companyName,
@@ -195,6 +214,9 @@ function SetupWorkspaceInner() {
                 signatory_name: signatoryName,
                 contact_phone: contactPhone,
                 plan_tier: planTier,
+                billing_cycle: billingCycle,
+                utr_number: cleanUtr,
+                payment_confirmed: paymentConfirmed,
                 owner_name: ownerName,
                 owner_email: ownerEmail,
                 owner_password: ownerPassword,
@@ -205,16 +227,17 @@ function SetupWorkspaceInner() {
         ok?: boolean;
         error?: string;
         redirectUrl?: string;
+        utr?: string;
       } | null;
 
       if (!res.ok || !data?.ok || !data.redirectUrl) {
-        setError(data?.error || 'Could not provision workspace.');
+        setError(data?.error || 'Could not submit portal request.');
         return;
       }
+      setSubmittedUtr(data.utr || cleanUtr);
       setCreatedUrl(data.redirectUrl);
-      router.push(data.redirectUrl);
     } catch {
-      setError('Network error while creating workspace.');
+      setError('Network error while submitting portal request.');
     } finally {
       setBusy(false);
     }
@@ -230,12 +253,12 @@ function SetupWorkspaceInner() {
             </div>
             <div>
               <h1 className="text-lg font-extrabold tracking-tight text-[var(--ink)]">
-                {isUpgradeMode ? 'Upgrade Workspace Plan' : 'Create Your Attendance Workspace'}
+                {isUpgradeMode ? 'Upgrade Clinic Portal Plan' : 'Clinic Portal Setup'}
               </h1>
               <p className="text-xs text-[var(--ink-3)]">
                 {isUpgradeMode
-                  ? `Switch /c/${slug || 'workspace'} to an ad-free Silver, Gold, or Diamond plan`
-                  : 'White-Label B2B SaaS Onboarding • Instant Branded Portal'}
+                  ? `Submit UPI payment verification to upgrade /c/${slug || 'workspace'}`
+                  : 'Verified Clinic Portal • UPI UTR Verification Required'}
               </p>
             </div>
           </div>
@@ -251,12 +274,33 @@ function SetupWorkspaceInner() {
 
         <div className="glass-card rounded-3xl p-6 sm:p-8">
           {createdUrl ? (
-            <div className="space-y-4 text-center">
-              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-500" />
-              <h2 className="text-lg font-bold text-[var(--ink)]">Workspace Ready!</h2>
+            <div className="space-y-4 py-4 text-center">
+              <CheckCircle2 className="mx-auto h-12 w-12 text-amber-500" />
+              <h2 className="text-lg font-bold text-[var(--ink)]">
+                Submitted — Pending Payment Verification
+              </h2>
               <p className="text-xs text-[var(--ink-2)]">
-                Redirecting you to <span className="font-mono font-bold">{createdUrl}</span>…
+                Your portal request (<span className="font-mono font-bold">{createdUrl}</span>) has been
+                logged with UTR <span className="font-mono font-bold">{submittedUtr}</span>. It will
+                be activated after Super-Admin UPI verification.
               </p>
+              <div className="flex flex-wrap justify-center gap-2 pt-2">
+                <WhatsAppTopicButton
+                  label="Send Payment Confirmation on WhatsApp"
+                  defaultTopic="payment_utr"
+                  context={{
+                    workspaceSlug: slug || toSlug(companyName) || 'workspace',
+                    companyName,
+                    utr: submittedUtr,
+                  }}
+                />
+                <Link
+                  href="/pricing"
+                  className="rounded-xl border border-[var(--glass-border)] px-4 py-2 text-xs font-semibold text-[var(--ink)]"
+                >
+                  Back to Pricing
+                </Link>
+              </div>
             </div>
           ) : (
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
@@ -573,13 +617,21 @@ function SetupWorkspaceInner() {
                         </div>
 
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                          <input
-                            type="text"
-                            placeholder="Enter UPI UTR / Transaction ID"
-                            value={utrNumber}
-                            onChange={(e) => setUtrNumber(e.target.value)}
-                            className="portal-input py-2 text-xs"
-                          />
+                          <div>
+                            <input
+                              type="text"
+                              placeholder="Enter 12-digit UPI UTR / Ref *"
+                              value={utrNumber}
+                              onChange={(e) => setUtrNumber(e.target.value)}
+                              className="portal-input py-2 text-xs font-mono"
+                              required
+                            />
+                            {utrNumber.trim().length > 0 && !utrValid && (
+                              <p className="mt-1 text-[10px] font-semibold text-rose-600 dark:text-rose-300">
+                                Enter a valid 12-digit numeric UTR or 10–24 char UPI reference.
+                              </p>
+                            )}
+                          </div>
                           <WhatsAppTopicButton
                             label="Send Confirmation on WhatsApp"
                             defaultTopic="payment_utr"
@@ -594,6 +646,20 @@ function SetupWorkspaceInner() {
                             className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-700"
                           />
                         </div>
+
+                        <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-2.5 text-[11px] font-semibold text-[var(--ink-2)]">
+                          <input
+                            type="checkbox"
+                            checked={paymentConfirmed}
+                            onChange={(e) => setPaymentConfirmed(e.target.checked)}
+                            className="mt-0.5"
+                            required
+                          />
+                          <span>
+                            I confirm that UPI payment of <strong>{formatInr(checkout.finalPayableInr)}</strong> to{' '}
+                            <span className="font-mono font-bold text-[var(--ink)]">{upiId}</span> has been completed.
+                          </span>
+                        </label>
                       </div>
                     )}
                   </div>
@@ -649,16 +715,16 @@ function SetupWorkspaceInner() {
 
               <button
                 type="submit"
-                disabled={busy}
-                className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110 disabled:opacity-60"
+                disabled={busy || !canSubmitPayment}
+                className="w-full cursor-pointer rounded-2xl bg-gradient-to-r from-indigo-600 via-violet-600 to-pink-500 py-3 text-sm font-bold text-white shadow-lg shadow-indigo-500/25 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {busy
                   ? isUpgradeMode
-                    ? 'Upgrading Plan...'
-                    : 'Provisioning Workspace...'
+                    ? 'Submitting Upgrade...'
+                    : 'Submitting Portal Request...'
                   : isUpgradeMode
-                    ? `Upgrade to ${planTier.charAt(0).toUpperCase() + planTier.slice(1)}`
-                    : 'Create Branded Workspace'}
+                    ? `Submit Upgrade for Verification (${planTier.charAt(0).toUpperCase() + planTier.slice(1)})`
+                    : 'Submit Portal for Payment Verification'}
               </button>
             </form>
           )}

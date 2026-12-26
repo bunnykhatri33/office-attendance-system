@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { extractEmployeePhone, normalizeEmail } from '@/lib/attendance-engine';
 import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
 import { extractBearerToken, supabaseServerRest } from '@/lib/supabase/server';
+import { assertTenantActiveById } from '@/lib/tenant-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,6 +11,10 @@ export async function GET(request: Request) {
   const tenantId = String(searchParams.get('tenantId') || '').trim();
   if (!tenantId) {
     return NextResponse.json({ ok: false, error: 'tenantId is required.' }, { status: 400 });
+  }
+  const activeCheck = await assertTenantActiveById(tenantId);
+  if (!activeCheck.ok) {
+    return NextResponse.json({ ok: false, error: activeCheck.error }, { status: activeCheck.status });
   }
   const res = await supabaseServerRest<unknown[]>(
     `/staff?tenant_id=eq.${encodeURIComponent(tenantId)}&is_active=eq.true&order=emp_code.asc`,
@@ -34,6 +39,11 @@ export async function POST(request: Request) {
         { ok: false, error: 'tenant_id, login_id, and name are required.' },
         { status: 400 }
       );
+    }
+
+    const activeCheck = await assertTenantActiveById(tenantId);
+    if (!activeCheck.ok) {
+      return NextResponse.json({ ok: false, error: activeCheck.error }, { status: activeCheck.status });
     }
 
     const phone = extractEmployeePhone(body);

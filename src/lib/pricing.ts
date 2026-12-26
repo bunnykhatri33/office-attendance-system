@@ -86,6 +86,19 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
   },
 ];
 
+export function normalizeUtr(raw?: string | null): string {
+  return String(raw || '').replace(/\s+/g, '').trim().toUpperCase();
+}
+
+export function isValidUtr(raw?: string | null): boolean {
+  const utr = normalizeUtr(raw);
+  if (/^\d{12}$/.test(utr)) return true;
+  if (/^[A-Z0-9]{10,24}$/.test(utr) && (utr.match(/\d/g) || []).length >= 6) {
+    return true;
+  }
+  return false;
+}
+
 export function formatInr(amount: number): string {
   return `₹${Math.max(0, Math.round(amount)).toLocaleString('en-IN')}`;
 }
@@ -129,12 +142,15 @@ export function calculatePlanCheckout(
   }
   const canonical = normalizePlanTier(plan);
   if (canonical === 'free') {
+    const setupFeeInr = options?.isUpgrade ? 0 : SETUP_FEE_INR;
     return {
-      label: 'Free Workspace (Ad-Supported • 1 Branch)',
+      label: options?.isUpgrade
+        ? 'Free Workspace (Ad-Supported • 1 Branch)'
+        : 'Free Workspace + Clinic Portal Setup',
       basePriceInr: 0,
-      setupFeeInr: 0,
+      setupFeeInr,
       discountInr: 0,
-      finalPayableInr: 0,
+      finalPayableInr: setupFeeInr,
       waiverApplied: false,
     };
   }

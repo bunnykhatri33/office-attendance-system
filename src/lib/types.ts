@@ -11,6 +11,8 @@ export interface TenantBranding {
   contactPhone?: string;
   planExpiresAt?: string | null;
   isActive?: boolean;
+  paymentStatus?: 'pending_verification' | 'verified' | 'rejected';
+  entitlementsEnabled?: boolean;
   adMaxSlots?: number;
   adCpmInr?: number;
   adCpcInr?: number;

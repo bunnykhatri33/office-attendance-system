@@ -36,6 +36,11 @@ interface CompanyItem {
   daysLeft: number | null;
   isExpiringSoon: boolean;
   isActive: boolean;
+  paymentStatus: string;
+  entitlementsEnabled: boolean;
+  paymentUtr: string;
+  paymentCycle: string;
+  paymentAmountInr: number | null;
   adMaxSlots: number;
   adCpmInr: number;
   adCpcInr: number;
@@ -50,6 +55,7 @@ interface CompanyItem {
 interface OverviewTotals {
   totalCompanies: number;
   activeCompanies: number;
+  pendingVerificationCount: number;
   freeCompanies: number;
   paidCompanies: number;
   expiringSoon: number;
@@ -118,7 +124,7 @@ export default function SuperAdminPage() {
   const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
 
   const [search, setSearch] = useState('');
-  const [tierFilter, setTierFilter] = useState<'all' | 'free' | 'paid' | 'expiring'>('all');
+  const [tierFilter, setTierFilter] = useState<'all' | 'pending' | 'free' | 'paid' | 'expiring'>('all');
   const [cpmRate, setCpmRate] = useState(120);
   const [cpcRate, setCpcRate] = useState(8);
 
@@ -294,6 +300,26 @@ export default function SuperAdminPage() {
     }
   };
 
+  const handlePaymentDecision = async (companyId: string, action: 'approve' | 'reject') => {
+    setSavingId(companyId);
+    try {
+      const res = await fetch('/api/super-admin/tenants', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tenantId: companyId, action }),
+      });
+      const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (!res.ok || !data?.ok) {
+        showToast(data?.error || 'Could not update verification status.', 'err');
+        return;
+      }
+      showToast(action === 'approve' ? 'Workspace approved & activated!' : 'Workspace rejected.');
+      await loadOverview();
+    } finally {
+      setSavingId(null);
+    }
+  };
+
   const handleStealthOpen = async (slug: string) => {
     const res = await fetch('/api/super-admin/impersonate', {
       method: 'POST',
@@ -350,6 +376,7 @@ export default function SuperAdminPage() {
   const filteredCompanies = useMemo(() => {
     const q = search.trim().toLowerCase();
     return companies.filter((c) => {
+      if (tierFilter === 'pending' && c.paymentStatus !== 'pending_verification') return false;
       if (tierFilter === 'free' && c.planTier !== 'free') return false;
       if (tierFilter === 'paid' && c.planTier === 'free') return false;
       if (tierFilter === 'expiring' && !c.isExpiringSoon) return false;
@@ -357,7 +384,8 @@ export default function SuperAdminPage() {
       return (
         c.companyName.toLowerCase().includes(q) ||
         c.slug.toLowerCase().includes(q) ||
-        c.contactPhone.toLowerCase().includes(q)
+        c.contactPhone.toLowerCase().includes(q) ||
+        c.paymentUtr.toLowerCase().includes(q)
       );
     });
   }, [companies, search, tierFilter]);
@@ -608,7 +636,7 @@ export default function SuperAdminPage() {
                 placeholder="Search company, slug, phone..."
                 className="portal-input w-56 py-1.5 text-xs"
               />
-              {(['all', 'free', 'paid', 'expiring'] as const).map((f) => (
+              {(['all', 'pending', 'free', 'paid', 'expiring'] as const).map((f) => (
                 <button
                   key={f}
                   type="button"
@@ -619,7 +647,9 @@ export default function SuperAdminPage() {
                       : 'border border-[var(--glass-border)] bg-[var(--surface-muted)] text-[var(--ink-2)]'
                   }`}
                 >
-                  {f}
+                  {f === 'pending'
+                    ? `Pending (${totals?.pendingVerificationCount || 0})`
+                    : f}
                 </button>
               ))}
             </div>
@@ -735,17 +765,31 @@ export default function SuperAdminPage() {
                         )}
                       </td>
                       <td className="py-3 pr-3">
-                        <button
-                          type="button"
-                          onClick={() => updateDraft(c.id, { isActive: !isActive })}
-                          className={`cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold ${
-                            isActive
-                              ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
-                              : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
-                          }`}
-                        >
-                          {isActive ? 'Active' : 'Suspended'}
-                        </button>
+                        <div className="flex flex-col gap-1">
+                          <button
+                            type="button"
+                            onClick={() => updateDraft(c.id, { isActive: !isActive })}
+                            className={`w-fit cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-bold ${
+                              isActive
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                : 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                            }`}
+                          >
+                            {isActive ? 'Active' : 'Inactive'}
+                          </button>
+                          {c.paymentStatus === 'pending_verification' && (
+                            <span className="w-fit rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                              Pending UTR: {c.paymentUtr || 'N/A'}
+                              {c.paymentAmountInr ? ` • ₹${c.paymentAmountInr}` : ''}
+                              {c.paymentCycle ? ` (${c.paymentCycle})` : ''}
+                            </span>
+                          )}
+                          {c.paymentStatus === 'rejected' && (
+                            <span className="w-fit rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-300">
+                              Rejected
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 pr-3">
                         <div className="flex items-center gap-2">
@@ -770,7 +814,27 @@ export default function SuperAdminPage() {
                         </div>
                       </td>
                       <td className="py-3 text-right">
-                        <div className="flex justify-end gap-1.5">
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          {c.paymentStatus === 'pending_verification' && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={savingId === c.id}
+                                onClick={() => void handlePaymentDecision(c.id, 'approve')}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                              >
+                                <CheckCircle2 className="h-3 w-3" /> Approve &amp; Activate
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingId === c.id}
+                                onClick={() => void handlePaymentDecision(c.id, 'reject')}
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-xl bg-rose-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-rose-700"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
                           {hasChanges && (
                             <button
                               type="button"

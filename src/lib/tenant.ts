@@ -44,6 +44,12 @@ export function resolveTenantBranding(
     contactPhone: partial?.contactPhone ? String(partial.contactPhone).trim() : '',
     planExpiresAt: partial?.planExpiresAt ? String(partial.planExpiresAt).trim() : null,
     isActive: partial?.isActive !== false,
+    paymentStatus:
+      partial?.paymentStatus === 'pending_verification' ||
+      partial?.paymentStatus === 'rejected'
+        ? partial.paymentStatus
+        : 'verified',
+    entitlementsEnabled: partial?.entitlementsEnabled !== false,
     adMaxSlots,
     adCpmInr: Number.isFinite(Number(partial?.adCpmInr)) ? Number(partial?.adCpmInr) : 120,
     adCpcInr: Number.isFinite(Number(partial?.adCpcInr)) ? Number(partial?.adCpcInr) : 8,

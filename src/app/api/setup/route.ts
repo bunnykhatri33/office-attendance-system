@@ -6,6 +6,13 @@ import {
   normalizeIndianPhone,
 } from '@/lib/attendance-engine';
 import { getIstTodayYmd } from '@/lib/clinic-config';
+import { normalizePlanTier } from '@/lib/entitlements';
+import {
+  calculatePlanCheckout,
+  isValidUtr,
+  normalizeBillingCycle,
+  normalizeUtr,
+} from '@/lib/pricing';
 import {
   getSupabaseAdminConfig,
   supabaseAdminCreateAuthUser,
@@ -60,16 +67,44 @@ export async function POST(request: Request) {
       contact_phone?: string;
       contactPhone?: string;
       plan_tier?: PlanTier;
+      billing_cycle?: string;
+      utr_number?: string;
+      payment_confirmed?: boolean;
       owner_name?: string;
       owner_email?: string;
       owner_password?: string;
     };
 
-    const tierRaw = String(body?.plan_tier || 'free').toLowerCase();
-    const planTier: PlanTier =
-      tierRaw === 'silver' || tierRaw === 'gold' || tierRaw === 'diamond' || tierRaw === 'pro'
-        ? tierRaw
-        : 'free';
+    const planTier: PlanTier = normalizePlanTier(body?.plan_tier);
+    const billingCycle = normalizeBillingCycle(body?.billing_cycle);
+    const utrNumber = normalizeUtr(body?.utr_number);
+    const paymentConfirmed = body?.payment_confirmed === true;
+
+    if (!isValidUtr(utrNumber)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'A valid UPI UTR / transaction reference (12-digit numeric or 10–24 char UPI ref) is required.',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!paymentConfirmed) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'Please check the payment confirmation box confirming UPI payment has been completed.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const checkout = calculatePlanCheckout(planTier, billingCycle, {
+      isUpgrade: Boolean(body?.upgrade),
+    });
 
     if (body?.upgrade) {
       const targetSlug = sanitizeSlug(body?.slug || '');
@@ -79,13 +114,30 @@ export async function POST(request: Request) {
           { status: 400 }
         );
       }
-      const upgradeRes = await supabaseAdminRest<
+      const upgradePatch: Record<string, unknown> = {
+        plan_tier: planTier,
+        payment_status: 'pending_verification',
+        payment_utr: utrNumber,
+        payment_cycle: billingCycle,
+        payment_amount_inr: checkout.finalPayableInr,
+        payment_confirmed: true,
+      };
+      let upgradeRes = await supabaseAdminRest<
         Array<{ id: string; slug: string; plan_tier: PlanTier }>
       >(`/tenants?slug=eq.${encodeURIComponent(targetSlug)}`, {
         method: 'PATCH',
         headers: { Prefer: 'return=representation' },
-        body: JSON.stringify({ plan_tier: planTier }),
+        body: JSON.stringify(upgradePatch),
       });
+      if (!upgradeRes.ok && /payment_/i.test(upgradeRes.error || '')) {
+        upgradeRes = await supabaseAdminRest<
+          Array<{ id: string; slug: string; plan_tier: PlanTier }>
+        >(`/tenants?slug=eq.${encodeURIComponent(targetSlug)}`, {
+          method: 'PATCH',
+          headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ plan_tier: planTier }),
+        });
+      }
       const updated = upgradeRes.data?.[0];
       if (!upgradeRes.ok || !updated) {
         return NextResponse.json(
@@ -95,6 +147,8 @@ export async function POST(request: Request) {
       }
       return NextResponse.json({
         ok: true,
+        pendingVerification: true,
+        utr: utrNumber,
         redirectUrl: `/c/${updated.slug}`,
         planTier: updated.plan_tier,
       });
@@ -164,7 +218,7 @@ export async function POST(request: Request) {
       );
     }
 
-    // 3. Insert tenant
+    // 3. Insert tenant (strictly locked as pending_verification + inactive until Super-Admin approval)
     const tenantPayload: Record<string, unknown> = {
       slug,
       company_name: companyName,
@@ -173,6 +227,13 @@ export async function POST(request: Request) {
       signatory_name: signatoryName,
       contact_phone: contactPhone,
       plan_tier: planTier,
+      is_active: false,
+      payment_status: 'pending_verification',
+      entitlements_enabled: false,
+      payment_utr: utrNumber,
+      payment_cycle: billingCycle,
+      payment_amount_inr: checkout.finalPayableInr,
+      payment_confirmed: true,
     };
 
     let tenantInsert = await supabaseAdminRest<
@@ -191,6 +252,31 @@ export async function POST(request: Request) {
       headers: { Prefer: 'return=representation' },
       body: JSON.stringify(tenantPayload),
     });
+
+    if (!tenantInsert.ok && /(payment_|entitlements_enabled)/i.test(tenantInsert.error || '')) {
+      delete tenantPayload.payment_status;
+      delete tenantPayload.entitlements_enabled;
+      delete tenantPayload.payment_utr;
+      delete tenantPayload.payment_cycle;
+      delete tenantPayload.payment_amount_inr;
+      delete tenantPayload.payment_confirmed;
+      tenantInsert = await supabaseAdminRest<
+        Array<{
+          id: string;
+          slug: string;
+          company_name: string;
+          logo_url: string;
+          address: string;
+          signatory_name: string;
+          contact_phone?: string;
+          plan_tier: PlanTier;
+        }>
+      >('/tenants', {
+        method: 'POST',
+        headers: { Prefer: 'return=representation' },
+        body: JSON.stringify(tenantPayload),
+      });
+    }
 
     if (!tenantInsert.ok && /contact_phone/i.test(tenantInsert.error || '')) {
       delete tenantPayload.contact_phone;
@@ -271,6 +357,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       ok: true,
+      pendingVerification: true,
+      utr: utrNumber,
       redirectUrl: `/c/${tenant.slug}`,
       tenant: {
         id: tenant.id,
@@ -281,6 +369,8 @@ export async function POST(request: Request) {
         signatoryName: tenant.signatory_name,
         contactPhone: contactPhone,
         planTier: tenant.plan_tier,
+        paymentStatus: 'pending_verification',
+        isActive: false,
       },
     });
   } catch (err) {

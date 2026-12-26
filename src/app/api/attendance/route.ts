@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { extractBearerToken, supabaseServerRest } from '@/lib/supabase/server';
+import { assertTenantActiveById } from '@/lib/tenant-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +10,10 @@ export async function GET(request: Request) {
   const month = String(searchParams.get('month') || '').trim();
   if (!tenantId) {
     return NextResponse.json({ ok: false, error: 'tenantId is required.' }, { status: 400 });
+  }
+  const activeCheck = await assertTenantActiveById(tenantId);
+  if (!activeCheck.ok) {
+    return NextResponse.json({ ok: false, error: activeCheck.error }, { status: activeCheck.status });
   }
 
   let query = `/attendance_logs?tenant_id=eq.${encodeURIComponent(tenantId)}&order=date.desc`;
@@ -38,6 +43,10 @@ export async function POST(request: Request) {
         { ok: false, error: 'tenant_id, emp_id, and date are required.' },
         { status: 400 }
       );
+    }
+    const activeCheck = await assertTenantActiveById(tenantId);
+    if (!activeCheck.ok) {
+      return NextResponse.json({ ok: false, error: activeCheck.error }, { status: activeCheck.status });
     }
 
     const res = await supabaseServerRest<unknown[]>('/attendance_logs', {

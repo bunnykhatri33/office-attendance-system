@@ -98,13 +98,13 @@ export default function PricingPage() {
         <section className="glass-card flex flex-wrap items-center justify-between gap-6 rounded-3xl border border-indigo-500/25 p-6">
           <div className="max-w-2xl space-y-2">
             <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">
-              <Sparkles className="h-3 w-3" /> One-Time Portal Setup
+              <Sparkles className="h-3 w-3" /> Clinic Portal Setup
             </span>
             <h1 className="text-2xl font-extrabold text-[var(--ink)]">
-              Dedicated Branded Workspace (<span className="font-mono text-indigo-600 dark:text-indigo-300">/c/&lt;slug&gt;</span>)
+              Verified Clinic Portal
             </h1>
             <p className="text-xs leading-relaxed text-[var(--ink-2)]">
-              Get your own white-label attendance & HR portal with custom logo upload, geofence setup, owner admin account, and Email + WhatsApp OTP login ready in minutes.
+              Get your own white-label attendance &amp; HR portal with custom logo upload, geofence setup, owner admin account, and Email + WhatsApp OTP login—activated after UPI UTR verification.
             </p>
           </div>
 
@@ -117,7 +117,7 @@ export default function PricingPage() {
               href="/setup?plan=setup"
               className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-indigo-600 to-pink-500 px-5 py-3 text-xs font-bold text-white shadow-lg hover:brightness-110"
             >
-              Buy Now / Add to Cart <ArrowRight className="h-3.5 w-3.5" />
+              Start Clinic Portal Setup <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
         </section>

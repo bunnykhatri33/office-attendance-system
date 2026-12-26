@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getTierEntitlements } from '@/lib/entitlements';
 import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
 import { extractBearerToken, supabaseServerRest } from '@/lib/supabase/server';
+import { assertTenantActiveById } from '@/lib/tenant-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +29,11 @@ export async function POST(request: Request) {
     const name = String(body?.name || '').trim();
     if (!tenantId || !name) {
       return NextResponse.json({ ok: false, error: 'tenant_id and name are required.' }, { status: 400 });
+    }
+
+    const activeCheck = await assertTenantActiveById(tenantId);
+    if (!activeCheck.ok) {
+      return NextResponse.json({ ok: false, error: activeCheck.error }, { status: activeCheck.status });
     }
 
     const accessToken = extractBearerToken(request);

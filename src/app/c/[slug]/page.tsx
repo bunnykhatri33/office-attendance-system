@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { PortalApp } from '@/components/PortalApp';
 import { SaasBrandMark } from '@/components/SaasBrandMark';
+import { WhatsAppTopicButton } from '@/components/WhatsAppTopicSupport';
 import {
   STEALTH_TENANT_COOKIE_NAME,
   verifyStealthTenantToken,
@@ -50,17 +51,44 @@ export default async function TenantWorkspacePage({
     );
   }
 
-  if (state.tenant?.isActive === false) {
+  if (
+    state.tenant?.isActive === false ||
+    state.tenant?.paymentStatus === 'pending_verification' ||
+    state.tenant?.paymentStatus === 'rejected' ||
+    state.tenant?.entitlementsEnabled === false
+  ) {
+    const isRejected = state.tenant?.paymentStatus === 'rejected';
     return (
       <div className="flex min-h-screen items-center justify-center px-4 py-8">
         <div className="glass-card w-full max-w-md rounded-3xl p-6 text-center">
           <div className="mx-auto mb-3 flex justify-center">
             <SaasBrandMark className="h-11 w-11" />
           </div>
-          <h1 className="text-lg font-extrabold text-[var(--ink)]">Workspace Paused</h1>
-          <p className="mt-2 text-xs text-[var(--ink-3)]">
-            This workspace is currently inactive. Please contact your workspace administrator.
+          <h1 className="text-lg font-extrabold text-[var(--ink)]">
+            {isRejected ? 'Payment Verification Rejected' : 'Pending Payment Verification'}
+          </h1>
+          <p className="mt-2 text-xs leading-relaxed text-[var(--ink-3)]">
+            {isRejected
+              ? 'The submitted payment reference could not be verified. Please contact support via WhatsApp with your valid UPI UTR.'
+              : 'Your clinic portal request has been received and is awaiting UPI payment verification and activation.'}
           </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <WhatsAppTopicButton
+              label="Send Payment / Support Inquiry"
+              defaultTopic="payment_utr"
+              context={{
+                workspaceSlug: slug,
+                companyName: state.tenant?.companyName,
+                planLabel: state.tenant?.planTier?.toUpperCase(),
+              }}
+            />
+            <Link
+              href="/pricing"
+              className="rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-4 py-2 text-xs font-semibold text-[var(--ink)]"
+            >
+              View Pricing
+            </Link>
+          </div>
         </div>
       </div>
     );
