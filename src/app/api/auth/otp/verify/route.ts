@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readPortalState } from '@/lib/json-store';
+import { loadTenantWorkspaceState } from '@/lib/tenant-server';
 import {
   buildSessionUserFromEmployee,
   findActiveEmployeeForOtp,
@@ -13,6 +14,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       otp?: string;
       challengeToken?: string;
+      tenantSlug?: string;
     };
 
     const verified = await verifyOtpAgainstChallenge(
@@ -24,7 +26,11 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: verified.error }, { status: 400 });
     }
 
-    const state = await readPortalState();
+    const tenantSlug = String(body?.tenantSlug || '').trim().toLowerCase();
+    const state =
+      tenantSlug && tenantSlug !== 'workspace'
+        ? (await loadTenantWorkspaceState(tenantSlug)).state
+        : await readPortalState();
     const lookup = findActiveEmployeeForOtp(
       state,
       verified.payload.empId,

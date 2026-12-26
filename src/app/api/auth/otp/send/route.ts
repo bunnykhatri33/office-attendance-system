@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readPortalState } from '@/lib/json-store';
+import { loadTenantWorkspaceState } from '@/lib/tenant-server';
 import {
   OTP_RESEND_COOLDOWN_SECONDS,
   type OtpChannel,
@@ -17,12 +18,17 @@ export async function POST(request: Request) {
       identifier?: string;
       loginStage?: 'staff' | 'admin';
       channel?: OtpChannel;
+      tenantSlug?: string;
     };
     const identifier = String(body?.identifier || '').trim();
     const loginStage = body?.loginStage === 'admin' ? 'admin' : 'staff';
     const channel: OtpChannel = body?.channel === 'whatsapp' ? 'whatsapp' : 'email';
+    const tenantSlug = String(body?.tenantSlug || '').trim().toLowerCase();
 
-    const state = await readPortalState();
+    const state =
+      tenantSlug && tenantSlug !== 'workspace'
+        ? (await loadTenantWorkspaceState(tenantSlug)).state
+        : await readPortalState();
     const lookup = findActiveEmployeeForOtp(state, identifier, loginStage, channel);
     if (!lookup.employee || !lookup.destination) {
       return NextResponse.json(

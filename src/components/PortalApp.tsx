@@ -152,9 +152,13 @@ export function PortalApp({
   initialState: PortalState;
   appsScriptConfigured?: boolean;
 }) {
+  const tenantSlug = resolveTenantBranding(initialState.tenant).slug;
+  const localStateKey = `${LOCAL_STATE_KEY}_${tenantSlug}`;
+  const localSessionKey = `${LOCAL_SESSION_KEY}_${tenantSlug}`;
+
   const importInputRef = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<PortalState>(() => stripDemoRecordsFromState(initialState));
-  const tenant = resolveTenantBranding(state.tenant);
+  const tenant = resolveTenantBranding(initialState.tenant || state.tenant);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [lang, setLang] = useState<LanguageCode>('en');
@@ -250,28 +254,41 @@ export function PortalApp({
       document.documentElement.setAttribute('data-theme', savedTheme);
     }
 
-    const savedStateRaw = window.localStorage.getItem(LOCAL_STATE_KEY);
+    const savedStateRaw = window.localStorage.getItem(localStateKey);
     if (savedStateRaw) {
       try {
         const parsed = JSON.parse(savedStateRaw) as PortalState;
         if (parsed && Array.isArray(parsed.employees)) {
-          const cleaned = stripDemoRecordsFromState(parsed);
+          const cleaned = stripDemoRecordsFromState({
+            ...parsed,
+            tenant: resolveTenantBranding(initialState.tenant || parsed.tenant),
+            superAdminAuth: initialState.employees.length > 0 ? initialState.superAdminAuth : parsed.superAdminAuth,
+            employees:
+              parsed.employees.length > 0 ? parsed.employees : initialState.employees,
+          });
           setState(cleaned);
-          window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(cleaned));
+          window.localStorage.setItem(localStateKey, JSON.stringify(cleaned));
         }
       } catch {
         // ignore invalid local cache
       }
-    } else {
+    } else if (tenantSlug === 'workspace') {
       fetch('/api/state')
         .then((r) => r.json())
         .then((res) => {
-          if (res?.ok && res.state) setState(stripDemoRecordsFromState(res.state));
+          if (res?.ok && res.state) {
+            setState(
+              stripDemoRecordsFromState({
+                ...res.state,
+                tenant: resolveTenantBranding(initialState.tenant || res.state.tenant),
+              })
+            );
+          }
         })
         .catch(() => {});
     }
 
-    const savedSess = window.localStorage.getItem(LOCAL_SESSION_KEY);
+    const savedSess = window.localStorage.getItem(localSessionKey);
     if (savedSess) {
       try {
         const u = JSON.parse(savedSess) as SessionUser;
@@ -283,7 +300,7 @@ export function PortalApp({
         // ignore
       }
     }
-  }, []);
+  }, [initialState, localSessionKey, localStateKey, tenantSlug]);
 
   const toggleTheme = () => {
     const next = theme === 'light' ? 'dark' : 'light';
@@ -295,7 +312,7 @@ export function PortalApp({
   const persistState = (next: PortalState) => {
     setState(next);
     try {
-      window.localStorage.setItem(LOCAL_STATE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(localStateKey, JSON.stringify(next));
     } catch {
       // ignore storage quota errors
     }
@@ -309,70 +326,104 @@ export function PortalApp({
   const startSession = (user: SessionUser) => {
     setSessionUser(user);
     setLoginError('');
-    window.localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(user));
+    window.localStorage.setItem(localSessionKey, JSON.stringify(user));
     if (!langManualOverride) {
       setLang(getDefaultLanguageForUser(user));
     }
     setActiveTab('all');
   };
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setLoginError('');
     const cleanId = loginId.trim().toLowerCase();
     if (loginStage === 'admin') {
       const adm = state.superAdminAuth;
+      const adminEmp = state.employees.find(
+        (x) =>
+          (x.role === 'Super Admin' || x.role === 'Owner') &&
+          (x.id.toLowerCase() === cleanId ||
+            x.displayId.toLowerCase() === cleanId ||
+            x.empCode.toLowerCase() === cleanId ||
+            (x.email && x.email.toLowerCase() === cleanId))
+      );
+      if (adminEmp && verifyPassword(loginPw, adminEmp.salt, adminEmp.passwordHash)) {
+        startSession({
+          id: adminEmp.id,
+          displayId: adminEmp.displayId,
+          empCode: adminEmp.empCode || 'ADMIN',
+          name: adminEmp.name,
+          role: 'Super Admin',
+          department: adminEmp.department || 'Workspace Super Admin • Exempt (No Punch Required)',
+          shiftStart: adminEmp.shiftStart || '',
+          shiftEnd: adminEmp.shiftEnd || '',
+          weekOffDay: adminEmp.weekOffDay || 'Sunday',
+          joinDate: adminEmp.joinDate || '2024-01-01',
+        });
+        return;
+      }
       if (
-        cleanId !== adm.id.toLowerCase() &&
-        cleanId !== adm.displayId.toLowerCase()
+        (cleanId === adm.id.toLowerCase() || cleanId === adm.displayId.toLowerCase()) &&
+        verifyPassword(loginPw, adm.salt, adm.passwordHash)
       ) {
-        setLoginError('Invalid Admin ID.');
+        startSession({
+          id: adm.id,
+          displayId: adm.displayId,
+          empCode: 'ADMIN',
+          name: adm.name || 'Workspace Admin',
+          role: 'Super Admin',
+          department: 'Workspace Super Admin • Exempt (No Punch Required)',
+          shiftStart: '',
+          shiftEnd: '',
+          weekOffDay: 'Sunday',
+          joinDate: '2024-01-01',
+        });
         return;
       }
-      if (!verifyPassword(loginPw, adm.salt, adm.passwordHash)) {
-        setLoginError('Incorrect Admin password.');
+    } else {
+      const emp = state.employees.find(
+        (x) =>
+          x.id.toLowerCase() === cleanId ||
+          x.displayId.toLowerCase() === cleanId ||
+          x.empCode.toLowerCase() === cleanId ||
+          (x.email && x.email.toLowerCase() === cleanId)
+      );
+      if (emp && verifyPassword(loginPw, emp.salt, emp.passwordHash)) {
+        startSession({
+          id: emp.id,
+          displayId: emp.displayId,
+          empCode: emp.empCode,
+          name: emp.name,
+          role: emp.role,
+          department: emp.department,
+          shiftStart: emp.shiftStart,
+          shiftEnd: emp.shiftEnd,
+          weekOffDay: emp.weekOffDay,
+          joinDate: emp.joinDate,
+        });
         return;
       }
-      startSession({
-        id: adm.id,
-        displayId: adm.displayId,
-        empCode: 'ADMIN',
-        name: adm.name || 'Workspace Admin',
-        role: 'Super Admin',
-        department: 'Workspace Super Admin • Exempt (No Punch Required)',
-        shiftStart: '',
-        shiftEnd: '',
-        weekOffDay: 'Sunday',
-        joinDate: '2024-01-01',
-      });
-      return;
     }
 
-    const emp = state.employees.find(
-      (x) =>
-        x.id.toLowerCase() === cleanId ||
-        x.displayId.toLowerCase() === cleanId ||
-        x.empCode.toLowerCase() === cleanId
+    // Fallback to server-side Supabase tenant auth
+    const res = await postJsonWithTimeout<{
+      ok?: boolean;
+      error?: string;
+      sessionUser?: SessionUser;
+    }>(
+      '/api/auth/login',
+      { identifier: loginId, password: loginPw, loginStage, tenantSlug: tenant.slug },
+      15000
     );
-    if (!emp) {
-      setLoginError('Employee ID not found.');
+    if (res.ok && res.data?.ok && res.data.sessionUser) {
+      startSession(res.data.sessionUser);
       return;
     }
-    if (!verifyPassword(loginPw, emp.salt, emp.passwordHash)) {
-      setLoginError('Incorrect password.');
-      return;
-    }
-    startSession({
-      id: emp.id,
-      displayId: emp.displayId,
-      empCode: emp.empCode,
-      name: emp.name,
-      role: emp.role,
-      department: emp.department,
-      shiftStart: emp.shiftStart,
-      shiftEnd: emp.shiftEnd,
-      weekOffDay: emp.weekOffDay,
-      joinDate: emp.joinDate,
-    });
+    setLoginError(
+      res.error ||
+        res.data?.error ||
+        (loginStage === 'admin' ? 'Invalid Admin ID or password.' : 'Employee ID not found.')
+    );
   };
 
   const handleSendOtp = async () => {
@@ -387,7 +438,7 @@ export function PortalApp({
         maskedPhone?: string;
         challengeToken?: string;
         cooldownSeconds?: number;
-      }>('/api/auth/otp/send', { identifier: loginId, loginStage, channel: otpChannel }, 30000);
+      }>('/api/auth/otp/send', { identifier: loginId, loginStage, channel: otpChannel, tenantSlug: tenant.slug }, 30000);
       const data = res.data;
       if (!res.ok || !data?.ok || !data.challengeToken) {
         if (data?.cooldownSeconds) setOtpResendSeconds(data.cooldownSeconds);
@@ -413,7 +464,7 @@ export function PortalApp({
         ok?: boolean;
         error?: string;
         sessionUser?: SessionUser;
-      }>('/api/auth/otp/verify', { otp: otpCode, challengeToken: otpChallengeToken }, 20000);
+      }>('/api/auth/otp/verify', { otp: otpCode, challengeToken: otpChallengeToken, tenantSlug: tenant.slug }, 20000);
       const data = res.data;
       if (!res.ok || !data?.ok || !data.sessionUser) {
         setLoginError(sanitizeClientError(res.error || data?.error, 'Invalid or expired OTP.'));
@@ -445,6 +496,7 @@ export function PortalApp({
           identifier: forgotIdentifier,
           loginStage,
           channel: forgotChannel,
+          tenantSlug: tenant.slug,
         },
         30000
       );
