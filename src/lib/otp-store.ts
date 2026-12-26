@@ -83,7 +83,7 @@ function resolveOpenWaConfig() {
       ['OPENWA_OTP_APP_SLUG', process.env.OPENWA_OTP_APP_SLUG],
       ['OPENWA_APP_SLUG', process.env.OPENWA_APP_SLUG],
     ],
-    'derma-redefined-portal-otp'
+    ''
   );
 
   return {
@@ -242,7 +242,9 @@ export async function verifyOtpAgainstChallenge(
       };
     }
 
-    const defaultVerifyPath = `/api/v1/apps/${encodeURIComponent(appSlug)}/verify-otp`;
+    const defaultVerifyPath = appSlug
+      ? `/api/v1/apps/${encodeURIComponent(appSlug)}/verify-otp`
+      : '/api/v1/verify-otp';
     const verifyPath = String(process.env.OPENWA_VERIFY_PATH || defaultVerifyPath).trim();
     const endpoint = `${baseUrl}${verifyPath.startsWith('/') ? '' : '/'}${verifyPath}`;
     const digits = payload.destination.replace(/\D/g, '');
@@ -253,7 +255,7 @@ export async function verifyOtpAgainstChallenge(
     console.info('[OpenWA-OTP]', {
       action: 'verify',
       endpoint,
-      appSlug,
+      appSlug: appSlug || null,
       appSlugSource,
       baseUrlSource,
       apiKeySource,
@@ -279,6 +281,16 @@ export async function verifyOtpAgainstChallenge(
       const ct = res.headers.get('content-type') || '';
       const rawBody = await res.text().catch(() => '');
       if (!res.ok) {
+        console.error('[OpenWA-OTP] request failed', {
+          action: 'verify',
+          endpoint,
+          status: res.status,
+          appSlug: appSlug || null,
+          appSlugSource,
+          baseUrlSource,
+          apiKeySource,
+          apiKeyLength: apiKey.length,
+        });
         return {
           ok: false,
           error: extractSafeUpstreamError(
@@ -790,7 +802,9 @@ async function sendWhatsAppOtp(params: {
     };
   }
 
-  const defaultPath = `/api/v1/apps/${encodeURIComponent(appSlug)}/send-otp`;
+  const defaultPath = appSlug
+    ? `/api/v1/apps/${encodeURIComponent(appSlug)}/send-otp`
+    : '/api/v1/send-otp';
   const sendPath = String(process.env.OPENWA_SEND_PATH || defaultPath).trim();
   const endpoint = `${baseUrl}${sendPath.startsWith('/') ? '' : '/'}${sendPath}`;
   const digits = normalizeIndianPhone(params.phone).replace(/\D/g, '');
@@ -802,7 +816,7 @@ async function sendWhatsAppOtp(params: {
   console.info('[OpenWA-OTP]', {
     action: 'send',
     endpoint,
-    appSlug,
+    appSlug: appSlug || null,
     appSlugSource,
     baseUrlSource,
     apiKeySource,
@@ -826,6 +840,16 @@ async function sendWhatsAppOtp(params: {
     });
 
     if (!res.ok) {
+      console.error('[OpenWA-OTP] request failed', {
+        action: 'send',
+        endpoint,
+        status: res.status,
+        appSlug: appSlug || null,
+        appSlugSource,
+        baseUrlSource,
+        apiKeySource,
+        apiKeyLength: apiKey.length,
+      });
       const ct = res.headers.get('content-type') || '';
       const errText = await res.text().catch(() => '');
       return {
