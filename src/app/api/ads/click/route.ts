@@ -15,9 +15,14 @@ export async function POST(request: Request) {
     const tenantSlug = String(body?.tenantSlug || 'workspace').trim().toLowerCase();
     const planTier = String(body?.planTier || 'free').trim().toLowerCase();
 
+    if (planTier !== 'free') {
+      return NextResponse.json({ ok: true, tracked: false });
+    }
+
     const cfg = getSupabaseAdminConfig();
+    let tracked = false;
     if (cfg.configured) {
-      await supabaseAdminRest('/ad_events', {
+      const insertRes = await supabaseAdminRest('/ad_events', {
         method: 'POST',
         body: JSON.stringify({
           ad_id: adId,
@@ -25,10 +30,14 @@ export async function POST(request: Request) {
           plan_tier: planTier,
           event_type: 'click',
         }),
-      }).catch(() => null);
+      });
+      tracked = insertRes.ok;
+      if (!insertRes.ok) {
+        console.warn('[AdClick] insert failed:', insertRes.status, insertRes.error);
+      }
     }
 
-    return NextResponse.json({ ok: true, tracked: cfg.configured });
+    return NextResponse.json({ ok: true, tracked });
   } catch {
     return NextResponse.json({ ok: true, tracked: false });
   }

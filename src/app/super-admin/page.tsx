@@ -12,11 +12,13 @@ import {
   LogOut,
   MessageSquare,
   Moon,
+  Plus,
   RefreshCw,
   Send,
   ShieldCheck,
   Sparkles,
   Sun,
+  Trash2,
   UserCheck,
   Users,
 } from 'lucide-react';
@@ -67,6 +69,21 @@ interface BroadcastRecipient {
   gatewayStatus: 'ready' | 'sent' | 'unsupported';
 }
 
+interface SponsorAdItem {
+  id: string;
+  title: string;
+  description: string;
+  imageUrl: string;
+  ctaLabel: string;
+  outboundUrl: string;
+  badgeLabel: string;
+  isActive: boolean;
+  priority: number;
+  targetTenantSlug: string;
+  impressions: number;
+  clicks: number;
+}
+
 const PLAN_TIERS = ['free', 'silver', 'gold', 'pro', 'diamond'] as const;
 
 function toDateInputValue(iso: string | null): string {
@@ -112,6 +129,21 @@ export default function SuperAdminPage() {
   const [broadcastBusy, setBroadcastBusy] = useState(false);
   const [broadcastRecipients, setBroadcastRecipients] = useState<BroadcastRecipient[]>([]);
 
+  // Ads / Creatives Manager state
+  const [ads, setAds] = useState<SponsorAdItem[]>([]);
+  const [adBusy, setAdBusy] = useState(false);
+  const [editingAdId, setEditingAdId] = useState<string | null>(null);
+  const [adTitle, setAdTitle] = useState('');
+  const [adDescription, setAdDescription] = useState('');
+  const [adImageUrl, setAdImageUrl] = useState('');
+  const [adCtaLabel, setAdCtaLabel] = useState('Learn More');
+  const [adOutboundUrl, setAdOutboundUrl] = useState('');
+  const [adBadgeLabel, setAdBadgeLabel] = useState('Sponsored');
+  const [adPriority, setAdPriority] = useState(10);
+  const [adTargetSlug, setAdTargetSlug] = useState('');
+  const [adIsActive, setAdIsActive] = useState(true);
+  const [ratesBusy, setRatesBusy] = useState(false);
+
   const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ text, kind });
     window.setTimeout(() => setToast((c) => (c?.text === text ? null : c)), 3500);
@@ -131,6 +163,18 @@ export default function SuperAdminPage() {
     document.documentElement.setAttribute('data-theme', next);
     window.localStorage.setItem('derma_portal_v1_theme', next);
   };
+
+  const loadAds = useCallback(async () => {
+    const res = await fetch('/api/super-admin/ads', { cache: 'no-store' }).catch(() => null);
+    if (!res || !res.ok) return;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      ads?: SponsorAdItem[];
+    } | null;
+    if (data?.ok && Array.isArray(data.ads)) {
+      setAds(data.ads);
+    }
+  }, []);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -152,13 +196,14 @@ export default function SuperAdminPage() {
       if (res.ok && data?.ok) {
         setTotals(data.totals || null);
         setCompanies(data.companies || []);
+        void loadAds();
       } else {
         showToast(data?.error || 'Failed to load platform overview.', 'err');
       }
     } finally {
       setLoading(false);
     }
-  }, [cpmRate, cpcRate]);
+  }, [cpmRate, cpcRate, loadAds]);
 
   useEffect(() => {
     fetch('/api/super-admin/login', { cache: 'no-store' })
@@ -496,7 +541,7 @@ export default function SuperAdminPage() {
               <div className="mt-1 text-2xl font-extrabold text-[var(--ink)]">
                 ₹{totals.totalEstimatedRevenueInr.toLocaleString('en-IN')}
               </div>
-              <div className="mt-1 flex items-center gap-2 text-[10px] text-[var(--ink-3)]">
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-[var(--ink-3)]">
                 <span>CPM ₹</span>
                 <input
                   type="number"
@@ -511,6 +556,36 @@ export default function SuperAdminPage() {
                   onChange={(e) => setCpcRate(Number(e.target.value) || 0)}
                   className="w-10 rounded border border-[var(--glass-border)] bg-transparent px-1 py-0.5 text-[var(--ink)]"
                 />
+                <button
+                  type="button"
+                  disabled={ratesBusy}
+                  onClick={async () => {
+                    setRatesBusy(true);
+                    try {
+                      const r = await fetch('/api/super-admin/ads', {
+                        method: 'PATCH',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          action: 'apply_rates',
+                          cpmInr: cpmRate,
+                          cpcInr: cpcRate,
+                        }),
+                      });
+                      const d = (await r.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+                      if (!r.ok || !d?.ok) {
+                        showToast(d?.error || 'Could not apply rates.', 'err');
+                      } else {
+                        showToast('CPM/CPC rates saved');
+                        await loadOverview();
+                      }
+                    } finally {
+                      setRatesBusy(false);
+                    }
+                  }}
+                  className="cursor-pointer rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                >
+                  {ratesBusy ? '...' : 'Apply'}
+                </button>
               </div>
             </div>
           </div>
@@ -720,6 +795,253 @@ export default function SuperAdminPage() {
               </tbody>
             </table>
           </div>
+        </section>
+
+        {/* Free-Tier Ads / Creatives Manager */}
+        <section className="glass-card rounded-3xl p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-[var(--ink)]">
+                Free-Tier Ads / Creatives ({ads.length})
+              </h2>
+              <p className="text-[11px] text-[var(--ink-3)]">
+                Shown only on Free workspaces up to each tenant&apos;s slot cap. Fallback house ad appears automatically when none are active.
+              </p>
+            </div>
+            {editingAdId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingAdId(null);
+                  setAdTitle('');
+                  setAdDescription('');
+                  setAdImageUrl('');
+                  setAdCtaLabel('Learn More');
+                  setAdOutboundUrl('');
+                  setAdBadgeLabel('Sponsored');
+                  setAdPriority(10);
+                  setAdTargetSlug('');
+                  setAdIsActive(true);
+                }}
+                className="cursor-pointer rounded-xl border border-[var(--glass-border)] px-3 py-1 text-xs font-semibold text-[var(--ink-2)]"
+              >
+                Cancel Edit
+              </button>
+            )}
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (adBusy) return;
+              setAdBusy(true);
+              try {
+                const res = await fetch('/api/super-admin/ads', {
+                  method: editingAdId ? 'PATCH' : 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    ...(editingAdId ? { id: editingAdId } : {}),
+                    title: adTitle,
+                    description: adDescription,
+                    imageUrl: adImageUrl,
+                    ctaLabel: adCtaLabel,
+                    outboundUrl: adOutboundUrl,
+                    badgeLabel: adBadgeLabel,
+                    priority: adPriority,
+                    targetTenantSlug: adTargetSlug,
+                    isActive: adIsActive,
+                  }),
+                });
+                const data = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+                if (!res.ok || !data?.ok) {
+                  showToast(data?.error || 'Could not save ad creative.', 'err');
+                  return;
+                }
+                showToast(editingAdId ? 'Ad updated' : 'Ad created');
+                setEditingAdId(null);
+                setAdTitle('');
+                setAdDescription('');
+                setAdImageUrl('');
+                setAdCtaLabel('Learn More');
+                setAdOutboundUrl('');
+                setAdBadgeLabel('Sponsored');
+                setAdPriority(10);
+                setAdTargetSlug('');
+                setAdIsActive(true);
+                await loadAds();
+              } finally {
+                setAdBusy(false);
+              }
+            }}
+            className="grid grid-cols-1 gap-3 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-4 sm:grid-cols-3"
+          >
+            <input
+              type="text"
+              placeholder="Ad Title *"
+              value={adTitle}
+              onChange={(e) => setAdTitle(e.target.value)}
+              className="portal-input text-xs"
+              required
+            />
+            <input
+              type="text"
+              placeholder="Target URL * (https://... or /setup?upgrade=1)"
+              value={adOutboundUrl}
+              onChange={(e) => setAdOutboundUrl(e.target.value)}
+              className="portal-input text-xs"
+              required
+            />
+            <input
+              type="text"
+              placeholder="Image / Banner URL (optional)"
+              value={adImageUrl}
+              onChange={(e) => setAdImageUrl(e.target.value)}
+              className="portal-input text-xs"
+            />
+            <input
+              type="text"
+              placeholder="Body / Description"
+              value={adDescription}
+              onChange={(e) => setAdDescription(e.target.value)}
+              className="portal-input text-xs sm:col-span-2"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                type="text"
+                placeholder="CTA Label"
+                value={adCtaLabel}
+                onChange={(e) => setAdCtaLabel(e.target.value)}
+                className="portal-input text-xs"
+              />
+              <input
+                type="text"
+                placeholder="Badge"
+                value={adBadgeLabel}
+                onChange={(e) => setAdBadgeLabel(e.target.value)}
+                className="portal-input text-xs"
+              />
+            </div>
+            <select
+              value={adTargetSlug}
+              onChange={(e) => setAdTargetSlug(e.target.value)}
+              className="portal-input text-xs"
+            >
+              <option value="">All Free Workspaces</option>
+              {companies
+                .filter((c) => c.planTier === 'free')
+                .map((c) => (
+                  <option key={c.id} value={c.slug}>
+                    Only /c/{c.slug}
+                  </option>
+                ))}
+            </select>
+            <div className="flex items-center gap-3 text-xs">
+              <label className="flex items-center gap-1.5 font-semibold text-[var(--ink-2)]">
+                Priority
+                <input
+                  type="number"
+                  value={adPriority}
+                  onChange={(e) => setAdPriority(Number(e.target.value) || 0)}
+                  className="portal-input w-16 py-1 text-xs"
+                />
+              </label>
+              <label className="flex cursor-pointer items-center gap-1.5 font-semibold text-[var(--ink-2)]">
+                <input
+                  type="checkbox"
+                  checked={adIsActive}
+                  onChange={(e) => setAdIsActive(e.target.checked)}
+                />
+                Active
+              </label>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={adBusy}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {adBusy ? 'Saving...' : editingAdId ? 'Update Ad' : 'Create Ad'}
+              </button>
+            </div>
+          </form>
+
+          {ads.length > 0 && (
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {ads.map((ad) => (
+                <div
+                  key={ad.id}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-3 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          ad.isActive
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                            : 'bg-slate-500/15 text-[var(--ink-3)]'
+                        }`}
+                      >
+                        {ad.isActive ? 'Active' : 'Paused'}
+                      </span>
+                      <span className="truncate font-bold text-[var(--ink)]">{ad.title}</span>
+                    </div>
+                    <div className="mt-0.5 truncate text-[11px] text-[var(--ink-3)]">
+                      {ad.targetTenantSlug ? `Target: /c/${ad.targetTenantSlug}` : 'All Free'} • Prio {ad.priority} • {ad.impressions} imp / {ad.clicks} clk
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingAdId(ad.id);
+                        setAdTitle(ad.title);
+                        setAdDescription(ad.description);
+                        setAdImageUrl(ad.imageUrl);
+                        setAdCtaLabel(ad.ctaLabel);
+                        setAdOutboundUrl(ad.outboundUrl);
+                        setAdBadgeLabel(ad.badgeLabel);
+                        setAdPriority(ad.priority);
+                        setAdTargetSlug(ad.targetTenantSlug);
+                        setAdIsActive(ad.isActive);
+                      }}
+                      className="cursor-pointer rounded-lg border border-[var(--glass-border)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-2)]"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await fetch('/api/super-admin/ads', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ id: ad.id, isActive: !ad.isActive }),
+                        });
+                        await loadAds();
+                      }}
+                      className="cursor-pointer rounded-lg border border-[var(--glass-border)] px-2 py-1 text-[11px] font-semibold text-[var(--ink-2)]"
+                    >
+                      {ad.isActive ? 'Pause' : 'Enable'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await fetch(`/api/super-admin/ads?id=${encodeURIComponent(ad.id)}`, {
+                          method: 'DELETE',
+                        });
+                        await loadAds();
+                        showToast('Ad deleted');
+                      }}
+                      className="cursor-pointer rounded-lg bg-rose-500/15 p-1.5 text-rose-600 dark:text-rose-300"
+                      aria-label="Delete ad"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Broadcast / Offer Messaging */}

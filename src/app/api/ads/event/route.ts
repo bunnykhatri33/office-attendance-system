@@ -43,7 +43,12 @@ export async function GET(request: Request) {
 
   let dbAds: SponsorAdCreative[] = [];
   if (cfg.configured) {
-    const res = await supabaseAdminRest<
+    const targetedFilter =
+      tenantSlug && tenantSlug !== 'workspace'
+        ? `&or=(target_tenant_slug.is.null,target_tenant_slug.eq.${encodeURIComponent(tenantSlug)})`
+        : '&target_tenant_slug=is.null';
+
+    let res = await supabaseAdminRest<
       Array<{
         id: string;
         title: string;
@@ -54,8 +59,25 @@ export async function GET(request: Request) {
         badge_label?: string;
       }>
     >(
-      `/sponsor_ads?is_active=eq.true&order=priority.desc,created_at.desc&limit=${maxSlots}`
+      `/sponsor_ads?is_active=eq.true${targetedFilter}&order=priority.desc,created_at.desc&limit=${maxSlots}`
     );
+
+    if (!res.ok) {
+      res = await supabaseAdminRest<
+        Array<{
+          id: string;
+          title: string;
+          description?: string;
+          image_url?: string;
+          cta_label?: string;
+          outbound_url: string;
+          badge_label?: string;
+        }>
+      >(
+        `/sponsor_ads?is_active=eq.true&order=priority.desc,created_at.desc&limit=${maxSlots}`
+      );
+    }
+
     if (res.ok && Array.isArray(res.data)) {
       dbAds = res.data.map((row) => ({
         id: row.id,
@@ -99,9 +121,14 @@ export async function POST(request: Request) {
     const planTier = String(body?.planTier || 'free').trim().toLowerCase();
     const eventType = body?.eventType === 'click' ? 'click' : 'impression';
 
+    if (planTier !== 'free') {
+      return NextResponse.json({ ok: true, tracked: false });
+    }
+
     const cfg = getSupabaseAdminConfig();
+    let tracked = false;
     if (cfg.configured) {
-      await supabaseAdminRest('/ad_events', {
+      const insertRes = await supabaseAdminRest('/ad_events', {
         method: 'POST',
         body: JSON.stringify({
           ad_id: adId,
@@ -109,10 +136,14 @@ export async function POST(request: Request) {
           plan_tier: planTier,
           event_type: eventType,
         }),
-      }).catch(() => null);
+      });
+      tracked = insertRes.ok;
+      if (!insertRes.ok) {
+        console.warn('[AdEvents] insert failed:', insertRes.status, insertRes.error);
+      }
     }
 
-    return NextResponse.json({ ok: true, tracked: cfg.configured });
+    return NextResponse.json({ ok: true, tracked });
   } catch {
     return NextResponse.json({ ok: true, tracked: false });
   }
