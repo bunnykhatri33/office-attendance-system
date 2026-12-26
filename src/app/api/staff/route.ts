@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { extractEmployeePhone, normalizeEmail } from '@/lib/attendance-engine';
+import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
 import { extractBearerToken, supabaseServerRest } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -38,10 +39,14 @@ export async function POST(request: Request) {
     const phone = extractEmployeePhone(body);
     const email = normalizeEmail(String(body?.email || ''));
 
-    const res = await supabaseServerRest<unknown[]>('/staff', {
+    const token = extractBearerToken(request);
+    const adminCfg = getSupabaseAdminConfig();
+    const runner = !token && adminCfg.configured ? supabaseAdminRest : supabaseServerRest;
+
+    const res = await runner<unknown[]>('/staff', {
       method: 'POST',
-      accessToken: extractBearerToken(request),
-      headers: { Prefer: 'return=representation' },
+      ...(token ? { accessToken: token } : {}),
+      headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
       body: JSON.stringify({
         tenant_id: tenantId,
         branch_id: body.branch_id ?? null,

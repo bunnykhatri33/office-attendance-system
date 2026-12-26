@@ -951,6 +951,30 @@ export function PortalApp({
         )
       : [...state.employees, normalizedEmp];
     persistState({ ...state, employees: nextEmployees });
+    if (tenant.id && tenant.id !== 'default-tenant') {
+      fetch('/api/staff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenant_id: tenant.id,
+          login_id: normalizedEmp.id,
+          displayId: normalizedEmp.displayId,
+          empCode: normalizedEmp.empCode,
+          name: normalizedEmp.name,
+          email: normalizedEmp.email || '',
+          phone: normalizedEmp.phone || '',
+          role: normalizedEmp.role,
+          department: normalizedEmp.department,
+          monthlySalary: normalizedEmp.monthlySalary,
+          shiftStart: normalizedEmp.shiftStart,
+          shiftEnd: normalizedEmp.shiftEnd,
+          weekOffDay: normalizedEmp.weekOffDay,
+          joinDate: normalizedEmp.joinDate,
+          passwordHash: normalizedEmp.passwordHash,
+          salt: normalizedEmp.salt,
+        }),
+      }).catch(() => {});
+    }
     showToast(`${normalizedEmp.name} (${normalizedEmp.empCode}) ${isEdit ? 'updated' : 'onboarded'}.`);
   };
 

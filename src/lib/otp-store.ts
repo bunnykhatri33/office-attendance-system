@@ -20,6 +20,8 @@ interface OtpChallengePayload {
   loginStage: 'staff' | 'admin';
   channel: OtpChannel;
   destination: string;
+  tenantSlug?: string;
+  companyName?: string;
   otpHash: string;
   issuedAt: number;
   expiresAt: number;
@@ -52,9 +54,9 @@ const consumedResetJtis: Set<string> =
 function getOtpSecret(): string {
   return (
     process.env.OTP_SIGNING_SECRET ||
+    process.env.WHATSAPP_OTP_API_KEY ||
     process.env.OPENWA_OTP_API_KEY ||
     process.env.OPENWA_API_KEY ||
-    process.env.WHATSAPP_OTP_API_KEY ||
     process.env.SMTP_PASS ||
     'derma-otp-dev-signing-secret'
   );
@@ -174,7 +176,8 @@ export async function verifyOtpAgainstChallenge(
 
   if (payload.channel === 'whatsapp') {
     const baseUrl = String(
-      process.env.OPENWA_OTP_URL ||
+      process.env.WHATSAPP_OTP_BASE_URL ||
+        process.env.OPENWA_OTP_URL ||
         process.env.OPENWA_BASE_URL ||
         process.env.OPENWA_GATEWAY_URL ||
         'https://openwa-otp-ccdj.onrender.com'
@@ -182,9 +185,9 @@ export async function verifyOtpAgainstChallenge(
       .trim()
       .replace(/\/+$/, '');
     const apiKey = String(
-      process.env.OPENWA_OTP_API_KEY ||
+      process.env.WHATSAPP_OTP_API_KEY ||
+        process.env.OPENWA_OTP_API_KEY ||
         process.env.OPENWA_API_KEY ||
-        process.env.WHATSAPP_OTP_API_KEY ||
         ''
     ).trim();
     const appSlug = String(
@@ -203,6 +206,8 @@ export async function verifyOtpAgainstChallenge(
     const defaultVerifyPath = `/api/v1/apps/${encodeURIComponent(appSlug)}/verify-otp`;
     const verifyPath = String(process.env.OPENWA_VERIFY_PATH || defaultVerifyPath).trim();
     const endpoint = `${baseUrl}${verifyPath.startsWith('/') ? '' : '/'}${verifyPath}`;
+    const digits = payload.destination.replace(/\D/g, '');
+    const phone10 = digits.length >= 10 ? digits.slice(-10) : digits;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 20000);
 
@@ -216,10 +221,10 @@ export async function verifyOtpAgainstChallenge(
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          phone: payload.destination,
-          to: payload.destination,
+          phone: phone10,
           otp: cleanOtp,
-          code: cleanOtp,
+          tenantSlug: payload.tenantSlug || 'workspace',
+          companyName: payload.companyName || 'Attendance Operations Portal',
         }),
       });
       const ct = res.headers.get('content-type') || '';
@@ -316,11 +321,16 @@ export function findActiveEmployeeForOtp(
     const matchesAdminId =
       clean === adm.id.toLowerCase() || clean === adm.displayId.toLowerCase();
     const adminEmp = state.employees.find((e) => {
+      const isPrivileged = e.role === 'Owner' || e.role === 'Super Admin';
+      if (!isPrivileged) return false;
       const empPhone = extractEmployeePhone(e as unknown as Record<string, unknown>);
       return (
-        e.id.toLowerCase() === adm.id.toLowerCase() ||
-        (normInputEmail && normalizeEmail(e.email) === normInputEmail && (e.role === 'Owner' || e.role === 'Super Admin')) ||
-        (normInputPhone && phoneDigitsMatch(empPhone, normInputPhone) && (e.role === 'Owner' || e.role === 'Super Admin'))
+        e.id.toLowerCase() === clean ||
+        e.displayId.toLowerCase() === clean ||
+        e.empCode.toLowerCase() === clean ||
+        (normInputEmail && normalizeEmail(e.email) === normInputEmail) ||
+        (normInputPhone && phoneDigitsMatch(empPhone, normInputPhone)) ||
+        (matchesAdminId && e.id.toLowerCase() === adm.id.toLowerCase())
       );
     });
     if (!matchesAdminId && !adminEmp) {
@@ -704,9 +714,12 @@ async function sendEmailOtp(params: {
 async function sendWhatsAppOtp(params: {
   phone: string;
   otp: string;
+  tenantSlug?: string;
+  companyName?: string;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const baseUrl = String(
-    process.env.OPENWA_OTP_URL ||
+    process.env.WHATSAPP_OTP_BASE_URL ||
+      process.env.OPENWA_OTP_URL ||
       process.env.OPENWA_BASE_URL ||
       process.env.OPENWA_GATEWAY_URL ||
       'https://openwa-otp-ccdj.onrender.com'
@@ -714,9 +727,9 @@ async function sendWhatsAppOtp(params: {
     .trim()
     .replace(/\/+$/, '');
   const apiKey = String(
-    process.env.OPENWA_OTP_API_KEY ||
+    process.env.WHATSAPP_OTP_API_KEY ||
+      process.env.OPENWA_OTP_API_KEY ||
       process.env.OPENWA_API_KEY ||
-      process.env.WHATSAPP_OTP_API_KEY ||
       ''
   ).trim();
   const appSlug = String(
@@ -736,7 +749,8 @@ async function sendWhatsAppOtp(params: {
   const defaultPath = `/api/v1/apps/${encodeURIComponent(appSlug)}/send-otp`;
   const sendPath = String(process.env.OPENWA_SEND_PATH || defaultPath).trim();
   const endpoint = `${baseUrl}${sendPath.startsWith('/') ? '' : '/'}${sendPath}`;
-  const recipient = normalizeIndianPhone(params.phone);
+  const digits = normalizeIndianPhone(params.phone).replace(/\D/g, '');
+  const phone10 = digits.length >= 10 ? digits.slice(-10) : digits;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25000);
@@ -751,13 +765,9 @@ async function sendWhatsAppOtp(params: {
         Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
-        phone: recipient,
-        to: recipient,
-        otp: params.otp,
-        code: params.otp,
-        appSlug,
-        app: appSlug,
-        message: `Your Attendance Portal login OTP is ${params.otp}. Valid for 5 minutes.`,
+        phone: phone10,
+        tenantSlug: params.tenantSlug || 'workspace',
+        companyName: params.companyName || 'Attendance Operations Portal',
       }),
     });
 
@@ -806,6 +816,8 @@ export async function issueAndSendOtp(params: {
   loginStage: 'staff' | 'admin';
   channel: OtpChannel;
   destination: string;
+  tenantSlug?: string;
+  companyName?: string;
 }): Promise<
   | { ok: true; challengeToken: string; maskedDestination: string; channel: OtpChannel }
   | { ok: false; error: string; status: number }
@@ -819,6 +831,8 @@ export async function issueAndSendOtp(params: {
     loginStage: params.loginStage,
     channel: params.channel,
     destination: params.destination,
+    tenantSlug: params.tenantSlug,
+    companyName: params.companyName,
     otpHash,
     issuedAt,
     expiresAt,
@@ -827,7 +841,12 @@ export async function issueAndSendOtp(params: {
   const delivered =
     params.channel === 'email'
       ? await sendEmailOtp({ to: params.destination, otp, empName: params.empName })
-      : await sendWhatsAppOtp({ phone: params.destination, otp });
+      : await sendWhatsAppOtp({
+          phone: params.destination,
+          otp,
+          tenantSlug: params.tenantSlug,
+          companyName: params.companyName,
+        });
 
   if (!delivered.ok) {
     return delivered;

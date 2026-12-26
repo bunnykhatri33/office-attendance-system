@@ -60,6 +60,8 @@ export async function POST(request: Request) {
       loginStage,
       channel,
       destination: lookup.destination,
+      tenantSlug: tenantSlug || state.tenant?.slug || 'workspace',
+      companyName: state.tenant?.companyName,
     });
 
     if (!sent.ok) {
