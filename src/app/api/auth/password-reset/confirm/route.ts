@@ -3,6 +3,8 @@ import { estimatePasswordStrength, hashPasswordSync } from '@/lib/attendance-eng
 import { getAppsScriptWebAppUrl } from '@/lib/apps-script-bridge';
 import { readPortalState, writePortalState } from '@/lib/json-store';
 import { consumePasswordResetToken } from '@/lib/otp-store';
+import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
+import { loadTenantWorkspaceState } from '@/lib/tenant-server';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,6 +13,7 @@ export async function POST(request: Request) {
     const body = (await request.json()) as {
       resetToken?: string;
       newPassword?: string;
+      tenantSlug?: string;
     };
 
     const newPassword = String(body?.newPassword || '');
@@ -31,9 +34,36 @@ export async function POST(request: Request) {
     }
 
     const { empId, loginStage } = tokenCheck.payload;
-    const state = await readPortalState();
+    const tenantSlug = String(body?.tenantSlug || '').trim().toLowerCase();
     const newSalt = `RST_${Date.now()}`;
     const newHash = hashPasswordSync(newPassword, newSalt);
+
+    const adminCfg = getSupabaseAdminConfig();
+    if (adminCfg.configured && tenantSlug && tenantSlug !== 'workspace') {
+      const ws = await loadTenantWorkspaceState(tenantSlug);
+      if (ws.found && ws.state.tenant?.id) {
+        const patchRes = await supabaseAdminRest<unknown[]>(
+          `/staff?tenant_id=eq.${encodeURIComponent(ws.state.tenant.id)}&login_id=eq.${encodeURIComponent(empId.toLowerCase())}`,
+          {
+            method: 'PATCH',
+            headers: { Prefer: 'return=representation' },
+            body: JSON.stringify({
+              salt: newSalt,
+              password_hash: newHash,
+            }),
+          }
+        );
+        if (patchRes.ok && patchRes.data && patchRes.data.length > 0) {
+          return NextResponse.json({
+            ok: true,
+            sheetSynced: false,
+            message: 'Password updated successfully. Please sign in with your new password.',
+          });
+        }
+      }
+    }
+
+    const state = await readPortalState();
 
     let updated = false;
     let nextState = state;

@@ -574,6 +574,7 @@ export function PortalApp({
         {
           resetToken: forgotResetToken,
           newPassword: forgotNewPw,
+          tenantSlug: tenant.slug,
         },
         20000
       );
@@ -939,7 +940,7 @@ export function PortalApp({
     showToast(`${entry.track} checklist saved.`);
   };
 
-  const handleSaveEmployee = (emp: Employee, isEdit: boolean) => {
+  const handleSaveEmployee = async (emp: Employee, isEdit: boolean) => {
     const normalizedEmp: Employee = {
       ...emp,
       email: normalizeEmail(emp.email),
@@ -952,10 +953,9 @@ export function PortalApp({
       : [...state.employees, normalizedEmp];
     persistState({ ...state, employees: nextEmployees });
     if (tenant.id && tenant.id !== 'default-tenant') {
-      fetch('/api/staff', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+      const res = await postJsonWithTimeout<{ ok?: boolean; error?: string }>(
+        '/api/staff',
+        {
           tenant_id: tenant.id,
           login_id: normalizedEmp.id,
           displayId: normalizedEmp.displayId,
@@ -972,8 +972,16 @@ export function PortalApp({
           joinDate: normalizedEmp.joinDate,
           passwordHash: normalizedEmp.passwordHash,
           salt: normalizedEmp.salt,
-        }),
-      }).catch(() => {});
+        },
+        15000
+      );
+      if (!res.ok) {
+        showToast(
+          res.error || 'Saved locally, but failed to sync staff update to Supabase.',
+          'err'
+        );
+        return;
+      }
     }
     showToast(`${normalizedEmp.name} (${normalizedEmp.empCode}) ${isEdit ? 'updated' : 'onboarded'}.`);
   };

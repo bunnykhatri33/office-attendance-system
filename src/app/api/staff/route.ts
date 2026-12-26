@@ -43,7 +43,7 @@ export async function POST(request: Request) {
     const adminCfg = getSupabaseAdminConfig();
     const runner = !token && adminCfg.configured ? supabaseAdminRest : supabaseServerRest;
 
-    const res = await runner<unknown[]>('/staff', {
+    const res = await runner<unknown[]>('/staff?on_conflict=tenant_id,login_id', {
       method: 'POST',
       ...(token ? { accessToken: token } : {}),
       headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
@@ -100,11 +100,15 @@ export async function PATCH(request: Request) {
       patch.email = normalizeEmail(String(body.email || '')) || null;
     }
 
-    const res = await supabaseServerRest<unknown[]>(
+    const token = extractBearerToken(request);
+    const adminCfg = getSupabaseAdminConfig();
+    const runner = !token && adminCfg.configured ? supabaseAdminRest : supabaseServerRest;
+
+    const res = await runner<unknown[]>(
       `/staff?id=eq.${encodeURIComponent(id)}&tenant_id=eq.${encodeURIComponent(tenantId)}`,
       {
         method: 'PATCH',
-        accessToken: extractBearerToken(request),
+        ...(token ? { accessToken: token } : {}),
         headers: { Prefer: 'return=representation' },
         body: JSON.stringify(patch),
       }

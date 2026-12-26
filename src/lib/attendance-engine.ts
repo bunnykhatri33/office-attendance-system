@@ -1465,8 +1465,12 @@ export function extractEmployeePhone(emp?: Record<string, unknown> | null): stri
   if (!emp) return '';
   const raw =
     emp.phone ??
+    emp.phoneNumber ??
+    emp.phone_number ??
     emp.whatsapp ??
+    emp.whatsappNumber ??
     emp.whatsapp_number ??
+    emp.whatsapp_no ??
     emp.contact_whatsapp ??
     emp.contact ??
     emp.mobile ??
