@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   ArrowRight,
   Check,
+  Lock,
   Moon,
   ShieldCheck,
   Sparkles,
@@ -163,7 +164,57 @@ export default function PricingPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-4">
+            {/* Free Tier Card */}
+            <div className="glass-card flex flex-col justify-between rounded-3xl p-6">
+              <div>
+                <h3 className="text-lg font-extrabold text-[var(--ink)]">Free</h3>
+                <p className="mt-0.5 text-xs text-[var(--ink-3)]">
+                  1 branch • Ad-supported starter
+                </p>
+
+                <div className="mt-4 space-y-1">
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="text-3xl font-extrabold text-[var(--ink)]">₹0</span>
+                    <span className="text-xs text-[var(--ink-3)]">/ subscription</span>
+                  </div>
+                  <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    + {formatInr(SETUP_FEE_INR)} one-time setup fee applies (UPI UTR + approval required)
+                  </div>
+                </div>
+
+                <ul className="mt-5 space-y-2.5 text-xs text-[var(--ink-2)]">
+                  <li className="flex items-start gap-2">
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    <span>Up to 1 branch</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    <span>Basic attendance &amp; leave tracking</span>
+                  </li>
+                  <li className="flex items-start gap-2">
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                    <span>Ad-supported workspace (sponsor/house ads)</span>
+                  </li>
+                  <li className="flex items-start gap-2 text-[var(--ink-3)]">
+                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>HR documents (Salary Slip, Offer &amp; Experience Letters) — Upgrade required</span>
+                  </li>
+                  <li className="flex items-start gap-2 text-[var(--ink-3)]">
+                    <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>Export &amp; custom PDF branding — Upgrade required</span>
+                  </li>
+                </ul>
+              </div>
+
+              <Link
+                href="/setup?plan=free"
+                className="mt-6 inline-flex w-full items-center justify-center gap-1.5 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] py-3 text-xs font-bold text-[var(--ink)] transition hover:border-indigo-400"
+              >
+                Select Free <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+
             {SUBSCRIPTION_PLANS.map((plan) => {
               const calc = calculatePlanCheckout(plan.id, cycle);
               return (
