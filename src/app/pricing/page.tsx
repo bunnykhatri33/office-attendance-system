@@ -199,11 +199,16 @@ export default function PricingPage() {
                           </div>
                         </div>
                       ) : (
-                        <div className="flex items-baseline gap-1.5">
-                          <span className="text-3xl font-extrabold text-[var(--ink)]">
-                            {formatInr(calc.finalPayableInr)}
-                          </span>
-                          <span className="text-xs text-[var(--ink-3)]">/ 1 month</span>
+                        <div className="space-y-1">
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-3xl font-extrabold text-[var(--ink)]">
+                              {formatInr(calc.basePriceInr)}
+                            </span>
+                            <span className="text-xs text-[var(--ink-3)]">/ 1 month</span>
+                          </div>
+                          <div className="text-[11px] text-[var(--ink-3)]">
+                            + {formatInr(SETUP_FEE_INR)} one-time setup on new workspaces
+                          </div>
                         </div>
                       )}
                     </div>

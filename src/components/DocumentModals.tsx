@@ -20,6 +20,7 @@ import {
   LETTER_DESIGNATION_PRESETS,
   ROLE_RANK,
 } from '@/lib/clinic-config';
+import { getTierEntitlements } from '@/lib/entitlements';
 import { resolveTenantBranding } from '@/lib/tenant';
 import type { Employee, PortalState, SessionUser, TenantBranding } from '@/lib/types';
 import { SaasBrandMark } from './SaasBrandMark';
@@ -55,6 +56,12 @@ export function DocumentModals({
 }: DocumentModalsProps) {
   if (!modal) return null;
 
+  const rawTenant = resolveTenantBranding(state.tenant);
+  const entitlements = getTierEntitlements(rawTenant.planTier);
+  const effectiveTenant = entitlements.customPdfBranding
+    ? rawTenant
+    : { ...rawTenant, logoUrl: '' };
+
   return (
     <div
       className="print-modal-backdrop fixed inset-0 z-50 flex items-start justify-center overflow-x-hidden overflow-y-auto bg-slate-950/65 p-2 backdrop-blur-sm sm:p-6"
@@ -63,15 +70,15 @@ export function DocumentModals({
     >
       <div className="print-modal-card glass-surface-strong min-w-0 w-full max-w-5xl overflow-x-hidden rounded-2xl p-3 sm:rounded-3xl sm:p-6">
         {modal.type === 'offer' && (
-          <OfferLetterContent emp={modal.emp} tenant={resolveTenantBranding(state.tenant)} onClose={onClose} />
+          <OfferLetterContent emp={modal.emp} tenant={effectiveTenant} onClose={onClose} />
         )}
         {modal.type === 'experience' && (
-          <ExperienceLetterContent emp={modal.emp} tenant={resolveTenantBranding(state.tenant)} onClose={onClose} />
+          <ExperienceLetterContent emp={modal.emp} tenant={effectiveTenant} onClose={onClose} />
         )}
         {modal.type === 'slip' && (
           <SalarySlipContent
             emp={modal.emp}
-            state={state}
+            state={{ ...state, tenant: effectiveTenant }}
             sessionUser={sessionUser}
             cycleMonth={cycleMonth}
             onClose={onClose}

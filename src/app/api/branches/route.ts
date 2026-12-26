@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { getTierEntitlements } from '@/lib/entitlements';
+import { getSupabaseAdminConfig, supabaseAdminRest } from '@/lib/supabase/admin';
 import { extractBearerToken, supabaseServerRest } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
@@ -27,9 +29,40 @@ export async function POST(request: Request) {
     if (!tenantId || !name) {
       return NextResponse.json({ ok: false, error: 'tenant_id and name are required.' }, { status: 400 });
     }
+
+    const accessToken = extractBearerToken(request);
+    const adminCfg = getSupabaseAdminConfig();
+    if (adminCfg.configured) {
+      const [tenantRes, branchesRes] = await Promise.all([
+        supabaseAdminRest<Array<{ plan_tier?: string }>>(
+          `/tenants?id=eq.${encodeURIComponent(tenantId)}&select=plan_tier&limit=1`
+        ),
+        supabaseAdminRest<Array<{ id: string }>>(
+          `/branches?tenant_id=eq.${encodeURIComponent(tenantId)}&select=id`
+        ),
+      ]);
+      const planTier = tenantRes.ok ? tenantRes.data?.[0]?.plan_tier : 'free';
+      const entitlements = getTierEntitlements(planTier);
+      const currentCount = branchesRes.ok && Array.isArray(branchesRes.data)
+        ? branchesRes.data.length
+        : 0;
+      if (currentCount >= entitlements.branchLimit) {
+        return NextResponse.json(
+          {
+            ok: false,
+            code: 'BRANCH_LIMIT_REACHED',
+            limit: entitlements.branchLimit,
+            planTier: entitlements.tier,
+            error: `${entitlements.displayName} plan supports up to ${entitlements.branchLimit} branch${entitlements.branchLimit === 1 ? '' : 'es'}. Upgrade or Contact Admin for additional branches.`,
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const res = await supabaseServerRest<unknown[]>('/branches', {
       method: 'POST',
-      accessToken: extractBearerToken(request),
+      accessToken,
       headers: { Prefer: 'return=representation' },
       body: JSON.stringify({
         tenant_id: tenantId,

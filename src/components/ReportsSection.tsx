@@ -1,10 +1,11 @@
 'use client';
 
-import { AlertTriangle, Download, FileSpreadsheet, FileText, Info, ReceiptIndianRupee } from 'lucide-react';
+import { AlertTriangle, Download, FileSpreadsheet, FileText, Info, Lock, ReceiptIndianRupee } from 'lucide-react';
 import {
   ATTENDANCE_TRACKED_ROLES,
   ROLE_RANK,
 } from '@/lib/clinic-config';
+import { getTierEntitlements } from '@/lib/entitlements';
 import { buildPayrollSanityNotes } from '@/lib/backup';
 import {
   buildMonthlyGraceMap,
@@ -22,13 +23,14 @@ import {
   resolveEffectiveCycleCutoff,
 } from '@/lib/attendance-engine';
 import { tr } from '@/lib/i18n';
-import type { Employee, LanguageCode, PortalState, SessionUser } from '@/lib/types';
+import type { Employee, LanguageCode, PlanTier, PortalState, SessionUser } from '@/lib/types';
 
 interface ReportsSectionProps {
   state: PortalState;
   sessionUser: SessionUser;
   cycleMonth: string;
   lang: LanguageCode;
+  planTier?: PlanTier;
   onOpenOffer: (emp: Employee) => void;
   onOpenExperience: (emp: Employee) => void;
   onOpenSlip: (emp: Employee) => void;
@@ -65,10 +67,12 @@ export function ReportsSection({
   sessionUser,
   cycleMonth,
   lang,
+  planTier,
   onOpenOffer,
   onOpenExperience,
   onOpenSlip,
 }: ReportsSectionProps) {
+  const entitlements = getTierEntitlements(planTier ?? state.tenant?.planTier);
   const [yStr, mStr] = cycleMonth.split('-');
   const year = Number(yStr) || 2026;
   const month = Number(mStr) || 12;
@@ -418,25 +422,67 @@ export function ReportsSection({
                         <button
                           type="button"
                           onClick={() => onOpenSlip(emp)}
-                          className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-indigo-500/12 px-2 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
+                          title={
+                            entitlements.hrDocuments.salarySlip
+                              ? tr(lang, 'salarySlipBtn')
+                              : 'Requires Silver, Gold, or Diamond plan'
+                          }
+                          className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                            entitlements.hrDocuments.salarySlip
+                              ? 'bg-indigo-500/12 text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300'
+                              : 'bg-slate-500/12 text-[var(--ink-3)]'
+                          }`}
                         >
-                          <ReceiptIndianRupee className="h-3 w-3 shrink-0" /> {tr(lang, 'salarySlipBtn')}
+                          {entitlements.hrDocuments.salarySlip ? (
+                            <ReceiptIndianRupee className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <Lock className="h-3 w-3 shrink-0" />
+                          )}{' '}
+                          {tr(lang, 'salarySlipBtn')}
                         </button>
                         {canIssueTarget && (
                           <>
                             <button
                               type="button"
                               onClick={() => onOpenOffer(emp)}
-                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-emerald-500/12 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                              title={
+                                entitlements.hrDocuments.offerLetter
+                                  ? tr(lang, 'offerLetterBtn')
+                                  : 'Requires Gold or Diamond plan'
+                              }
+                              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                                entitlements.hrDocuments.offerLetter
+                                  ? 'bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
+                                  : 'bg-slate-500/12 text-[var(--ink-3)]'
+                              }`}
                             >
-                              <FileText className="h-3 w-3 shrink-0" /> {tr(lang, 'offerLetterBtn')}
+                              {entitlements.hrDocuments.offerLetter ? (
+                                <FileText className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <Lock className="h-3 w-3 shrink-0" />
+                              )}{' '}
+                              {tr(lang, 'offerLetterBtn')}
                             </button>
                             <button
                               type="button"
                               onClick={() => onOpenExperience(emp)}
-                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg bg-pink-500/12 px-2 py-1 text-[11px] font-semibold text-pink-700 hover:bg-pink-500/20 dark:text-pink-300"
+                              title={
+                                entitlements.hrDocuments.experienceLetter
+                                  ? tr(lang, 'expLetterBtn')
+                                  : 'Requires Gold or Diamond plan'
+                              }
+                              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                                entitlements.hrDocuments.experienceLetter
+                                  ? 'bg-pink-500/12 text-pink-700 hover:bg-pink-500/20 dark:text-pink-300'
+                                  : 'bg-slate-500/12 text-[var(--ink-3)]'
+                              }`}
                             >
-                              <FileSpreadsheet className="h-3 w-3 shrink-0" /> {tr(lang, 'expLetterBtn')}
+                              {entitlements.hrDocuments.experienceLetter ? (
+                                <FileSpreadsheet className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <Lock className="h-3 w-3 shrink-0" />
+                              )}{' '}
+                              {tr(lang, 'expLetterBtn')}
                             </button>
                           </>
                         )}

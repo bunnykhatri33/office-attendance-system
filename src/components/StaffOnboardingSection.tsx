@@ -16,10 +16,12 @@ import {
   normalizeEmail,
   normalizeIndianPhone,
 } from '@/lib/attendance-engine';
+import { getTierEntitlements } from '@/lib/entitlements';
 import { tr } from '@/lib/i18n';
 import type {
   Employee,
   LanguageCode,
+  PlanTier,
   PortalState,
   Role,
   RoleVisibilityFlags,
@@ -33,6 +35,7 @@ interface StaffOnboardingSectionProps {
   state: PortalState;
   sessionUser: SessionUser;
   lang: LanguageCode;
+  planTier?: PlanTier;
   onSaveEmployee: (emp: Employee, isEdit: boolean) => void;
   onOpenOfferDraft: (draft: Partial<Employee>) => void;
   onOpenExperience: (emp: Employee) => void;
@@ -56,11 +59,13 @@ export function StaffOnboardingSection({
   state,
   sessionUser,
   lang,
+  planTier,
   onSaveEmployee,
   onOpenOfferDraft,
   onOpenExperience,
   onUpdateVisibility,
 }: StaffOnboardingSectionProps) {
+  const entitlements = getTierEntitlements(planTier ?? state.tenant?.planTier);
   const isCoordPlus = ROLE_RANK[sessionUser.role] >= ROLE_RANK.Coordinator;
   const isAdminOrOwner = sessionUser.role === 'Super Admin' || sessionUser.role === 'Owner';
   const creatableRoles = getAllowedCreatableRolesForActor(sessionUser.role);
@@ -487,16 +492,40 @@ export function StaffOnboardingSection({
                             <button
                               type="button"
                               onClick={() => onOpenOfferDraft(emp)}
-                              className="cursor-pointer rounded-lg bg-emerald-500/12 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
+                              title={
+                                entitlements.hrDocuments.offerLetter
+                                  ? 'Offer Letter'
+                                  : 'Requires Gold or Diamond plan'
+                              }
+                              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                                entitlements.hrDocuments.offerLetter
+                                  ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-slate-500/12 text-[var(--ink-3)]'
+                              }`}
                             >
+                              {!entitlements.hrDocuments.offerLetter && <Lock className="h-3 w-3" />}
                               Offer
                             </button>
                             <button
                               type="button"
                               onClick={() => onOpenExperience(emp)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-pink-500/12 px-2 py-1 text-[11px] font-semibold text-pink-700 dark:text-pink-300"
+                              title={
+                                entitlements.hrDocuments.experienceLetter
+                                  ? 'Experience Letter'
+                                  : 'Requires Gold or Diamond plan'
+                              }
+                              className={`inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                                entitlements.hrDocuments.experienceLetter
+                                  ? 'bg-pink-500/12 text-pink-700 dark:text-pink-300'
+                                  : 'bg-slate-500/12 text-[var(--ink-3)]'
+                              }`}
                             >
-                              <FileSpreadsheet className="h-3 w-3" /> Exp
+                              {entitlements.hrDocuments.experienceLetter ? (
+                                <FileSpreadsheet className="h-3 w-3" />
+                              ) : (
+                                <Lock className="h-3 w-3" />
+                              )}{' '}
+                              Exp
                             </button>
                           </>
                         )}

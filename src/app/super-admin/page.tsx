@@ -85,7 +85,7 @@ interface SponsorAdItem {
   clicks: number;
 }
 
-const PLAN_TIERS = ['free', 'silver', 'gold', 'pro', 'diamond'] as const;
+const PLAN_TIERS = ['free', 'silver', 'gold', 'diamond'] as const;
 
 function toDateInputValue(iso: string | null): string {
   if (!iso) return '';

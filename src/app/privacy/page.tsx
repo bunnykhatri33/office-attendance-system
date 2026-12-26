@@ -53,10 +53,12 @@ export default function PrivacyPolicyPage() {
           </section>
 
           <section className="space-y-1.5">
-            <h2 className="text-sm font-bold text-[var(--ink)]">4. Free-Tier Advertising</h2>
+            <h2 className="text-sm font-bold text-[var(--ink)]">4. Free-Tier Advertising &amp; Support</h2>
             <p>
               Free workspaces may display sponsor, affiliate, or house upgrade banners. Paid plans
-              (Silver, Gold, Diamond / Pro) are 100% ad-free and do not load external ad scripts.
+              (Silver, Gold, and Diamond) are 100% ad-free and do not load external ad scripts.
+              Support inquiries submitted via the WhatsApp Topic Selector only transmit the topic
+              and message you explicitly choose to send.
             </p>
           </section>
         </article>

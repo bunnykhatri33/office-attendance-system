@@ -44,6 +44,7 @@ import { buildInitialPortalState } from '@/lib/clinic-seed';
 import { type GpsPayload, validateClinicGeofencePunch } from '@/lib/geofence';
 import { getDefaultLanguageForUser, tr } from '@/lib/i18n';
 import { stripDemoRecordsFromState } from '@/lib/live-import';
+import { getTierEntitlements } from '@/lib/entitlements';
 import {
   calculatePlanCheckout,
   formatInr,
@@ -171,6 +172,7 @@ export function PortalApp({
   const importInputRef = useRef<HTMLInputElement>(null);
   const [state, setState] = useState<PortalState>(() => stripDemoRecordsFromState(initialState));
   const tenant = resolveTenantBranding(initialState.tenant || state.tenant);
+  const entitlements = getTierEntitlements(tenant.planTier);
   const [sessionUser, setSessionUser] = useState<SessionUser | null>(initialStealthSession);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [lang, setLang] = useState<LanguageCode>('en');
@@ -180,6 +182,11 @@ export function PortalApp({
   const [docModal, setDocModal] = useState<ActiveDocumentModal>(null);
   const [planModalOpen, setPlanModalOpen] = useState(false);
   const [planModalCycle, setPlanModalCycle] = useState<BillingCycle>('6m');
+  const [tenantBranches, setTenantBranches] = useState<Array<{ id: string; name: string; address?: string }>>([]);
+  const [newBranchName, setNewBranchName] = useState('');
+  const [newBranchAddress, setNewBranchAddress] = useState('');
+  const [branchBusy, setBranchBusy] = useState(false);
+  const [branchError, setBranchError] = useState('');
   const [toast, setToast] = useState<{ text: string; kind: 'ok' | 'err' } | null>(null);
 
   // Login form state (credentials must be entered explicitly; no prefilled bypass)
@@ -252,6 +259,18 @@ export function PortalApp({
     setOtpResendSeconds(0);
     setOtpBusy(false);
   };
+
+  useEffect(() => {
+    if (!planModalOpen || !tenant.id || tenant.id === 'default-tenant') return;
+    fetch(`/api/branches?tenantId=${encodeURIComponent(tenant.id)}`, { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; branches?: Array<{ id: string; name: string; address?: string }> }) => {
+        if (d?.ok && Array.isArray(d.branches)) {
+          setTenantBranches(d.branches);
+        }
+      })
+      .catch(() => {});
+  }, [planModalOpen, tenant.id]);
 
   const showToast = (text: string, kind: 'ok' | 'err' = 'ok') => {
     setToast({ text, kind });
@@ -1781,7 +1800,14 @@ export function PortalApp({
                 />
                 <button
                   type="button"
-                  onClick={() => importInputRef.current?.click()}
+                  onClick={() => {
+                    if (!entitlements.exportAndPayrollReports) {
+                      showToast('Import/Export requires Silver, Gold, or Diamond plan.', 'err');
+                      setPlanModalOpen(true);
+                      return;
+                    }
+                    importInputRef.current?.click();
+                  }}
                   title="Idempotent JSON Backup Import (strips CHK-DEMO-* / LV-DEMO-*)"
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--glass-border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink)] hover:border-indigo-400"
                 >
@@ -1800,7 +1826,14 @@ export function PortalApp({
                 </button>
                 <button
                   type="button"
-                  onClick={handleExportFullBackup}
+                  onClick={() => {
+                    if (!entitlements.exportAndPayrollReports) {
+                      showToast('Payroll & Backup Export requires Silver, Gold, or Diamond plan.', 'err');
+                      setPlanModalOpen(true);
+                      return;
+                    }
+                    handleExportFullBackup();
+                  }}
                   title="Export Full Backup (JSON): staff, attendance, leaves, salary slips & GPS logs"
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700"
                 >
@@ -1965,15 +1998,33 @@ export function PortalApp({
             sessionUser={effectiveSessionUser}
             cycleMonth={cycleMonth}
             lang={lang}
+            planTier={tenant.planTier}
             onOpenOffer={(emp) => {
               if (!canActorIssueLetter(effectiveSessionUser.role)) return;
+              if (!entitlements.hrDocuments.offerLetter) {
+                showToast('Offer Letter requires Gold or Diamond plan.', 'err');
+                setPlanModalOpen(true);
+                return;
+              }
               setDocModal({ type: 'offer', emp });
             }}
             onOpenExperience={(emp) => {
               if (!canActorIssueLetter(effectiveSessionUser.role)) return;
+              if (!entitlements.hrDocuments.experienceLetter) {
+                showToast('Experience Letter requires Gold or Diamond plan.', 'err');
+                setPlanModalOpen(true);
+                return;
+              }
               setDocModal({ type: 'experience', emp });
             }}
-            onOpenSlip={(emp) => setDocModal({ type: 'slip', emp })}
+            onOpenSlip={(emp) => {
+              if (!entitlements.hrDocuments.salarySlip) {
+                showToast('Salary Slip requires Silver, Gold, or Diamond plan.', 'err');
+                setPlanModalOpen(true);
+                return;
+              }
+              setDocModal({ type: 'slip', emp });
+            }}
           />
         )}
 
@@ -1982,13 +2033,24 @@ export function PortalApp({
             state={state}
             sessionUser={effectiveSessionUser}
             lang={lang}
+            planTier={tenant.planTier}
             onSaveEmployee={handleSaveEmployee}
             onOpenOfferDraft={(draft) => {
               if (!canActorIssueLetter(effectiveSessionUser.role)) return;
+              if (!entitlements.hrDocuments.offerLetter) {
+                showToast('Offer Letter requires Gold or Diamond plan.', 'err');
+                setPlanModalOpen(true);
+                return;
+              }
               setDocModal({ type: 'offer', emp: draft });
             }}
             onOpenExperience={(emp) => {
               if (!canActorIssueLetter(effectiveSessionUser.role)) return;
+              if (!entitlements.hrDocuments.experienceLetter) {
+                showToast('Experience Letter requires Gold or Diamond plan.', 'err');
+                setPlanModalOpen(true);
+                return;
+              }
               setDocModal({ type: 'experience', emp });
             }}
             onUpdateVisibility={handleUpdateVisibility}
@@ -2086,7 +2148,7 @@ export function PortalApp({
 
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
               {SUBSCRIPTION_PLANS.map((plan) => {
-                const calc = calculatePlanCheckout(plan.id, planModalCycle);
+                const calc = calculatePlanCheckout(plan.id, planModalCycle, { isUpgrade: true });
                 const href = `/setup?upgrade=1&slug=${encodeURIComponent(tenant.slug)}&plan=${plan.id}&cycle=${planModalCycle}`;
                 return (
                   <div
@@ -2116,11 +2178,129 @@ export function PortalApp({
                       href={href}
                       className="mt-4 inline-flex items-center justify-center rounded-xl bg-gradient-to-r from-indigo-600 to-pink-500 px-3 py-2 text-[11px] font-bold text-white hover:brightness-110"
                     >
-                      {tenant.planTier === plan.id ? 'Renew Plan' : `Upgrade to ${plan.name}`}
+                      {entitlements.tier === plan.id ? 'Renew Plan' : `Upgrade to ${plan.name}`}
                     </Link>
                   </div>
                 );
               })}
+            </div>
+
+            {/* Tier Entitlements & Branch Limit Manager */}
+            <div className="mt-5 rounded-2xl border border-[var(--glass-border)] bg-[var(--surface-muted)] p-4 text-xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-extrabold text-[var(--ink)]">
+                  Branch Locations ({Math.max(1, tenantBranches.length)} / {entitlements.branchLimit} on {entitlements.displayName})
+                </div>
+                <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
+                  <span className={`rounded-full px-2 py-0.5 ${entitlements.adFree ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-slate-500/15 text-[var(--ink-3)]'}`}>
+                    {entitlements.adFree ? 'Ad-Free' : 'Ad-Supported'}
+                  </span>
+                  <span className={`rounded-full px-2 py-0.5 ${entitlements.customPdfBranding ? 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300' : 'bg-slate-500/15 text-[var(--ink-3)]'}`}>
+                    {entitlements.customPdfBranding ? 'Custom PDF Branding' : 'Standard PDF'}
+                  </span>
+                </div>
+              </div>
+
+              {tenantBranches.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {tenantBranches.map((b) => (
+                    <span
+                      key={b.id}
+                      className="rounded-xl border border-[var(--glass-border)] bg-[var(--glass-bg)] px-2.5 py-1 text-[11px] font-semibold text-[var(--ink)]"
+                    >
+                      {b.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {Math.max(1, tenantBranches.length) >= entitlements.branchLimit ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
+                  <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                    Branch limit reached for {entitlements.displayName} ({entitlements.branchLimit} max). Upgrade or request custom add-ons.
+                  </span>
+                  <WhatsAppTopicButton
+                    label="Contact Admin"
+                    defaultTopic="upgrade_renewal"
+                    context={{
+                      workspaceSlug: tenant.slug,
+                      companyName: tenant.companyName,
+                      planLabel: `${entitlements.displayName} (Branch Add-on)`,
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                  />
+                </div>
+              ) : (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (branchBusy || !newBranchName.trim()) return;
+                    setBranchError('');
+                    setBranchBusy(true);
+                    try {
+                      const res = await fetch('/api/branches', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          tenantId: tenant.id,
+                          name: newBranchName.trim(),
+                          address: newBranchAddress.trim(),
+                        }),
+                      });
+                      const d = (await res.json().catch(() => null)) as {
+                        ok?: boolean;
+                        branch?: { id: string; name: string; address?: string };
+                        error?: string;
+                      } | null;
+                      if (!res.ok || !d?.ok || !d.branch) {
+                        setBranchError(d?.error || 'Could not add branch.');
+                        return;
+                      }
+                      setTenantBranches((prev) => [...prev, d.branch!]);
+                      setNewBranchName('');
+                      setNewBranchAddress('');
+                      showToast('Branch added');
+                    } finally {
+                      setBranchBusy(false);
+                    }
+                  }}
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-3"
+                >
+                  <input
+                    type="text"
+                    placeholder="New Branch Name *"
+                    value={newBranchName}
+                    onChange={(e) => setNewBranchName(e.target.value)}
+                    className="portal-input py-1.5 text-xs"
+                    required
+                  />
+                  <input
+                    type="text"
+                    placeholder="Branch Address (optional)"
+                    value={newBranchAddress}
+                    onChange={(e) => setNewBranchAddress(e.target.value)}
+                    className="portal-input py-1.5 text-xs"
+                  />
+                  <button
+                    type="submit"
+                    disabled={branchBusy}
+                    className="cursor-pointer rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-60"
+                  >
+                    {branchBusy ? 'Adding...' : 'Add Branch'}
+                  </button>
+                  {branchError && (
+                    <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
+                      <span>{branchError}</span>
+                      <WhatsAppTopicButton
+                        label="Contact Admin"
+                        defaultTopic="upgrade_renewal"
+                        context={{ workspaceSlug: tenant.slug, companyName: tenant.companyName }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                      />
+                    </div>
+                  )}
+                </form>
+              )}
             </div>
           </div>
         </div>

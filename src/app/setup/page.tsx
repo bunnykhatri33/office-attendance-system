@@ -35,11 +35,10 @@ const MAX_LOGO_BYTES = 5 * 1024 * 1024;
 const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
 
 const PLAN_OPTIONS: Array<{ id: PlanTier; label: string; desc: string }> = [
-  { id: 'free', label: 'Free', desc: 'Includes sponsor slot • Up to 15 staff' },
-  { id: 'silver', label: 'Silver', desc: 'Ad-free • Multi-branch geofence' },
-  { id: 'gold', label: 'Gold', desc: 'Ad-free • Payroll & A4 letters' },
-  { id: 'pro', label: 'Pro', desc: 'Ad-free • Priority OTP & Analytics' },
-  { id: 'diamond', label: 'Diamond', desc: 'Ad-free • Priority SLA & API access' },
+  { id: 'free', label: 'Free', desc: '1 branch • Ad-supported' },
+  { id: 'silver', label: 'Silver', desc: '2 branches • Ad-free • Salary Slips' },
+  { id: 'gold', label: 'Gold', desc: '4 branches • All HR Letters & PDF' },
+  { id: 'diamond', label: 'Diamond', desc: '15 branches • Priority SLA' },
 ];
 
 function toSlug(raw: string): string {
@@ -435,7 +434,7 @@ function SetupWorkspaceInner() {
                     Compare Plans &amp; Save ₹{SETUP_FEE_INR}
                   </Link>
                 </div>
-                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                <div className="mt-1.5 grid grid-cols-2 gap-2 sm:grid-cols-4">
                   {PLAN_OPTIONS.map((plan) => (
                     <button
                       key={plan.id}
@@ -486,7 +485,9 @@ function SetupWorkspaceInner() {
               {/* Order / Cart Summary & UPI Payment */}
               {(() => {
                 const activeCheckoutPlan = isSetupOnly ? 'setup' : planTier;
-                const checkout = calculatePlanCheckout(activeCheckoutPlan, billingCycle);
+                const checkout = calculatePlanCheckout(activeCheckoutPlan, billingCycle, {
+                  isUpgrade: isUpgradeMode,
+                });
                 const upiId = PAYMENT_UPI_ID || 'jatinkhatri119@pingpay';
                 const targetSlug = slug || toSlug(companyName) || 'workspace';
 
@@ -511,6 +512,14 @@ function SetupWorkspaceInner() {
                           {formatInr(checkout.basePriceInr)}
                         </span>
                       </div>
+                      {checkout.setupFeeInr > 0 && (
+                        <div className="flex justify-between text-[var(--ink-2)]">
+                          <span>One-Time Portal Setup Fee</span>
+                          <span className="font-semibold text-[var(--ink)]">
+                            +{formatInr(checkout.setupFeeInr)}
+                          </span>
+                        </div>
+                      )}
                       {checkout.waiverApplied && (
                         <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
                           <span>Setup Fee Credit / Launch Discount</span>

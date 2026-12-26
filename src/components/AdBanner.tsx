@@ -8,6 +8,7 @@ import {
   type AdMonetizationType,
   type SponsorAdCreative,
 } from '@/lib/ads';
+import { getTierEntitlements } from '@/lib/entitlements';
 import type { PlanTier } from '@/lib/types';
 
 interface AdBannerProps {
@@ -38,9 +39,10 @@ export function AdBanner({
   const [creatives, setCreatives] = useState<SponsorAdCreative[]>([]);
   const [useAltNetwork, setUseAltNetwork] = useState(false);
   const impressionsSentFor = useRef<Set<string>>(new Set());
+  const isAdFree = getTierEntitlements(planTier).adFree;
 
   useEffect(() => {
-    if (planTier !== 'free') return;
+    if (isAdFree) return;
     let cancelled = false;
     fetch(`/api/ads/event?tenantSlug=${encodeURIComponent(tenantSlug)}`, {
       cache: 'no-store',
@@ -86,11 +88,11 @@ export function AdBanner({
     return () => {
       cancelled = true;
     };
-  }, [planTier, tenantSlug, maxSlots]);
+  }, [isAdFree, tenantSlug, maxSlots]);
 
-  // Inject external ad network script ONLY when planTier === 'free' and no custom Sponsor/Affiliate ad is active
+  // Inject external ad network script ONLY when !isAdFree and no custom Sponsor/Affiliate ad is active
   useEffect(() => {
-    if (planTier !== 'free' || !useAltNetwork || !ALT_AD_SCRIPT_URL) return;
+    if (isAdFree || !useAltNetwork || !ALT_AD_SCRIPT_URL) return;
     const container = document.getElementById(ALT_AD_CONTAINER_ID);
     if (!container) return;
 
@@ -121,10 +123,10 @@ export function AdBanner({
         script.parentNode.removeChild(script);
       }
     };
-  }, [planTier, useAltNetwork, tenantSlug]);
+  }, [isAdFree, useAltNetwork, tenantSlug, planTier]);
 
   useEffect(() => {
-    if (planTier !== 'free' || !loaded || useAltNetwork) return;
+    if (isAdFree || !loaded || useAltNetwork) return;
     for (const creative of creatives) {
       const key = `${tenantSlug}:${creative.id}`;
       if (impressionsSentFor.current.has(key)) continue;
@@ -141,9 +143,9 @@ export function AdBanner({
         }),
       }).catch(() => {});
     }
-  }, [planTier, tenantSlug, creatives, loaded, useAltNetwork]);
+  }, [isAdFree, planTier, tenantSlug, creatives, loaded, useAltNetwork]);
 
-  if (planTier !== 'free') {
+  if (isAdFree) {
     return null;
   }
 

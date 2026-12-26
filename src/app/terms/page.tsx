@@ -34,20 +34,22 @@ export default function TermsOfServicePage() {
           </section>
 
           <section className="space-y-1.5">
-            <h2 className="text-sm font-bold text-[var(--ink)]">2. Setup Fee & Subscriptions</h2>
+            <h2 className="text-sm font-bold text-[var(--ink)]">2. Tiers, Setup Fee &amp; Subscriptions</h2>
             <p>
-              Dedicated workspace setup is a one-time fee (₹299 default). When choosing a 6-month or
-              12-month Silver, Gold, or Diamond / Pro subscription, the ₹299 setup fee credit is
-              automatically deducted from the subscription total.
+              Workspaces are available on Free (1 branch), Silver (2 branches, Salary Slips), Gold
+              (4 branches, all HR Letters &amp; Custom PDF Branding), and Diamond (15 branches, full
+              suite). Dedicated workspace setup carries a one-time ₹299 fee on 1-month new setups;
+              choosing a 6-month or 12-month Silver, Gold, or Diamond subscription automatically
+              waives the setup fee and applies a ₹299 credit.
             </p>
           </section>
 
           <section className="space-y-1.5">
-            <h2 className="text-sm font-bold text-[var(--ink)]">3. UPI Payments & Activation</h2>
+            <h2 className="text-sm font-bold text-[var(--ink)]">3. UPI Payments &amp; WhatsApp Support</h2>
             <p>
-              Subscription upgrades paid via UPI are activated upon UTR verification. Please share
-              your UTR / Transaction Reference via the WhatsApp confirmation link on the checkout
-              page for prompt activation.
+              Subscription upgrades paid via UPI are activated upon UTR verification. Use the
+              in-app WhatsApp Topic Selector to share your UTR / Transaction Reference or request
+              custom branch add-ons and support.
             </p>
           </section>
 

@@ -1,10 +1,11 @@
+import { normalizePlanTier } from './entitlements';
 import type { PlanTier } from './types';
 
 export type BillingCycle = '1m' | '6m' | '12m';
 
 export interface SubscriptionPlanSpec {
   id: 'silver' | 'gold' | 'diamond';
-  name: string;
+  name: 'Silver' | 'Gold' | 'Diamond';
   subtitle: string;
   popular?: boolean;
   features: string[];
@@ -23,11 +24,10 @@ export const PAYMENT_UPI_ID = String(
 export const PAYMENT_QR_PATH =
   String(process.env.NEXT_PUBLIC_PAYMENT_QR_PATH || '/upi-qr.png').trim() || '/upi-qr.png';
 
-export const SUPPORT_WHATSAPP = (
+export const SUPPORT_WHATSAPP =
   String(process.env.NEXT_PUBLIC_SUPPORT_WHATSAPP || '919315140414')
     .replace(/\D/g, '')
-    .trim() || '919315140414'
-);
+    .trim() || '919315140414';
 
 export function buildWhatsAppSupportUrl(message: string): string {
   const digits = SUPPORT_WHATSAPP.replace(/\D/g, '') || '919315140414';
@@ -38,12 +38,12 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
   {
     id: 'silver',
     name: 'Silver',
-    subtitle: 'Ad-free multi-branch operations',
+    subtitle: 'Ad-free • Up to 2 branches • Salary Slips',
     features: [
       '100% Ad-free workspace',
-      'Multi-branch GPS & polygon geofence',
+      'Up to 2 branches with GPS geofence',
+      'Payroll reports & Salary Slips unlocked',
       'Email & WhatsApp OTP login',
-      'Up to 50 active staff',
     ],
     prices: {
       '1m': 699,
@@ -54,13 +54,13 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
   {
     id: 'gold',
     name: 'Gold',
-    subtitle: 'Full HR, Payroll & A4 Letters',
+    subtitle: 'Up to 4 branches • All HR Letters & Custom PDF',
     popular: true,
     features: [
       'Everything in Silver',
-      'Automated Monthly Payroll & LWP cuts',
-      '1-Click A4 Offer, Experience & Salary Slips',
-      'Role-based Room & Hygiene Checklists',
+      'Up to 4 branches with polygon geofence',
+      'Salary Slip, Offer & Experience Letters unlocked',
+      'Custom PDF branding & letterhead',
     ],
     prices: {
       '1m': 1799,
@@ -70,13 +70,13 @@ export const SUBSCRIPTION_PLANS: SubscriptionPlanSpec[] = [
   },
   {
     id: 'diamond',
-    name: 'Diamond / Pro',
-    subtitle: 'Enterprise SLA & priority support',
+    name: 'Diamond',
+    subtitle: 'Up to 15 branches • Priority SLA & Full Suite',
     features: [
       'Everything in Gold',
-      'Unlimited staff & branches',
+      'Up to 15 branches & unlimited staff',
+      'Custom PDF branding & JSON backup restore',
       'Priority WhatsApp & onboarding support',
-      'Custom integrations & JSON backup restore',
     ],
     prices: {
       '1m': 3999,
@@ -94,7 +94,7 @@ export function normalizeCheckoutPlan(raw?: string | null): 'setup' | PlanTier {
   const val = String(raw || '').trim().toLowerCase();
   if (val === 'setup') return 'setup';
   if (val === 'silver' || val === 'gold' || val === 'diamond' || val === 'pro') {
-    return val;
+    return normalizePlanTier(val);
   }
   return 'free';
 }
@@ -107,10 +107,12 @@ export function normalizeBillingCycle(raw?: string | null): BillingCycle {
 
 export function calculatePlanCheckout(
   plan: 'setup' | PlanTier,
-  cycle: BillingCycle
+  cycle: BillingCycle,
+  options?: { isUpgrade?: boolean }
 ): {
   label: string;
   basePriceInr: number;
+  setupFeeInr: number;
   discountInr: number;
   finalPayableInr: number;
   waiverApplied: boolean;
@@ -119,31 +121,35 @@ export function calculatePlanCheckout(
     return {
       label: 'One-Time Portal Setup',
       basePriceInr: SETUP_FEE_INR,
+      setupFeeInr: 0,
       discountInr: 0,
       finalPayableInr: SETUP_FEE_INR,
       waiverApplied: false,
     };
   }
-  if (plan === 'free') {
+  const canonical = normalizePlanTier(plan);
+  if (canonical === 'free') {
     return {
-      label: 'Free Workspace (Ad-Supported)',
+      label: 'Free Workspace (Ad-Supported • 1 Branch)',
       basePriceInr: 0,
+      setupFeeInr: 0,
       discountInr: 0,
       finalPayableInr: 0,
       waiverApplied: false,
     };
   }
 
-  const specId = plan === 'pro' ? 'diamond' : plan;
-  const spec = SUBSCRIPTION_PLANS.find((p) => p.id === specId) || SUBSCRIPTION_PLANS[0];
+  const spec = SUBSCRIPTION_PLANS.find((p) => p.id === canonical) || SUBSCRIPTION_PLANS[0];
   const basePriceInr = spec.prices[cycle];
   const waiverApplied = cycle === '6m' || cycle === '12m';
+  const setupFeeInr = !waiverApplied && !options?.isUpgrade ? SETUP_FEE_INR : 0;
   const discountInr = waiverApplied ? SETUP_FEE_INR : 0;
-  const finalPayableInr = Math.max(0, basePriceInr - discountInr);
+  const finalPayableInr = Math.max(0, basePriceInr + setupFeeInr - discountInr);
 
   return {
     label: `${spec.name} Plan (${cycle === '1m' ? '1 Month' : cycle === '6m' ? '6 Months' : '12 Months'})`,
     basePriceInr,
+    setupFeeInr,
     discountInr,
     finalPayableInr,
     waiverApplied,
